@@ -15,11 +15,13 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub memory_flywheel_enabled: bool,
     #[serde(default = "default_memory_mode")]
-    pub memory_maintenance_mode: String,  // "local" | "cloud" | "executor"
+    pub memory_maintenance_mode: String, // "local" | "cloud" | "executor"
     #[serde(default)]
     pub consolidation_model_name: Option<String>,
+    #[serde(default)]
     pub last_check_at: Option<String>, // 新增: ISO8601 时间戳
-    pub update_channel: String,        // 新增: "stable" 或 "beta"
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String, // 新增: "stable" 或 "beta"
 }
 
 fn default_true() -> bool {
@@ -28,6 +30,10 @@ fn default_true() -> bool {
 
 fn default_memory_mode() -> String {
     "local".to_string()
+}
+
+fn default_update_channel() -> String {
+    "stable".to_string()
 }
 
 impl Default for Config {
@@ -138,7 +144,8 @@ mod tests {
 
     #[test]
     fn test_load_and_save() {
-        // Use a temp location for testing
+        // Save and restore LOCALAPPDATA to avoid polluting production config
+        let original_localappdata = env::var("LOCALAPPDATA").ok();
         env::set_var("LOCALAPPDATA", env::temp_dir().to_str().unwrap());
 
         let config = Config {
@@ -185,5 +192,17 @@ mod tests {
             Some("2024-01-01T00:00:00Z".to_string())
         );
         assert_eq!(loaded.update_channel, "beta");
+
+        // Restore original LOCALAPPDATA
+        if let Some(original) = original_localappdata {
+            env::set_var("LOCALAPPDATA", &original);
+        } else {
+            env::remove_var("LOCALAPPDATA");
+        }
+
+        // Clean up the test config file
+        let _ = std::fs::remove_file(
+            env::temp_dir().join("cozmio").join("config.json")
+        );
     }
 }

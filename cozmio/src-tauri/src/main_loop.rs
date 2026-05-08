@@ -24,8 +24,22 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut fallback_config = config;
     let mut last_error_signature: Option<String> = None;
     let mut startup_update_check_done = false;
+    let mut iteration_start: Option<std::time::Instant> = None;
+    let mut consecutive_panics: u32 = 0;
 
     loop {
+        // Watchdog: detect stuck iterations
+        if let Some(start) = iteration_start {
+            let elapsed = start.elapsed();
+            if elapsed > Duration::from_secs(60) {
+                log::warn!(
+                    "[WATCHDOG] Main loop iteration took {:.1}s (>{:.0}s threshold). Possible hang detected.",
+                    elapsed.as_secs_f64(),
+                    60.0
+                );
+            }
+        }
+        iteration_start = Some(std::time::Instant::now());
         let active_config = Config::load().unwrap_or_else(|e| {
             log::warn!("Failed to reload config, using last known config: {}", e);
             fallback_config.clone()
@@ -75,6 +89,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         );
 
         if !is_running() {
+            // Ensure tray state reflects stopped status
+            set_tray_state(&app_handle, TrayState::Idle);
             log::debug!("Main loop paused, waiting...");
             thread::sleep(poll_interval);
             continue;
@@ -85,11 +101,17 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         }
 
         if is_waiting {
+            let state = app_handle.state::<AppState>();
+
             // Check for stale pending confirmations - auto-expire after 60 seconds
             if pending {
-                let state = app_handle.state::<AppState>();
-                let pending_confirmation = state.pending_confirmation.read().unwrap().clone();
-                drop(state);
+                let pending_confirmation = match state.pending_confirmation.read() {
+                    Ok(guard) => guard.clone(),
+                    Err(poisoned) => {
+                        log::error!("[LOCK_POISON] pending_confirmation read lock poisoned");
+                        poisoned.into_inner().clone()
+                    }
+                };
                 if let Some(pc) = pending_confirmation.as_ref() {
                     let age_secs = chrono::Utc::now().timestamp() - pc.created_at;
                     if age_secs > 60 {
@@ -111,11 +133,42 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                         let _ = commands::store_pending_confirmation_safe(&app_handle, None);
                         let _ = commands::store_current_task_safe(&app_handle, None);
                         let _ = commands::store_relay_execution_safe(&app_handle, None);
+                        drop(state);
                         thread::sleep(poll_interval);
                         continue;
                     }
                 }
             }
+
+            // Check for stale active tasks - auto-expire after 5 minutes
+            if active {
+                let current_task = match state.current_task.read() {
+                    Ok(guard) => guard.clone(),
+                    Err(poisoned) => {
+                        log::error!("[LOCK_POISON] current_task read lock poisoned");
+                        poisoned.into_inner().clone()
+                    }
+                };
+                if let Some(task) = current_task.as_ref() {
+                    let age_secs = chrono::Utc::now().timestamp() - task.created_at;
+                    if age_secs > 300 {
+                        log::warn!(
+                            "[MAIN_LOOP] Active task expired after {}s (trace_id={}, state={}), clearing",
+                            age_secs,
+                            task.trace_id,
+                            task.task_state
+                        );
+                        let _ = commands::store_pending_confirmation_safe(&app_handle, None);
+                        let _ = commands::store_current_task_safe(&app_handle, None);
+                        let _ = commands::store_relay_execution_safe(&app_handle, None);
+                        drop(state);
+                        thread::sleep(poll_interval);
+                        continue;
+                    }
+                }
+            }
+
+            drop(state);
             log::info!("Main loop waiting for pending confirmation or active relay task");
             set_tray_state(&app_handle, TrayState::Idle);
             commands::emit_state_update(&app_handle);
@@ -127,11 +180,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         crate::runtime_state::increment_tick();
 
         // Set processing state while working
-        {
-            let state = app_handle.state::<AppState>();
-            let mut guard = state.tray_state.write().unwrap();
-            *guard = TrayState::Processing;
-        }
+        set_tray_state(&app_handle, TrayState::Processing);
 
         // Step 2: Capture current window
         let snapshot = match monitor.capture() {
@@ -234,6 +283,9 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             Err(e) => {
                 log::error!("Model call failed: {}", e);
                 set_tray_state(&app_handle, TrayState::Idle);
+                // Clear stale pending confirmation when model is unreachable
+                // (prevents stale popups from persisting when Ollama is down)
+                commands::store_pending_confirmation(&app_handle, None);
                 store_error_judgment(
                     &app_handle,
                     &logger,
@@ -260,9 +312,21 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             &raw_output.raw_text[..raw_output.raw_text.len().min(200)]
         );
 
-        // Step 5: Product contract: non-empty raw text creates a pending notification.
+        // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.
         let window_title = snapshot.window_info.title.clone();
-        let raw_output_present = !raw_output.raw_text.trim().is_empty();
+        let popup_tool_request =
+            match crate::popup_tool::parse_request_user_attention(&raw_output.raw_text) {
+                Ok(request) => request,
+                Err(error) => {
+                    log::warn!(
+                        "Ignored malformed desktop tool call trace_id={}: {}",
+                        raw_output.trace_id,
+                        error
+                    );
+                    None
+                }
+            };
+        let popup_requested = popup_tool_request.is_some();
 
         crate::experience_recorder::record_model_output(
             &raw_output.trace_id,
@@ -274,16 +338,16 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             raw_output.call_duration_ms,
         );
 
-        let original_judgment = if raw_output_present {
-            "raw_output_present=true"
+        let original_judgment = if popup_requested {
+            "desktop_tool_call=request_user_attention"
         } else {
-            "raw_output_present=false"
+            "desktop_tool_call=none"
         }
         .to_string();
-        let execution_result_str = if raw_output_present {
-            "notification_created"
+        let execution_result_str = if popup_requested {
+            "popup_requested"
         } else {
-            "notification_not_created"
+            "popup_not_requested"
         }
         .to_string();
         let state = app_handle.state::<AppState>();
@@ -311,10 +375,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         let system_action: String;
         let pending_confirmation: Option<PendingConfirmationInfo>;
 
-        if raw_output_present {
-            // Create pending notification with raw_text as task content
+        if let Some(tool_request) = popup_tool_request {
+            // Create pending confirmation with the agent-provided tool message as task content.
             let trace_id = raw_output.trace_id.clone();
-            let content_text = raw_output.raw_text.clone();
+            let content_text = tool_request.message.clone();
 
             let notification_pending = crate::types::NotificationPending::new(
                 trace_id.clone(),
@@ -322,23 +386,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 None,
             );
 
-            if let Err(e) =
-                crate::notification_manager::send_confirmation_notification(&notification_pending)
-            {
-                log::error!("Failed to send confirmation notification: {}", e);
-            } else {
-                crate::experience_recorder::record_popup_displayed(
-                    &trace_id,
-                    &window_title,
-                    &snapshot.window_info.process_name,
-                    &content_text,
-                );
-            }
-
             system_action = "awaiting-confirmation".to_string();
             pending_confirmation = Some(PendingConfirmationInfo {
                 trace_id,
-                task_text: content_text,
+                task_text: content_text.clone(),
                 user_how: None,
                 source_window: window_title.clone(),
                 source_process: snapshot.window_info.process_name.clone(),
@@ -366,10 +417,40 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     confirm_result
                 );
             }
+
+            if active_config.request_use_native_dialog {
+                crate::notification_manager::show_confirmation_dialog(
+                    app_handle.clone(),
+                    &notification_pending,
+                );
+                crate::runtime_state::record_popup();
+                crate::experience_recorder::record_popup_displayed(
+                    &notification_pending.trace_id,
+                    &window_title,
+                    &snapshot.window_info.process_name,
+                    &content_text,
+                );
+            } else if let Err(e) =
+                crate::notification_manager::send_confirmation_notification(&notification_pending)
+            {
+                log::error!("Failed to send confirmation notification: {}", e);
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            } else {
+                crate::runtime_state::record_popup();
+                crate::experience_recorder::record_popup_displayed(
+                    &notification_pending.trace_id,
+                    &window_title,
+                    &snapshot.window_info.process_name,
+                    &content_text,
+                );
+            }
         } else {
-            system_action = "notification_not_created".to_string();
+            system_action = "desktop_tool_call_not_requested".to_string();
             pending_confirmation = None;
-            log::debug!("[MAIN_LOOP] Notification not created because raw_text was empty");
+            log::debug!("[MAIN_LOOP] No desktop tool call requested by agent output");
         }
 
         // Step 7: Reset to running state
@@ -377,17 +458,17 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         // Step 8: Send state update to frontend
         let last_judgment = JudgmentInfo {
-            judgment: if raw_output_present {
-                "raw_output_present=true"
+            judgment: if popup_requested {
+                "desktop_tool_call=request_user_attention"
             } else {
-                "raw_output_present=false"
+                "desktop_tool_call=none"
             }
             .to_string(),
             model_text: raw_output.raw_text.clone(),
-            status_label: if raw_output_present {
-                "notification_created"
+            status_label: if popup_requested {
+                "popup_requested"
             } else {
-                "notification_not_created"
+                "popup_not_requested"
             }
             .to_string(),
             confidence_score: 0.0,
@@ -468,9 +549,15 @@ async fn run_update_check(app_handle: &AppHandle) -> Result<(), String> {
 
 /// Set the tray state in AppState
 fn set_tray_state(app_handle: &AppHandle, state: TrayState) {
-    let state_guard = app_handle.state::<AppState>();
-    let mut guard = state_guard.tray_state.write().unwrap();
-    *guard = state;
+    let app_state = app_handle.state::<AppState>();
+    let guard = app_state.tray_state.write();
+    match guard {
+        Ok(mut g) => *g = state,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] tray_state write lock poisoned, recovering");
+            *poisoned.into_inner() = state;
+        }
+    }
 }
 
 fn store_error_judgment(

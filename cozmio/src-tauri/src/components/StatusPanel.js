@@ -547,6 +547,7 @@ function transformBackendState(payload) {
 
     return {
         agentState,
+        tray_state: payload.tray_state || '',
         interval: payload.poll_interval_secs,
         ollamaUrl: payload.ollama_url,
         modelName: payload.model_name,

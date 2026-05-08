@@ -128,6 +128,7 @@ pub fn set_tray_state(state: State<AppState>, new_state: TrayState) -> Result<()
 #[tauri::command]
 pub fn start_running(app: tauri::AppHandle) -> Result<String, String> {
     set_running(true);
+    crate::runtime_state::record_running_state();
     let _ = app.emit("running-state-changed", "Running");
     emit_state_update(&app);
     Ok("Running".to_string())
@@ -137,6 +138,12 @@ pub fn start_running(app: tauri::AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub fn stop_running(app: tauri::AppHandle) -> Result<String, String> {
     set_running(false);
+    // Reset tray state so UI doesn't show stale "processing"
+    {
+        let state = app.state::<AppState>();
+        *state.tray_state.write().unwrap() = TrayState::Idle;
+    }
+    crate::runtime_state::record_running_state();
     let _ = app.emit("running-state-changed", "Stopped");
     emit_state_update(&app);
     Ok("Stopped".to_string())
@@ -953,12 +960,26 @@ pub fn run_relay_demo(app: tauri::AppHandle) -> Result<String, String> {
 
 pub fn store_current_window(app: &tauri::AppHandle, current_window: Option<WindowInfo>) {
     let state = app.state::<AppState>();
-    *state.current_window.write().unwrap() = current_window;
+    let guard = state.current_window.write();
+    match guard {
+        Ok(mut g) => *g = current_window,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] current_window write lock poisoned, recovering");
+            *poisoned.into_inner() = current_window;
+        }
+    }
 }
 
 pub fn store_last_judgment(app: &tauri::AppHandle, last_judgment: Option<JudgmentInfo>) {
     let state = app.state::<AppState>();
-    *state.last_judgment.write().unwrap() = last_judgment;
+    let guard = state.last_judgment.write();
+    match guard {
+        Ok(mut g) => *g = last_judgment,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] last_judgment write lock poisoned, recovering");
+            *poisoned.into_inner() = last_judgment;
+        }
+    }
 }
 
 pub fn store_pending_confirmation(
@@ -966,12 +987,26 @@ pub fn store_pending_confirmation(
     pending_confirmation: Option<PendingConfirmationInfo>,
 ) {
     let state = app.state::<AppState>();
-    *state.pending_confirmation.write().unwrap() = pending_confirmation;
+    let guard = state.pending_confirmation.write();
+    match guard {
+        Ok(mut g) => *g = pending_confirmation,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] pending_confirmation write lock poisoned, recovering");
+            *poisoned.into_inner() = pending_confirmation;
+        }
+    }
 }
 
 pub fn store_current_task(app: &tauri::AppHandle, current_task: Option<CurrentTaskInfo>) {
     let state = app.state::<AppState>();
-    *state.current_task.write().unwrap() = current_task;
+    let guard = state.current_task.write();
+    match guard {
+        Ok(mut g) => *g = current_task,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] current_task write lock poisoned, recovering");
+            *poisoned.into_inner() = current_task;
+        }
+    }
 }
 
 pub fn log_task_action(app: &tauri::AppHandle, record: ActionRecord) {
@@ -983,7 +1018,14 @@ pub fn log_task_action(app: &tauri::AppHandle, record: ActionRecord) {
 
 pub fn store_current_task_state(app: &tauri::AppHandle, task_state: &str) {
     let state = app.state::<AppState>();
-    let mut current_task_guard = state.current_task.write().unwrap();
+    let guard = state.current_task.write();
+    let mut current_task_guard = match guard {
+        Ok(g) => g,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] current_task write lock poisoned");
+            poisoned.into_inner()
+        }
+    };
     if let Some(current_task) = current_task_guard.as_mut() {
         current_task.task_state = task_state.to_string();
     }
@@ -991,12 +1033,33 @@ pub fn store_current_task_state(app: &tauri::AppHandle, task_state: &str) {
 
 pub fn store_relay_execution(app: &tauri::AppHandle, relay_execution: Option<RelayExecutionInfo>) {
     let state = app.state::<AppState>();
-    if let Some(current_task) = state.current_task.write().unwrap().as_mut() {
-        if let Some(execution) = relay_execution.as_ref() {
-            current_task.task_state = execution.relay_status.clone();
+    let guard1 = state.current_task.write();
+    match guard1 {
+        Ok(mut g) => {
+            if let Some(current_task) = g.as_mut() {
+                if let Some(execution) = relay_execution.as_ref() {
+                    current_task.task_state = execution.relay_status.clone();
+                }
+            }
+        }
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] current_task write lock poisoned in store_relay_execution");
+            let mut g = poisoned.into_inner();
+            if let Some(current_task) = g.as_mut() {
+                if let Some(execution) = relay_execution.as_ref() {
+                    current_task.task_state = execution.relay_status.clone();
+                }
+            }
         }
     }
-    *state.relay_execution.write().unwrap() = relay_execution;
+    let guard2 = state.relay_execution.write();
+    match guard2 {
+        Ok(mut g) => *g = relay_execution,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] relay_execution write lock poisoned, recovering");
+            *poisoned.into_inner() = relay_execution;
+        }
+    }
 }
 
 /// Safe variants that return Result instead of panicking on lock errors
@@ -1073,16 +1136,26 @@ pub fn store_relay_execution_safe(
 
 pub fn has_pending_confirmation(app: &tauri::AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let has_pending = state.pending_confirmation.read().unwrap().is_some();
-    has_pending
+    let guard = state.pending_confirmation.read();
+    match guard {
+        Ok(g) => g.is_some(),
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] pending_confirmation read lock poisoned");
+            poisoned.into_inner().is_some()
+        }
+    }
 }
 
 pub fn has_active_task(app: &tauri::AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let has_active = state
-        .current_task
-        .read()
-        .unwrap()
+    let guard = match state.current_task.read() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] current_task read lock poisoned");
+            poisoned.into_inner()
+        }
+    };
+    guard
         .as_ref()
         .map(|task| {
             matches!(
@@ -1090,13 +1163,19 @@ pub fn has_active_task(app: &tauri::AppHandle) -> bool {
                 "connecting" | "dispatching" | "running" | "waiting" | "interrupting"
             )
         })
-        .unwrap_or(false);
-    has_active
+        .unwrap_or(false)
 }
 
 fn mark_relay_interrupting(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    let mut relay_execution_guard = state.relay_execution.write().unwrap();
+    let guard = state.relay_execution.write();
+    let mut relay_execution_guard = match guard {
+        Ok(g) => g,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] relay_execution write lock poisoned");
+            poisoned.into_inner()
+        }
+    };
     if let Some(relay_execution) = relay_execution_guard.as_mut() {
         relay_execution.relay_status = String::from("interrupting");
         relay_execution.updated_at = chrono::Utc::now().timestamp();
@@ -1132,18 +1211,47 @@ pub fn emit_state_update(app: &tauri::AppHandle) {
 fn build_state_update(state: &AppState) -> StateUpdate {
     let config = Config::load().unwrap_or_else(|_| state.config.clone());
 
+    let tray_state = state.tray_state.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] tray_state read lock poisoned"); tray_state_to_string(&p.into_inner()) },
+        |g| tray_state_to_string(&g),
+    );
+    let current_window = state.current_window.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] current_window read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+    let last_judgment = state.last_judgment.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] last_judgment read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+    let pending_confirmation = state.pending_confirmation.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] pending_confirmation read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+    let current_task = state.current_task.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] current_task read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+    let relay_execution = state.relay_execution.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] relay_execution read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+    let inference_source = state.inference_source.read().map_or_else(
+        |p| { log::error!("[LOCK_POISON] inference_source read lock poisoned"); p.into_inner().clone() },
+        |g| g.clone(),
+    );
+
     StateUpdate {
         running_state: if is_running() { "Running" } else { "Stopped" }.to_string(),
-        tray_state: tray_state_to_string(&state.tray_state.read().unwrap()),
-        current_window: state.current_window.read().unwrap().clone(),
-        last_judgment: state.last_judgment.read().unwrap().clone(),
-        pending_confirmation: state.pending_confirmation.read().unwrap().clone(),
-        current_task: state.current_task.read().unwrap().clone(),
-        relay_execution: state.relay_execution.read().unwrap().clone(),
+        tray_state,
+        current_window,
+        last_judgment,
+        pending_confirmation,
+        current_task,
+        relay_execution,
         poll_interval_secs: config.poll_interval_secs,
         ollama_url: config.ollama_url,
         model_name: config.model_name,
-        inference_source: state.inference_source.read().unwrap().clone(),
+        inference_source,
     }
 }
 
@@ -1246,9 +1354,16 @@ pub fn mini_action(app: tauri::AppHandle, action: String) -> Result<(), String> 
         "toggle" => {
             if is_running() {
                 set_running(false);
+                // Reset tray state so UI doesn't show stale "processing"
+                {
+                    let state = app.state::<AppState>();
+                    *state.tray_state.write().unwrap() = TrayState::Idle;
+                }
+                crate::runtime_state::record_running_state();
                 let _ = app.emit("running-state-changed", "Stopped");
             } else {
                 set_running(true);
+                crate::runtime_state::record_running_state();
                 let _ = app.emit("running-state-changed", "Running");
             }
             emit_state_update(&app);
