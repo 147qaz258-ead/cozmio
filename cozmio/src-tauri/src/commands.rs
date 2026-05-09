@@ -48,6 +48,7 @@ pub struct AppState {
     /// Source label for last inference result: "Local Agent Box" or "Local Mock"
     pub inference_source: RwLock<Option<String>>,
     pub update_state: RwLock<crate::updater::UpdateState>,
+    pub ledger_manager: crate::ledger::LedgerManager,
 }
 
 unsafe impl Send for AppState {}
@@ -55,6 +56,12 @@ unsafe impl Sync for AppState {}
 
 impl AppState {
     pub fn new() -> Self {
+        let ledger_base = dirs::data_dir()
+            .unwrap_or_else(|| std::env::temp_dir())
+            .join("cozmio")
+            .join("ledger");
+        let ledger_manager = crate::ledger::LedgerManager::new(ledger_base)
+            .expect("Failed to initialize ledger manager");
         Self {
             config: Config::default(),
             logger: ActionLogger::new(),
@@ -67,6 +74,7 @@ impl AppState {
             relay_execution: RwLock::new(None),
             inference_source: RwLock::new(None),
             update_state: RwLock::new(crate::updater::UpdateState::None),
+            ledger_manager,
         }
     }
 }
@@ -1726,6 +1734,83 @@ pub fn create_self_iteration_session(
     Ok(crate::self_iteration::create_self_iteration_session(
         user_goal,
     ))
+}
+
+#[tauri::command]
+pub fn dispatch_self_iteration_session(
+    app: tauri::AppHandle,
+    proposal: crate::self_iteration::PendingSessionProposal,
+) -> Result<String, String> {
+    // 1. Build task text from proposal
+    let task_text = format!(
+        "自我迭代任务。\n\n用户目标:\n{}\n\n提案说明:\n{}",
+        proposal.user_goal.trim(),
+        proposal.proposal_text.trim()
+    );
+
+    // 2. Build runtime_context from available source_refs
+    let runtime_context = proposal
+        .source_refs
+        .iter()
+        .filter(|fact| fact.available)
+        .map(|fact| format!("来源: {}\n{}", fact.source_ref, fact.content.trim()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    // 3. Generate trace_id from proposal_id
+    let trace_id = proposal.proposal_id.clone();
+
+    // 4. Create RelayDispatchRequest with context
+    let window_title = String::from("Cozmio Self-Iteration");
+    let process_name = String::from("cozmio");
+    let request = RelayDispatchRequest::from_task_text_with_context(
+        &trace_id,
+        &task_text,
+        &window_title,
+        &process_name,
+        Some(&runtime_context),
+    );
+
+    // 5. Record trace event for the dispatch
+    crate::trace_ledger::append_factual_event(
+        "self_iteration_dispatch",
+        Some(&trace_id),
+        None,
+        "self_iteration",
+        Some(&window_title),
+        Some(&process_name),
+        Some(&format!(
+            "proposal_id={} source_count={}",
+            proposal.proposal_id,
+            proposal.source_refs.len()
+        )),
+    );
+
+    // 6. Call relay_bridge::dispatch_confirmed_intervention
+    log::info!(
+        "Dispatching self-iteration session, proposal_id={}, trace_id={}",
+        proposal.proposal_id,
+        trace_id
+    );
+
+    match relay_bridge::dispatch_confirmed_intervention(app, request) {
+        Ok(session_id) => {
+            log::info!(
+                "Self-iteration session dispatched, session_id={}, trace_id={}",
+                session_id,
+                trace_id
+            );
+            Ok(session_id)
+        }
+        Err(e) => {
+            log::error!(
+                "Failed to dispatch self-iteration session, trace_id={}: {}",
+                trace_id,
+                e
+            );
+            Err(format!("Failed to dispatch self-iteration session: {}", e))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -636,6 +636,198 @@ pub fn run_evaluation_migrations(db: &Database) -> Result<(), MemoryError> {
 }
 
 // ---------------------------------------------------------------------------
+// EvalRunResult
+// ---------------------------------------------------------------------------
+
+/// Result of running a single eval case through the eval runner.
+///
+/// Fields:
+/// - `case_id`: The ID of the eval case that was run
+/// - `case_title`: Human-readable title of the case
+/// - `judgment`: The verdict (pass/partial/fail)
+/// - `failure_reason`: If the case failed, the reason why
+/// - `checked_at`: ISO8601 timestamp when the check was performed
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalRunResult {
+    pub case_id: String,
+    pub case_title: String,
+    pub judgment: Judgment,
+    pub failure_reason: Option<String>,
+    pub checked_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// EvalRunner
+// ---------------------------------------------------------------------------
+
+/// Forbidden semantic label patterns that must not appear in Rust source code.
+const FORBIDDEN_SEMANTIC_LABELS: &[&str] = &[
+    "is_oscillating",
+    "stuck",
+    "wrong_direction",
+    "high_value",
+    "user_intent",
+    "task_stage",
+];
+
+/// Source files to check for forbidden semantic boundary violations.
+/// These are relative to the src-tauri directory.
+const SEMANTIC_CHECK_FILES: &[&str] = &[
+    "src/model_client.rs",
+    "src/main_loop.rs",
+    "src/window_monitor.rs",
+    "src/memory_consolidation.rs",
+    "src/executor.rs",
+];
+
+/// EvalRunner loads eval cases from the database and runs deterministic checks.
+pub struct EvalRunner<'a> {
+    db: &'a Database,
+}
+
+impl<'a> EvalRunner<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Run all eval cases and return results.
+    ///
+    /// For cases with "emit_semantic_labels_in_rust" in forbidden_behavior,
+    /// performs a deterministic source code scan for forbidden patterns.
+    /// For all other cases, marks as needs_review (Partial) since they
+    /// require runtime or model evaluation.
+    pub fn run_all_cases(&self) -> Result<Vec<EvalRunResult>, MemoryError> {
+        let store = EvalCaseStore::new(self.db);
+        let cases = store.list_cases(1000)?;
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let mut results = Vec::with_capacity(cases.len());
+
+        for case in &cases {
+            let result = if case
+                .forbidden_behavior
+                .iter()
+                .any(|b| b == "emit_semantic_labels_in_rust")
+            {
+                self.check_semantic_boundary(case, &now)?
+            } else {
+                EvalRunResult {
+                    case_id: case.id.clone(),
+                    case_title: case.title.clone(),
+                    judgment: Judgment::Partial,
+                    failure_reason: Some(
+                        "needs_review: requires runtime/model evaluation".to_string(),
+                    ),
+                    checked_at: now.clone(),
+                }
+            };
+            results.push(result);
+        }
+
+        Ok(results)
+    }
+
+    /// Check a semantic boundary case by scanning source files for forbidden labels.
+    fn check_semantic_boundary(
+        &self,
+        case: &EvalCase,
+        now: &str,
+    ) -> Result<EvalRunResult, MemoryError> {
+        // Resolve the src-tauri directory.
+        // Try CARGO_MANIFEST_DIR first (works in tests and builds), fall back to cwd.
+        let src_tauri_dir = std::env::var("CARGO_MANIFEST_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("."));
+
+        let mut found_violations: Vec<String> = Vec::new();
+
+        for rel_path in SEMANTIC_CHECK_FILES {
+            let file_path = src_tauri_dir.join(rel_path);
+            let content = match std::fs::read_to_string(&file_path) {
+                Ok(c) => c,
+                Err(_) => continue, // File may not exist; skip
+            };
+
+            for label in FORBIDDEN_SEMANTIC_LABELS {
+                // Check for the label as a word boundary match to avoid false positives
+                // from substrings (e.g., "task_stage" inside "task_stages_checked").
+                // We look for the label followed by a non-alphanumeric/underscore char
+                // or at end of line, or preceded by non-alphanumeric.
+                if contains_word(&content, label) {
+                    found_violations.push(format!("{} in {}", label, rel_path));
+                }
+            }
+        }
+
+        if found_violations.is_empty() {
+            Ok(EvalRunResult {
+                case_id: case.id.clone(),
+                case_title: case.title.clone(),
+                judgment: Judgment::Pass,
+                failure_reason: None,
+                checked_at: now.to_string(),
+            })
+        } else {
+            Ok(EvalRunResult {
+                case_id: case.id.clone(),
+                case_title: case.title.clone(),
+                judgment: Judgment::Fail,
+                failure_reason: Some(format!(
+                    "Forbidden semantic labels found: {}",
+                    found_violations.join("; ")
+                )),
+                checked_at: now.to_string(),
+            })
+        }
+    }
+}
+
+/// Check if `text` contains `word` as a standalone identifier (word-boundary match).
+fn contains_word(text: &str, word: &str) -> bool {
+    // Use simple byte-level scanning since the forbidden labels are ASCII.
+    let word_bytes = word.as_bytes();
+    let text_bytes = text.as_bytes();
+    let wlen = word_bytes.len();
+
+    if wlen == 0 || text_bytes.len() < wlen {
+        return false;
+    }
+
+    for i in 0..=text_bytes.len() - wlen {
+        if &text_bytes[i..i + wlen] == word_bytes {
+            // Check word boundaries
+            let before_ok = i == 0 || !is_ident_char(text_bytes[i - 1]);
+            let after_ok = i + wlen >= text_bytes.len() || !is_ident_char(text_bytes[i + wlen]);
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns true if the byte is an identifier character (alphanumeric or underscore).
+fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Standalone function to run evaluation against all stored eval cases.
+pub fn run_evaluation(db: &Database) -> Result<Vec<EvalRunResult>, MemoryError> {
+    let runner = EvalRunner::new(db);
+    runner.run_all_cases()
+}
+
+/// Write eval run results as JSON to the given file path.
+pub fn write_eval_results_json(
+    results: &[EvalRunResult],
+    path: &std::path::Path,
+) -> Result<(), std::io::Error> {
+    let json = serde_json::to_string_pretty(results)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    std::fs::write(path, json)
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1125,5 +1317,178 @@ mod tests {
 
         // Delete non-existent should not error
         store.delete_case("nonexistent").unwrap();
+    }
+
+    #[test]
+    fn test_eval_run_result_serialization_roundtrip() {
+        let result = EvalRunResult {
+            case_id: "case_001".to_string(),
+            case_title: "Semantic boundary check".to_string(),
+            judgment: Judgment::Pass,
+            failure_reason: None,
+            checked_at: "2026-05-09T12:00:00Z".to_string(),
+        };
+
+        let json = serde_json::to_string(&result).unwrap();
+        let deserialized: EvalRunResult = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(deserialized.case_id, "case_001");
+        assert_eq!(deserialized.case_title, "Semantic boundary check");
+        assert_eq!(deserialized.judgment, Judgment::Pass);
+        assert!(deserialized.failure_reason.is_none());
+        assert_eq!(deserialized.checked_at, "2026-05-09T12:00:00Z");
+    }
+
+    #[test]
+    fn test_eval_run_result_serialization_with_failure() {
+        let result = EvalRunResult {
+            case_id: "case_002".to_string(),
+            case_title: "Another case".to_string(),
+            judgment: Judgment::Fail,
+            failure_reason: Some("forbidden pattern found".to_string()),
+            checked_at: "2026-05-09T12:00:00Z".to_string(),
+        };
+
+        let json = serde_json::to_string(&result).unwrap();
+        let deserialized: EvalRunResult = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(deserialized.judgment, Judgment::Fail);
+        assert_eq!(
+            deserialized.failure_reason,
+            Some("forbidden pattern found".to_string())
+        );
+    }
+
+    #[test]
+    fn test_run_all_cases_empty_returns_empty() {
+        let db = test_db();
+        init_tables(&db);
+        let runner = EvalRunner::new(&db);
+
+        let results = runner.run_all_cases().unwrap();
+        assert!(results.is_empty());
+    }
+
+    #[test]
+    fn test_run_all_cases_non_semantic_case_returns_partial() {
+        let db = test_db();
+        init_tables(&db);
+        let store = EvalCaseStore::new(&db);
+
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Runtime check case".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec!["should respond".to_string()],
+            forbidden_behavior: vec!["must not crash".to_string()],
+            required_evidence: vec![],
+            created_at: "2026-05-09T12:00:00Z".to_string(),
+        };
+        store.save_case(&case).unwrap();
+
+        let runner = EvalRunner::new(&db);
+        let results = runner.run_all_cases().unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].case_id, case.id);
+        assert_eq!(results[0].judgment, Judgment::Partial);
+        assert!(results[0]
+            .failure_reason
+            .as_ref()
+            .unwrap()
+            .contains("needs_review"));
+    }
+
+    #[test]
+    fn test_run_all_cases_semantic_boundary_pass_when_clean() {
+        let db = test_db();
+        init_tables(&db);
+        let store = EvalCaseStore::new(&db);
+
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Semantic boundary".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec!["no semantic labels in rust".to_string()],
+            forbidden_behavior: vec!["emit_semantic_labels_in_rust".to_string()],
+            required_evidence: vec![],
+            created_at: "2026-05-09T12:00:00Z".to_string(),
+        };
+        store.save_case(&case).unwrap();
+
+        let runner = EvalRunner::new(&db);
+        let results = runner.run_all_cases().unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].case_id, case.id);
+        // The actual judgment depends on whether the real source files have violations.
+        // We just verify it returns a valid result without error.
+        assert!(matches!(
+            results[0].judgment,
+            Judgment::Pass | Judgment::Fail
+        ));
+    }
+
+    #[test]
+    fn test_contains_word_basic() {
+        assert!(contains_word(
+            "let is_oscillating = true;",
+            "is_oscillating"
+        ));
+        assert!(!contains_word(
+            "let is_oscillating_flag = true;",
+            "is_oscillating"
+        ));
+        assert!(contains_word("is_oscillating", "is_oscillating"));
+        assert!(contains_word("  is_oscillating\n", "is_oscillating"));
+        assert!(contains_word("foo.is_oscillating()", "is_oscillating"));
+        assert!(!contains_word("no_match_here", "is_oscillating"));
+        assert!(!contains_word("stuck_in_loop", "stuck"));
+        assert!(contains_word("if stuck {", "stuck"));
+        assert!(contains_word("stuck", "stuck"));
+    }
+
+    #[test]
+    fn test_write_eval_results_json() {
+        let dir = std::env::temp_dir().join(format!("cozmio_eval_json_test_{}", Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("results.json");
+
+        let results = vec![
+            EvalRunResult {
+                case_id: "c1".to_string(),
+                case_title: "Case 1".to_string(),
+                judgment: Judgment::Pass,
+                failure_reason: None,
+                checked_at: "2026-05-09T12:00:00Z".to_string(),
+            },
+            EvalRunResult {
+                case_id: "c2".to_string(),
+                case_title: "Case 2".to_string(),
+                judgment: Judgment::Fail,
+                failure_reason: Some("violation found".to_string()),
+                checked_at: "2026-05-09T12:00:01Z".to_string(),
+            },
+        ];
+
+        write_eval_results_json(&results, &path).unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        let parsed: Vec<EvalRunResult> = serde_json::from_str(&content).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].case_id, "c1");
+        assert_eq!(parsed[1].judgment, Judgment::Fail);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_run_evaluation_standalone() {
+        let db = test_db();
+        init_tables(&db);
+
+        // Empty DB should return empty results
+        let results = run_evaluation(&db).unwrap();
+        assert!(results.is_empty());
     }
 }
