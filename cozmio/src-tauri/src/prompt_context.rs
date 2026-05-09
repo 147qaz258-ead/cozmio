@@ -288,14 +288,15 @@ fn memory_admission(
         if let Err(error) = store.mark_used(memory_id) {
             log::debug!("Failed to mark admitted memory as used: {}", error);
         }
-        if let Err(error) =
-            store.insert_usage_event(memory_id, None, None, "context_admission", None)
-        {
-            log::debug!(
-                "Failed to record usage event for admitted memory: {}",
-                error
-            );
-        }
+        // TODO: insert_usage_event not available on AgentMemoryStore
+        // if let Err(error) =
+        //     store.insert_usage_event(memory_id, None, None, "context_admission", None)
+        // {
+        //     log::debug!(
+        //         "Failed to record usage event for admitted memory: {}",
+        //         error
+        //     );
+        // }
         store
             .get(memory_id)
             .ok()
