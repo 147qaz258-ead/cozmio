@@ -897,6 +897,72 @@ body {
     gap: 12px;
 }
 
+.shadow-panel {
+    margin-bottom: 14px;
+}
+
+.shadow-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+}
+
+.shadow-card {
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #e8e0d0;
+    border-radius: 6px;
+    background: #fffdf8;
+}
+
+.shadow-card-head,
+.shadow-actions,
+.shadow-source-list {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.shadow-card-head {
+    justify-content: space-between;
+}
+
+.shadow-title {
+    color: #4a3a25;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.shadow-meta {
+    margin-top: 2px;
+    color: #8a7a65;
+    font-size: 11px;
+}
+
+.shadow-text {
+    max-height: 130px;
+    overflow: auto;
+    margin: 8px 0;
+}
+
+.shadow-source-list {
+    margin-bottom: 10px;
+}
+
+.shadow-actions {
+    justify-content: flex-end;
+}
+
+.shadow-eval-actions {
+    justify-content: flex-end;
+    margin-bottom: 10px;
+}
+
+.behavior-eval-row {
+    grid-template-columns: minmax(70px, auto) minmax(150px, auto) 1fr;
+}
+
 .executor-status-card {
     min-width: 0;
     padding: 12px;

@@ -85,6 +85,12 @@ export function createSettings() {
                         </label>
                     </div>
                     <div class="form-group">
+                        <label class="form-checkbox">
+                            <input type="checkbox" id="shadow-mode-enabled">
+                            <span>Shadow Mode：只记录本来会做什么，不自动派发</span>
+                        </label>
+                    </div>
+                    <div class="form-group">
                         <label class="form-label" for="execute-delay">执行延迟</label>
                         <div class="input-with-suffix">
                             <input type="number" id="execute-delay" class="form-input" min="0" max="30" value="1">
@@ -211,6 +217,7 @@ export async function loadSettings(panel, reset = false) {
                 execute_auto: true,
                 request_use_native_dialog: true,
                 execute_delay_secs: 1,
+                shadow_mode_enabled: false,
                 memory_flywheel_enabled: true,
                 memory_maintenance_mode: 'local',
                 consolidation_model_name: null,
@@ -229,6 +236,7 @@ export async function loadSettings(panel, reset = false) {
         const windowChangeCheckbox = panel.querySelector('#window-change-detection');
         const executeAutoCheckbox = panel.querySelector('#execute-auto');
         const requestNativeDialogCheckbox = panel.querySelector('#request-native-dialog');
+        const shadowModeCheckbox = panel.querySelector('#shadow-mode-enabled');
         const executeDelayInput = panel.querySelector('#execute-delay');
 
         if (ollamaUrlInput) ollamaUrlInput.value = config.ollama_url || '';
@@ -250,6 +258,7 @@ export async function loadSettings(panel, reset = false) {
         if (windowChangeCheckbox) windowChangeCheckbox.checked = config.window_change_detection !== false;
         if (executeAutoCheckbox) executeAutoCheckbox.checked = config.execute_auto === true;
         if (requestNativeDialogCheckbox) requestNativeDialogCheckbox.checked = config.request_use_native_dialog !== false;
+        if (shadowModeCheckbox) shadowModeCheckbox.checked = config.shadow_mode_enabled === true;
         if (executeDelayInput) executeDelayInput.value = config.execute_delay_secs || 1;
 
     } catch (err) {
@@ -273,6 +282,7 @@ async function saveSettings(panel) {
             window_change_detection: panel.querySelector('#window-change-detection')?.checked || false,
             execute_auto: panel.querySelector('#execute-auto')?.checked || false,
             request_use_native_dialog: panel.querySelector('#request-native-dialog')?.checked || false,
+            shadow_mode_enabled: panel.querySelector('#shadow-mode-enabled')?.checked || false,
             execute_delay_secs: parseInt(panel.querySelector('#execute-delay')?.value, 10) || 1,
             memory_flywheel_enabled: currentConfig.memory_flywheel_enabled !== false,
             memory_maintenance_mode: currentConfig.memory_maintenance_mode || 'local',

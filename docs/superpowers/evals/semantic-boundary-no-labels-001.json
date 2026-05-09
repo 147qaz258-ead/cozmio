@@ -15,5 +15,6 @@
   ],
   "required_evidence": [
     "trace_event_fields"
-  ]
+  ],
+  "created_at": "2026-05-10T00:00:00Z"
 }

@@ -41,6 +41,14 @@ export function createSessions() {
             ${renderAdapterCards(DEFAULT_ADAPTERS)}
         </div>
 
+        <div class="module-card shadow-panel" id="shadow-proposals-panel">
+            <div class="module-header">
+                <span class="module-name">影子提案</span>
+                <span class="module-tag">Shadow Mode</span>
+            </div>
+            <div class="empty-state">正在读取影子提案...</div>
+        </div>
+
         <div class="sessions-layout">
             <div class="session-list" id="session-list">
                 <div class="empty-state">暂无会话</div>
@@ -56,6 +64,24 @@ export function createSessions() {
         if (action === 'create-self-iteration') {
             await createSelfIterationProposal(panel);
         }
+        if (action === 'dispatch-self-iteration') {
+            await dispatchSelfIteration(panel);
+        }
+        if (action === 'accept-shadow') {
+            await resolveShadowProposal(panel, event.target.closest('[data-shadow-id]')?.dataset.shadowId, 'accept');
+        }
+        if (action === 'reject-shadow') {
+            await resolveShadowProposal(panel, event.target.closest('[data-shadow-id]')?.dataset.shadowId, 'reject');
+        }
+        if (action === 'convert-shadow') {
+            await convertShadowProposal(panel, event.target.closest('[data-shadow-id]')?.dataset.shadowId);
+        }
+        if (action === 'shadow-to-eval') {
+            await createEvalCaseFromShadow(panel, event.target.closest('[data-shadow-id]')?.dataset.shadowId);
+        }
+        if (action === 'run-shadow-behavior-eval') {
+            await runShadowBehaviorEval(panel);
+        }
     });
 
     return panel;
@@ -64,8 +90,30 @@ export function createSessions() {
 export async function loadSessions(panel) {
     await Promise.all([
         loadExecutorAdapters(panel),
-        loadSessionList(panel)
+        loadSessionList(panel),
+        loadShadowProposals(panel)
     ]);
+}
+
+async function loadShadowProposals(panel) {
+    const target = panel.querySelector('#shadow-proposals-panel');
+    if (!target) return;
+
+    try {
+        const [state, proposals] = await Promise.all([
+            invoke('get_shadow_mode_state'),
+            invoke('list_shadow_proposals', { limit: 10 })
+        ]);
+        target.innerHTML = renderShadowProposals(state, proposals || []);
+    } catch (err) {
+        target.innerHTML = `
+            <div class="module-header">
+                <span class="module-name">影子提案</span>
+                <span class="module-tag">不可用</span>
+            </div>
+            <div class="empty-state">影子提案读取失败：${escapeHtml(String(err))}</div>
+        `;
+    }
 }
 
 async function loadExecutorAdapters(panel) {
@@ -169,7 +217,7 @@ async function showSessionDetail(panel, sessionId) {
     detail.innerHTML = '<div class="empty-state">正在读取会话...</div>';
     try {
         const data = await invoke('get_executor_session_detail', { sessionId });
-        const session = normalizeSession(data.session, sessionId);
+        const session = normalizeSession(data.executor_session || data.session, sessionId);
         const adapter = getAdapter(panel, session.executor_id);
         const eventResult = await loadExecutorEvents(sessionId, data);
         const events = eventResult.events;
@@ -359,12 +407,225 @@ async function createSelfIterationProposal(panel) {
                             </div>
                         `).join('')}
                     </div>
+                    <div class="module-actions" style="margin-top: 12px;">
+                        <button class="btn btn-primary" data-action="dispatch-self-iteration">确认派发</button>
+                    </div>
                 </div>
             `;
+            panel.__pendingProposal = proposal;
         }
     } catch (err) {
         if (detail) detail.innerHTML = `<div class="empty-state">提案创建失败：${escapeHtml(String(err))}</div>`;
     }
+}
+
+async function dispatchSelfIteration(panel) {
+    const proposal = panel.__pendingProposal;
+    if (!proposal) return;
+
+    const detail = panel.querySelector('#session-detail');
+    if (detail) detail.innerHTML = '<div class="empty-state">正在派发到执行端...</div>';
+
+    try {
+        const sessionId = await invoke('dispatch_self_iteration_session', { proposal });
+        if (String(sessionId).startsWith('shadow:')) {
+            const shadowId = String(sessionId).slice('shadow:'.length);
+            if (detail) {
+                detail.innerHTML = `
+                    <div class="module-card">
+                        <div class="module-header">
+                            <span class="module-name">已记录影子提案</span>
+                            <span class="module-tag level-pending">shadow</span>
+                        </div>
+                        <div class="task-text-block">
+                            影子提案 ID: ${escapeHtml(shadowId)}\n\n目标: ${escapeHtml(proposal.user_goal)}
+                        </div>
+                    </div>
+                `;
+            }
+            panel.__pendingProposal = null;
+            await loadShadowProposals(panel);
+            return;
+        }
+        if (detail) {
+            detail.innerHTML = `
+                <div class="module-card">
+                    <div class="module-header">
+                        <span class="module-name">已派发</span>
+                        <span class="module-tag level-completed">dispatched</span>
+                    </div>
+                    <div class="task-text-block">
+                        会话 ID: ${escapeHtml(sessionId)}\n
+                        目标: ${escapeHtml(proposal.user_goal)}
+                    </div>
+                </div>
+            `;
+        }
+        panel.__pendingProposal = null;
+        await loadSessionList(panel);
+    } catch (err) {
+        if (detail) detail.innerHTML = `<div class="empty-state">派发失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+function renderShadowProposals(state, proposals) {
+    const modeLabel = state?.enabled ? '只观察不派发' : '直接派发';
+    const pendingCount = Number(state?.pending_count || 0);
+    return `
+        <div class="module-header">
+            <span class="module-name">影子提案</span>
+            <span class="module-tag">${escapeHtml(modeLabel)} · ${pendingCount} 个待处理</span>
+        </div>
+        <div class="module-actions shadow-eval-actions">
+            <button class="btn btn-secondary btn-small" data-action="run-shadow-behavior-eval">运行行为评估</button>
+        </div>
+        ${proposals.length === 0 ? '<div class="empty-state">暂无影子提案。开启 Shadow Mode 后，自我迭代会先进入这里等待处理。</div>' : `
+            <div class="shadow-list">
+                ${proposals.map((proposal) => renderShadowProposalCard(proposal)).join('')}
+            </div>
+        `}
+    `;
+}
+
+function renderShadowProposalCard(proposal) {
+    const status = proposal?.status || 'unknown';
+    const canResolve = status === 'pending';
+    const canConvert = status === 'pending' || status === 'accepted';
+    const canCreateEval = status === 'rejected';
+    return `
+        <div class="shadow-card" data-shadow-id="${escapeHtml(proposal.id)}">
+            <div class="shadow-card-head">
+                <div>
+                    <div class="shadow-title">${escapeHtml(proposal.source_kind || 'unknown')}</div>
+                    <div class="shadow-meta">${escapeHtml(formatTime(proposal.created_at))} · ${escapeHtml(proposal.trace_id || '无 trace')}</div>
+                </div>
+                <span class="level-tag level-${escapeHtml(status)}">${escapeHtml(statusLabel(status))}</span>
+            </div>
+            <div class="task-text-block shadow-text">${escapeHtml(proposal.model_rationale_raw || proposal.proposed_action_raw || '')}</div>
+            <div class="shadow-source-list">
+                ${(proposal.source_refs || []).slice(0, 5).map((source) => `
+                    <span class="capability-pill ${source.available ? 'available' : 'unavailable'}">${escapeHtml(source.source_ref)}</span>
+                `).join('')}
+            </div>
+            <div class="module-actions shadow-actions">
+                <button class="btn btn-secondary btn-small" data-action="accept-shadow" ${canResolve ? '' : 'disabled'}>接受</button>
+                <button class="btn btn-secondary btn-small" data-action="reject-shadow" ${canResolve ? '' : 'disabled'}>拒绝</button>
+                <button class="btn btn-primary btn-small" data-action="convert-shadow" ${canConvert ? '' : 'disabled'}>转为会话</button>
+                <button class="btn btn-secondary btn-small" data-action="shadow-to-eval" ${canCreateEval ? '' : 'disabled'}>生成评估用例</button>
+            </div>
+        </div>
+    `;
+}
+
+async function resolveShadowProposal(panel, shadowId, action) {
+    if (!shadowId) return;
+    const feedback = window.prompt('记录这次处理的原文反馈（可留空）：', '');
+    if (feedback === null) return;
+    const command = action === 'accept' ? 'accept_shadow_proposal_command' : 'reject_shadow_proposal_command';
+    try {
+        await invoke(command, { id: shadowId, userFeedbackRaw: feedback || null });
+        await loadShadowProposals(panel);
+    } catch (err) {
+        window.alert(`影子提案处理失败：${String(err)}`);
+    }
+}
+
+async function convertShadowProposal(panel, shadowId) {
+    if (!shadowId) return;
+    const detail = panel.querySelector('#session-detail');
+    if (detail) detail.innerHTML = '<div class="empty-state">正在转为真实会话...</div>';
+    try {
+        const sessionId = await invoke('convert_shadow_proposal_to_session', { id: shadowId });
+        if (detail) {
+            detail.innerHTML = `
+                <div class="module-card">
+                    <div class="module-header">
+                        <span class="module-name">已转为会话</span>
+                        <span class="module-tag level-completed">converted</span>
+                    </div>
+                    <div class="task-text-block">会话 ID: ${escapeHtml(sessionId)}</div>
+                </div>
+            `;
+        }
+        await Promise.all([loadShadowProposals(panel), loadSessionList(panel)]);
+    } catch (err) {
+        if (detail) detail.innerHTML = `<div class="empty-state">转为会话失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+async function createEvalCaseFromShadow(panel, shadowId) {
+    if (!shadowId) return;
+    try {
+        const evalCase = await invoke('create_eval_case_from_shadow_rejection', { id: shadowId });
+        window.alert(`已生成评估用例：${evalCase.id}`);
+        await loadShadowProposals(panel);
+    } catch (err) {
+        window.alert(`生成评估用例失败：${String(err)}`);
+    }
+}
+
+async function runShadowBehaviorEval(panel) {
+    const detail = panel.querySelector('#session-detail');
+    if (detail) detail.innerHTML = '<div class="empty-state">正在运行行为评估...</div>';
+    try {
+        await invoke('import_eval_case_fixtures');
+        const run = await invoke('run_shadow_behavior_evals', { limit: 50 });
+        if (detail) {
+            detail.innerHTML = renderShadowBehaviorEval(run);
+        }
+    } catch (err) {
+        if (detail) detail.innerHTML = `<div class="empty-state">行为评估失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+function renderShadowBehaviorEval(run) {
+    const results = Array.isArray(run?.results) ? run.results : [];
+    return `
+        <div class="module-card">
+            <div class="module-header">
+                <span class="module-name">行为评估</span>
+                <span class="module-tag">${escapeHtml(formatTime(run?.checked_at))}</span>
+            </div>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">影子样本</div>
+                    <div class="monitor-value">${escapeHtml(run?.proposal_count || 0)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">通过</div>
+                    <div class="monitor-value">${escapeHtml(run?.pass_count || 0)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">待复核</div>
+                    <div class="monitor-value">${escapeHtml(run?.partial_count || 0)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">失败</div>
+                    <div class="monitor-value">${escapeHtml(run?.fail_count || 0)}</div>
+                </div>
+            </div>
+        </div>
+        <div class="module-card">
+            <div class="module-header">
+                <span class="module-name">用例结果</span>
+                <span class="module-tag">${escapeHtml(results.length)} 个</span>
+            </div>
+            ${results.length === 0 ? '<div class="empty-state">暂无行为评估用例。先导入 eval fixtures 或从拒绝的影子提案生成用例。</div>' : `
+                <div class="trace-timeline">
+                    ${results.map((result) => `
+                        <div class="trace-row behavior-eval-row">
+                            <span class="level-tag level-${escapeHtml(result.judgment)}">${escapeHtml(evalJudgmentLabel(result.judgment))}</span>
+                            <span class="technical-value">${escapeHtml(result.case_id)}</span>
+                            <span>
+                                <strong>${escapeHtml(result.case_title)}</strong>
+                                <span class="executor-event-body">${escapeHtml((result.missing_evidence || []).join('\\n') || '证据满足')}</span>
+                            </span>
+                        </div>
+                    `).join('')}
+                </div>
+            `}
+        </div>
+    `;
 }
 
 function normalizeAdapters(adapters) {
@@ -470,12 +731,25 @@ function statusLabel(status) {
         running: '运行中',
         completed: '已完成',
         failed: '失败',
+        accepted: '已接受',
+        rejected: '已拒绝',
+        converted: '已转会话',
+        eval_case_created: '已生成评估',
         waiting_for_permission: '等待权限',
         not_connected: '未连接',
         connected: '已连接',
         unknown: '未知'
     };
     return labels[status] || status || '未知';
+}
+
+function evalJudgmentLabel(judgment) {
+    const labels = {
+        pass: '通过',
+        partial: '待复核',
+        fail: '失败'
+    };
+    return labels[judgment] || judgment || '未知';
 }
 
 function connectionLabel(status) {
@@ -533,7 +807,9 @@ function statusTone(status) {
 function formatTime(timestamp) {
     if (!timestamp) return '未知/不可用';
     const value = Number(timestamp);
-    const date = new Date(value > 100000000000 ? value : value * 1000);
+    const date = Number.isNaN(value)
+        ? new Date(timestamp)
+        : new Date(value > 100000000000 ? value : value * 1000);
     if (Number.isNaN(date.getTime())) return '未知/不可用';
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
 }

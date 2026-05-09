@@ -673,6 +673,7 @@ fn related_memories_for_packet(
         // Increment use_count for procedure memories when recalled
         if is_procedure && memory_id > 0 {
             let _ = store.mark_used(memory_id);
+            let _ = store.insert_usage_event(memory_id, None, None, "procedure_recall", None);
         }
 
         let last_used_at = parse_sqlite_time(memory.last_used_at.as_deref());
@@ -1634,6 +1635,7 @@ pub fn increment_procedure_use_count(memory_id: String) -> Result<i64, String> {
 
     // Increment use_count
     store.mark_used(id).map_err(|e| e.to_string())?;
+    let _ = store.insert_usage_event(id, None, None, "manual_use", None);
 
     // Return the new use_count
     let updated_memory = store

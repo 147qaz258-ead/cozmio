@@ -6,11 +6,11 @@ mod commands;
 mod config;
 mod eval_commands;
 mod evaluation;
-mod ledger;
 #[cfg(test)]
 mod executor;
 mod executor_adapter;
 mod experience_recorder;
+mod ledger;
 mod logging;
 mod main_loop;
 mod memory_commands;
@@ -24,6 +24,7 @@ mod protocol_handler;
 mod relay_bridge;
 mod runtime_state;
 mod self_iteration;
+mod shadow_mode;
 mod toast_verification;
 mod trace_ledger;
 mod tray;
@@ -135,6 +136,22 @@ fn main() {
     }));
 
     setup_file_logging(); // 初始化文件日志
+    if std::env::args().any(|arg| arg == "cozmio-hook") {
+        match claude_code_observer::read_and_ingest_hook_from_stdin() {
+            Ok(status) => {
+                let session_id = status
+                    .last_event
+                    .map(|event| event.session_id)
+                    .unwrap_or_default();
+                eprintln!("cozmio-hook ingested session_id={session_id}");
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("cozmio-hook failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     log::info!("[MAIN] File logging setup complete, starting cozmio::run()");
     cozmio::run()
 }
@@ -159,7 +176,12 @@ mod cozmio {
         restart_application, run_relay_demo, save_config, send_verification_toast, set_tray_state,
         show_main_window, start_running, stop_running,
     };
-    use eval_commands::{create_eval_case, delete_eval_case, get_eval_case, list_eval_cases};
+    use eval_commands::{
+        create_eval_case, delete_eval_case, evaluate_sample, get_eval_case,
+        get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
+        import_eval_case_fixtures, list_eval_cases, mark_evaluation_feedback_reviewed,
+        save_evaluation_sample,
+    };
     use memory_commands::{
         add_decision, build_activity_context, get_decision_memory, get_memory_stats,
         get_skill_memory, get_task_threads, import_existing_logs, run_suggestion_replay,
@@ -171,6 +193,12 @@ mod cozmio {
         get_procedure_recall_stats, increment_procedure_use_count, list_agent_memories,
         prepare_memory_consolidation, reject_agent_memory, replay_traces,
         run_manual_memory_consolidation, set_hot_context,
+    };
+    use shadow_mode::{
+        accept_shadow_proposal_command, convert_shadow_proposal_to_session,
+        create_eval_case_from_shadow_rejection, get_shadow_mode_state, get_shadow_proposal_command,
+        list_decision_items, list_shadow_proposals, reject_shadow_proposal_command,
+        resolve_decision_item, run_shadow_behavior_evals,
     };
     use tauri::Manager;
     use tauri_plugin_deep_link::DeepLinkExt;
@@ -276,6 +304,23 @@ mod cozmio {
                 list_eval_cases,
                 get_eval_case,
                 delete_eval_case,
+                save_evaluation_sample,
+                evaluate_sample,
+                get_evaluation_samples,
+                get_evaluation_results,
+                get_evaluation_feedback,
+                mark_evaluation_feedback_reviewed,
+                import_eval_case_fixtures,
+                get_shadow_mode_state,
+                list_shadow_proposals,
+                get_shadow_proposal_command,
+                accept_shadow_proposal_command,
+                reject_shadow_proposal_command,
+                convert_shadow_proposal_to_session,
+                create_eval_case_from_shadow_rejection,
+                list_decision_items,
+                resolve_decision_item,
+                run_shadow_behavior_evals,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");

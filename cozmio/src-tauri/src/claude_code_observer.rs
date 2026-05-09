@@ -758,6 +758,68 @@ pub fn import_transcript(
     Ok(state)
 }
 
+/// Read transcript lines for display without changing import offsets.
+///
+/// This is intentionally a factual reader: it returns mechanical line number,
+/// type, role, timestamp, and redacted/truncated content. It does not infer
+/// task meaning or user intent.
+pub fn read_transcript_lines(
+    transcript_path: &str,
+    max_lines: usize,
+) -> Result<Vec<TranscriptLine>, String> {
+    reject_path_traversal("transcript_path", transcript_path)?;
+
+    let path = PathBuf::from(transcript_path);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+
+    let file = fs::File::open(&path).map_err(|e| format!("failed to open transcript file: {e}"))?;
+    let reader = BufReader::new(file);
+    let mut lines = Vec::new();
+    let keep = max_lines.max(1);
+
+    for (line_number, line_result) in reader.lines().enumerate() {
+        if lines.len() >= keep {
+            break;
+        }
+
+        let raw_line = match line_result {
+            Ok(line) => line,
+            Err(e) => {
+                log::warn!(
+                    "transcript_read: failed to read line {} of {}: {e}",
+                    line_number + 1,
+                    transcript_path
+                );
+                continue;
+            }
+        };
+
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        match serde_json::from_str::<serde_json::Value>(trimmed) {
+            Ok(parsed) => {
+                if let Some(line) = parse_transcript_line(&parsed, line_number) {
+                    lines.push(line);
+                }
+            }
+            Err(_) => {
+                log::warn!(
+                    "transcript_read: invalid JSON on line {} of {}, skipping",
+                    line_number + 1,
+                    transcript_path
+                );
+            }
+        }
+    }
+
+    Ok(lines)
+}
+
 /// Retrieve the import state for a given session, if any.
 pub fn get_import_state(session_id: &str) -> Option<TranscriptImportState> {
     import_state_store()

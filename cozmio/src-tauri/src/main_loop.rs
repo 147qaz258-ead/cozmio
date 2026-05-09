@@ -28,7 +28,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut consecutive_panics: u32 = 0;
 
     loop {
-        // Watchdog: detect stuck iterations
+        // Watchdog: detect long-running iterations by elapsed time.
         if let Some(start) = iteration_start {
             let elapsed = start.elapsed();
             if elapsed > Duration::from_secs(60) {

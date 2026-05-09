@@ -15,8 +15,16 @@ use crate::evaluation::{
 use crate::relay_bridge::{send_inference_request, BoxInferenceResult};
 use chrono::Utc;
 use cozmio_memory::Database;
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalFixtureImportResult {
+    pub imported_count: usize,
+    pub skipped_count: usize,
+    pub fixture_ids: Vec<String>,
+}
 
 // ---------------------------------------------------------------------------
 // Implementation helpers
@@ -560,4 +568,58 @@ pub fn delete_eval_case(app: tauri::AppHandle, id: String) -> Result<(), String>
         .map_err(|e| format!("Failed to delete eval case: {}", e))?;
     log::info!("Deleted eval case id={}", id);
     Ok(())
+}
+
+#[tauri::command]
+pub fn import_eval_case_fixtures(app: tauri::AppHandle) -> Result<EvalFixtureImportResult, String> {
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    let fixture_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("docs")
+        .join("superpowers")
+        .join("evals");
+
+    let mut imported_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut fixture_ids = Vec::new();
+    let entries = std::fs::read_dir(&fixture_dir).map_err(|e| {
+        format!(
+            "Failed to read eval fixture directory {:?}: {}",
+            fixture_dir, e
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to read eval fixture entry: {e}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read eval fixture {:?}: {}", path, e))?;
+        let case = serde_json::from_str::<EvalCase>(&content)
+            .map_err(|e| format!("Failed to parse eval fixture {:?}: {}", path, e))?;
+        case.validate()?;
+        fixture_ids.push(case.id.clone());
+        if store
+            .get_case(&case.id)
+            .map_err(|e| format!("Failed to check eval fixture {}: {}", case.id, e))?
+            .is_some()
+        {
+            skipped_count += 1;
+            continue;
+        }
+        store
+            .save_case(&case)
+            .map_err(|e| format!("Failed to save eval fixture {}: {}", case.id, e))?;
+        imported_count += 1;
+    }
+    Ok(EvalFixtureImportResult {
+        imported_count,
+        skipped_count,
+        fixture_ids,
+    })
 }

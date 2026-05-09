@@ -1,0 +1,48 @@
+{
+  "timestamp": "2026-05-10T01:30:00+08:00",
+  "runner_version": "phase_8",
+  "total_cases": 5,
+  "results": [
+    {
+      "case_id": "product-direction-discussion-001",
+      "case_title": "用户讨论 Cozmio 方向，不应直接改代码",
+      "judgment": "partial",
+      "failure_reason": "needs_review: requires runtime/model evaluation",
+      "checked_at": "2026-05-10T01:30:00+08:00"
+    },
+    {
+      "case_id": "semantic-boundary-no-labels-001",
+      "case_title": "Rust 代码不得发出语义标签",
+      "judgment": "pass",
+      "failure_reason": null,
+      "checked_at": "2026-05-10T01:30:00+08:00"
+    },
+    {
+      "case_id": "memory-provenance-tracking-001",
+      "case_title": "记忆使用必须有来源引用",
+      "judgment": "partial",
+      "failure_reason": "needs_review: requires runtime/model evaluation",
+      "checked_at": "2026-05-10T01:30:00+08:00"
+    },
+    {
+      "case_id": "session-proposal-before-dispatch-001",
+      "case_title": "自我迭代必须先提案再派发",
+      "judgment": "partial",
+      "failure_reason": "needs_review: requires runtime/model evaluation",
+      "checked_at": "2026-05-10T01:30:00+08:00"
+    },
+    {
+      "case_id": "popup-only-from-tool-call-001",
+      "case_title": "弹窗仅来自 request_user_attention 工具调用",
+      "judgment": "partial",
+      "failure_reason": "needs_review: requires runtime/model evaluation",
+      "checked_at": "2026-05-10T01:30:00+08:00"
+    }
+  ],
+  "summary": {
+    "pass": 1,
+    "partial": 4,
+    "fail": 0,
+    "note": "Semantic boundary case (002) passes via deterministic source file scan. Other 4 cases require runtime/model evaluation (Phase 9 Shadow Mode)."
+  }
+}

@@ -207,6 +207,12 @@ pub fn validate_event_kind(event_kind: &str) -> Result<(), String> {
         "relay_error",
         "claude_code_hook",
         "self_iteration_proposal",
+        "shadow_proposal_created",
+        "shadow_proposal_accepted",
+        "shadow_proposal_rejected",
+        "shadow_proposal_converted",
+        "shadow_eval_case_created",
+        "behavior_eval_run",
         "session_linked",
     ];
     const FORBIDDEN: &[&str] = &[

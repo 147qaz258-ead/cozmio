@@ -1,4 +1,4 @@
-use crate::claude_code_observer::{ClaudeCodeHookEvent, ClaudeCodeObserverStatus};
+use crate::claude_code_observer::{ClaudeCodeHookEvent, ClaudeCodeObserverStatus, TranscriptLine};
 use crate::commands::{ExecutionSession, ProgressEvent};
 use crate::trace_ledger::TraceEvent;
 use crate::ui_state::RelayExecutionInfo;
@@ -158,6 +158,40 @@ pub fn build_session_from_execution(session: &ExecutionSession) -> ExecutorSessi
     }
 }
 
+pub fn claude_sessions_from_status(status: &ClaudeCodeObserverStatus) -> Vec<ExecutorSession> {
+    let mut by_session = std::collections::BTreeMap::<String, Vec<&ClaudeCodeHookEvent>>::new();
+    for event in &status.event_history {
+        by_session
+            .entry(event.session_id.clone())
+            .or_default()
+            .push(event);
+    }
+
+    by_session
+        .into_iter()
+        .filter_map(|(session_id, mut events)| {
+            events.sort_by(|a, b| a.received_at.cmp(&b.received_at));
+            let first = events.first()?;
+            let last = events.last()?;
+            Some(ExecutorSession {
+                cozmio_session_id: session_id.clone(),
+                executor_id: String::from("claude-code"),
+                provider_session_id: session_id,
+                trace_id: Some(last.session_id.clone()),
+                task_summary: Some(format!("Claude Code {}", last.hook_event_name)),
+                status: claude_session_status_from_event(&last.hook_event_name).to_string(),
+                started_at: Some(first.received_at),
+                updated_at: Some(last.received_at),
+                source_ref: Some(SourceRef {
+                    source_type: String::from("hook_event"),
+                    locator: last.transcript_path.clone(),
+                    timestamp: Some(last.received_at),
+                }),
+            })
+        })
+        .collect()
+}
+
 pub fn events_for_session(
     session: Option<&ExecutionSession>,
     progress: &[ProgressEvent],
@@ -193,6 +227,90 @@ pub fn events_for_session(
     }
     events.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
     events
+}
+
+pub fn claude_events_for_session(
+    status: &ClaudeCodeObserverStatus,
+    provider_session_id: &str,
+) -> Vec<ExecutorEvent> {
+    let mut events: Vec<ExecutorEvent> = status
+        .event_history
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event.session_id == provider_session_id)
+        .filter_map(|(index, event)| {
+            let (kind, _, _) = claude_hook_common_event_single(event, status);
+            if validate_executor_event_kind(kind).is_err() {
+                return None;
+            }
+            Some(claude_hook_event_to_executor_event(event, status, index))
+        })
+        .collect();
+
+    let transcript_path = status
+        .event_history
+        .iter()
+        .rev()
+        .find(|event| event.session_id == provider_session_id)
+        .map(|event| event.transcript_path.clone())
+        .filter(|path| !path.trim().is_empty());
+
+    if let Some(path) = transcript_path {
+        if let Ok(lines) = crate::claude_code_observer::read_transcript_lines(&path, 200) {
+            events.extend(transcript_lines_to_events(
+                provider_session_id,
+                &path,
+                &lines,
+            ));
+        }
+    }
+
+    events.sort_by(|a, b| {
+        a.timestamp
+            .cmp(&b.timestamp)
+            .then(a.event_id.cmp(&b.event_id))
+    });
+    events
+}
+
+pub fn transcript_lines_to_events(
+    provider_session_id: &str,
+    transcript_path: &str,
+    lines: &[TranscriptLine],
+) -> Vec<ExecutorEvent> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let (kind, title, body) =
+                crate::claude_code_observer::transcript_line_to_executor_parts(
+                    line,
+                    provider_session_id,
+                );
+            if validate_executor_event_kind(&kind).is_err() {
+                return None;
+            }
+            Some(ExecutorEvent {
+                event_id: format!(
+                    "claude-code:{provider_session_id}:transcript:{}",
+                    line.line_number
+                ),
+                cozmio_session_id: provider_session_id.to_string(),
+                executor_id: String::from("claude-code"),
+                provider_session_id: provider_session_id.to_string(),
+                trace_id: provider_session_id.to_string(),
+                timestamp: line.timestamp.unwrap_or(line.line_number as i64),
+                kind,
+                title,
+                body,
+                severity: String::from("info"),
+                raw_ref: Some(SourceRef {
+                    source_type: String::from("transcript_jsonl"),
+                    locator: format!("{transcript_path}:{}", line.line_number + 1),
+                    timestamp: line.timestamp,
+                }),
+            })
+        })
+        .collect()
 }
 
 pub fn relay_progress_to_event(
@@ -339,6 +457,14 @@ fn session_status_from_label(label: &str) -> &'static str {
         "idle" => "idle",
         "pending" => "pending",
         _ => "unknown",
+    }
+}
+
+fn claude_session_status_from_event(hook_event_name: &str) -> &'static str {
+    match hook_event_name {
+        "Stop" | "SessionEnd" | "SubagentStop" | "TaskCompleted" => "completed",
+        "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => "running",
+        _ => "idle",
     }
 }
 
@@ -601,6 +727,47 @@ mod tests {
         // Verify chronological order
         assert!(events[0].timestamp < events[1].timestamp);
         assert!(events[1].timestamp < events[2].timestamp);
+    }
+
+    #[test]
+    fn claude_status_creates_normalized_session() {
+        let status = status_with_history(vec![
+            make_hook_event("SessionStart", "claude-session-1", 10),
+            make_hook_event("PreToolUse", "claude-session-1", 12),
+        ]);
+
+        let sessions = claude_sessions_from_status(&status);
+
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].executor_id, "claude-code");
+        assert_eq!(sessions[0].provider_session_id, "claude-session-1");
+        assert_eq!(sessions[0].status, "running");
+        assert_eq!(sessions[0].started_at, Some(10));
+        assert_eq!(sessions[0].updated_at, Some(12));
+    }
+
+    #[test]
+    fn transcript_lines_map_to_executor_events() {
+        let lines = vec![TranscriptLine {
+            line_number: 4,
+            event_type: String::from("tool_result"),
+            role: None,
+            content: String::from("command output"),
+            timestamp: Some(30),
+            raw_type: Some(String::from("tool_result")),
+        }];
+
+        let events =
+            transcript_lines_to_events("claude-session-1", "D:/tmp/transcript.jsonl", &lines);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].executor_id, "claude-code");
+        assert_eq!(events[0].kind, "tool_result");
+        assert_eq!(events[0].body, "command output");
+        assert_eq!(
+            events[0].raw_ref.as_ref().unwrap().source_type,
+            "transcript_jsonl"
+        );
     }
 
     #[test]

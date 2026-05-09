@@ -528,6 +528,7 @@ mod tests {
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
+            shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             consolidation_model_name: None,
             last_check_at: None,

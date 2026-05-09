@@ -12,6 +12,8 @@ pub struct Config {
     pub execute_auto: bool,
     pub request_use_native_dialog: bool,
     pub execute_delay_secs: u64,
+    #[serde(default)]
+    pub shadow_mode_enabled: bool,
     #[serde(default = "default_true")]
     pub memory_flywheel_enabled: bool,
     #[serde(default = "default_memory_mode")]
@@ -46,6 +48,7 @@ impl Default for Config {
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
+            shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
@@ -117,6 +120,7 @@ mod tests {
         assert!(config.execute_auto);
         assert!(config.request_use_native_dialog);
         assert_eq!(config.execute_delay_secs, 1);
+        assert!(!config.shadow_mode_enabled);
         assert!(config.memory_flywheel_enabled);
         assert!(config.last_check_at.is_none());
         assert_eq!(config.update_channel, "stable");
@@ -156,6 +160,7 @@ mod tests {
             execute_auto: false,
             request_use_native_dialog: false,
             execute_delay_secs: 5,
+            shadow_mode_enabled: true,
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
@@ -187,6 +192,7 @@ mod tests {
         assert!(!loaded.execute_auto);
         assert!(!loaded.request_use_native_dialog);
         assert_eq!(loaded.execute_delay_secs, 5);
+        assert!(loaded.shadow_mode_enabled);
         assert_eq!(
             loaded.last_check_at,
             Some("2024-01-01T00:00:00Z".to_string())

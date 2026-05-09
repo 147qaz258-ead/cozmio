@@ -1625,8 +1625,25 @@ pub fn list_executor_adapters(
 pub fn list_executor_sessions(
     state: State<AppState>,
     limit: Option<u32>,
-) -> Result<Vec<ExecutionSession>, String> {
-    get_execution_sessions(state, limit)
+) -> Result<Vec<crate::executor_adapter::ExecutorSession>, String> {
+    let max = limit.unwrap_or(50) as usize;
+    let mut sessions: Vec<crate::executor_adapter::ExecutorSession> =
+        get_execution_sessions(state, Some(max as u32))?
+            .iter()
+            .map(crate::executor_adapter::build_session_from_execution)
+            .collect();
+
+    sessions.extend(crate::executor_adapter::claude_sessions_from_status(
+        &crate::claude_code_observer::current_status(),
+    ));
+    sessions.sort_by(|a, b| {
+        b.updated_at
+            .unwrap_or(0)
+            .cmp(&a.updated_at.unwrap_or(0))
+            .then(b.started_at.unwrap_or(0).cmp(&a.started_at.unwrap_or(0)))
+    });
+    sessions.truncate(max);
+    Ok(sessions)
 }
 
 #[tauri::command]
@@ -1638,8 +1655,14 @@ pub fn list_executor_events(
     let session = sessions
         .iter()
         .find(|session| session.session_id == session_id);
+    if session.is_none() {
+        return Ok(crate::executor_adapter::claude_events_for_session(
+            &crate::claude_code_observer::current_status(),
+            &session_id,
+        ));
+    }
     let trace_id = session.and_then(|session| session.trace_id.clone());
-    let progress = get_session_progress(state, session_id)?;
+    let progress = get_session_progress(state, session_id.clone())?;
     let trace_events = crate::trace_ledger::list_events(trace_id.as_deref())?;
     Ok(crate::executor_adapter::events_for_session(
         session,
@@ -1661,17 +1684,27 @@ pub fn get_executor_session_detail(
     let trace_id = session
         .as_ref()
         .and_then(|session| session.trace_id.clone());
-    let progress = get_session_progress(state, session_id)?;
+    let progress = get_session_progress(state, session_id.clone())?;
     let trace_events = crate::trace_ledger::list_events(trace_id.as_deref())?;
+    let claude_status = crate::claude_code_observer::current_status();
     let executor_session = session
         .as_ref()
-        .map(crate::executor_adapter::build_session_from_execution);
-    let executor_events = crate::executor_adapter::events_for_session(
-        session.as_ref(),
-        &progress,
-        &trace_events,
-        crate::claude_code_observer::current_status(),
-    );
+        .map(crate::executor_adapter::build_session_from_execution)
+        .or_else(|| {
+            crate::executor_adapter::claude_sessions_from_status(&claude_status)
+                .into_iter()
+                .find(|session| session.cozmio_session_id == session_id)
+        });
+    let executor_events = if session.is_some() {
+        crate::executor_adapter::events_for_session(
+            session.as_ref(),
+            &progress,
+            &trace_events,
+            claude_status,
+        )
+    } else {
+        crate::executor_adapter::claude_events_for_session(&claude_status, &session_id)
+    };
     Ok(ExecutorSessionDetail {
         session,
         progress,
@@ -1738,6 +1771,19 @@ pub fn create_self_iteration_session(
 
 #[tauri::command]
 pub fn dispatch_self_iteration_session(
+    app: tauri::AppHandle,
+    proposal: crate::self_iteration::PendingSessionProposal,
+) -> Result<String, String> {
+    let config = Config::load().unwrap_or_default();
+    if config.shadow_mode_enabled {
+        let shadow = crate::shadow_mode::create_shadow_proposal_from_self_iteration(&proposal)?;
+        return Ok(format!("shadow:{}", shadow.id));
+    }
+
+    dispatch_self_iteration_session_direct(app, proposal)
+}
+
+pub(crate) fn dispatch_self_iteration_session_direct(
     app: tauri::AppHandle,
     proposal: crate::self_iteration::PendingSessionProposal,
 ) -> Result<String, String> {
