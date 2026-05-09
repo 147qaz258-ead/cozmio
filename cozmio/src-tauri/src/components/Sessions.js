@@ -49,6 +49,14 @@ export function createSessions() {
             <div class="empty-state">正在读取影子提案...</div>
         </div>
 
+        <div class="module-card decision-queue-panel" id="decision-queue-panel">
+            <div class="module-header">
+                <span class="module-name">决策队列</span>
+                <span class="module-tag">Decisions</span>
+            </div>
+            <div class="empty-state">正在读取决策...</div>
+        </div>
+
         <div class="sessions-layout">
             <div class="session-list" id="session-list">
                 <div class="empty-state">暂无会话</div>
@@ -82,6 +90,15 @@ export function createSessions() {
         if (action === 'run-shadow-behavior-eval') {
             await runShadowBehaviorEval(panel);
         }
+        if (action === 'resolve-decision') {
+            const id = event.target.closest('[data-decision-id]')?.dataset.decisionId;
+            const resolution = prompt('Resolution:');
+            if (id && resolution) await resolveDecision(panel, id, resolution);
+        }
+        if (action === 'dismiss-decision') {
+            const id = event.target.closest('[data-decision-id]')?.dataset.decisionId;
+            if (id) await dismissDecision(panel, id);
+        }
     });
 
     return panel;
@@ -91,7 +108,8 @@ export async function loadSessions(panel) {
     await Promise.all([
         loadExecutorAdapters(panel),
         loadSessionList(panel),
-        loadShadowProposals(panel)
+        loadShadowProposals(panel),
+        loadDecisions(panel)
     ]);
 }
 
@@ -626,6 +644,78 @@ function renderShadowBehaviorEval(run) {
             `}
         </div>
     `;
+}
+
+// ── Decision Queue ──────────────────────────────────────────────
+
+async function loadDecisions(panel) {
+    const target = panel.querySelector('#decision-queue-panel');
+    if (!target) return;
+    try {
+        const decisions = await invoke('list_decisions', { status: 'pending' });
+        if (!decisions || decisions.length === 0) {
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">决策队列</span>
+                    <span class="module-tag">Decisions</span>
+                </div>
+                <div class="empty-state">没有待处理的决策。</div>
+            `;
+            return;
+        }
+        target.innerHTML = `
+            <div class="module-header">
+                <span class="module-name">决策队列</span>
+                <span class="module-tag">${decisions.length} pending</span>
+            </div>
+            ${decisions.map(renderDecisionCard).join('')}
+        `;
+    } catch (err) {
+        console.error('Failed to load decisions:', err);
+        target.innerHTML = `
+            <div class="module-header">
+                <span class="module-name">决策队列</span>
+                <span class="module-tag">Error</span>
+            </div>
+            <div class="empty-state">读取决策失败：${escapeHtml(String(err))}</div>
+        `;
+    }
+}
+
+function renderDecisionCard(d) {
+    return `
+        <div class="decision-card" data-decision-id="${d.id}">
+            <div class="decision-header">
+                <span class="decision-source">${escapeHtml(d.source_kind)}</span>
+                <span class="decision-risk risk-${d.risk_level}">${escapeHtml(d.risk_level)}</span>
+            </div>
+            <div class="decision-title">${escapeHtml(d.title)}</div>
+            <div class="decision-reason">${escapeHtml(d.reason)}</div>
+            <div class="decision-action">建议：${escapeHtml(d.recommended_action)}</div>
+            <div class="decision-actions">
+                <button class="btn btn-primary btn-sm" data-action="resolve-decision">解决</button>
+                <button class="btn btn-secondary btn-sm" data-action="dismiss-decision">忽略</button>
+            </div>
+        </div>
+    `;
+}
+
+async function resolveDecision(panel, id, resolution) {
+    try {
+        await invoke('resolve_decision', { id, resolution });
+        await loadDecisions(panel);
+    } catch (err) {
+        alert('解决决策失败：' + err);
+    }
+}
+
+async function dismissDecision(panel, id) {
+    try {
+        await invoke('dismiss_decision', { id });
+        await loadDecisions(panel);
+    } catch (err) {
+        alert('忽略决策失败：' + err);
+    }
 }
 
 function normalizeAdapters(adapters) {

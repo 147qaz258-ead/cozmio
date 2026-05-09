@@ -91,6 +91,14 @@ export function createSettings() {
                         </label>
                     </div>
                     <div class="form-group">
+                        <label class="form-label" for="autonomy-mode">自治模式</label>
+                        <select id="autonomy-mode" class="form-input">
+                            <option value="observe_only">仅观察 — 不自动派发</option>
+                            <option value="confirm_dispatch" selected>确认派发 — 需用户确认</option>
+                            <option value="auto_dispatch_low_risk">低风险自动派发</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
                         <label class="form-label" for="execute-delay">执行延迟</label>
                         <div class="input-with-suffix">
                             <input type="number" id="execute-delay" class="form-input" min="0" max="30" value="1">
@@ -218,6 +226,7 @@ export async function loadSettings(panel, reset = false) {
                 request_use_native_dialog: true,
                 execute_delay_secs: 1,
                 shadow_mode_enabled: false,
+                autonomy_mode: 'confirm_dispatch',
                 memory_flywheel_enabled: true,
                 memory_maintenance_mode: 'local',
                 consolidation_model_name: null,
@@ -259,6 +268,8 @@ export async function loadSettings(panel, reset = false) {
         if (executeAutoCheckbox) executeAutoCheckbox.checked = config.execute_auto === true;
         if (requestNativeDialogCheckbox) requestNativeDialogCheckbox.checked = config.request_use_native_dialog !== false;
         if (shadowModeCheckbox) shadowModeCheckbox.checked = config.shadow_mode_enabled === true;
+        const autonomyModeSelect = panel.querySelector('#autonomy-mode');
+        if (autonomyModeSelect) autonomyModeSelect.value = config.autonomy_mode || 'confirm_dispatch';
         if (executeDelayInput) executeDelayInput.value = config.execute_delay_secs || 1;
 
     } catch (err) {
@@ -283,6 +294,7 @@ async function saveSettings(panel) {
             execute_auto: panel.querySelector('#execute-auto')?.checked || false,
             request_use_native_dialog: panel.querySelector('#request-native-dialog')?.checked || false,
             shadow_mode_enabled: panel.querySelector('#shadow-mode-enabled')?.checked || false,
+            autonomy_mode: panel.querySelector('#autonomy-mode')?.value || 'confirm_dispatch',
             execute_delay_secs: parseInt(panel.querySelector('#execute-delay')?.value, 10) || 1,
             memory_flywheel_enabled: currentConfig.memory_flywheel_enabled !== false,
             memory_maintenance_mode: currentConfig.memory_maintenance_mode || 'local',

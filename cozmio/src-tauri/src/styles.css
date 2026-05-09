@@ -963,6 +963,69 @@ body {
     grid-template-columns: minmax(70px, auto) minmax(150px, auto) 1fr;
 }
 
+/* ── Decision Queue ─────────────────────── */
+
+.decision-queue-panel {
+    margin-bottom: 14px;
+}
+
+.decision-card {
+    padding: 10px 12px;
+    border: 1px solid #e8e0d0;
+    border-radius: 6px;
+    background: #fffdf8;
+    margin-top: 8px;
+}
+
+.decision-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+
+.decision-source {
+    font-size: 11px;
+    color: #8a7a65;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.decision-risk {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 3px;
+}
+
+.risk-low { background: #e8f5e9; color: #2e7d32; }
+.risk-medium { background: #fff3e0; color: #e65100; }
+.risk-high { background: #fce4ec; color: #c62828; }
+
+.decision-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #4a3a25;
+    margin-bottom: 4px;
+}
+
+.decision-reason {
+    font-size: 12px;
+    color: #6a5a45;
+    margin-bottom: 4px;
+}
+
+.decision-action {
+    font-size: 12px;
+    color: #2e7d32;
+    font-style: italic;
+    margin-bottom: 8px;
+}
+
+.decision-actions {
+    display: flex;
+    gap: 8px;
+}
+
 .executor-status-card {
     min-width: 0;
     padding: 12px;
