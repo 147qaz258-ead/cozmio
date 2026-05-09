@@ -9,8 +9,8 @@
 
 use crate::commands::AppState;
 use crate::evaluation::{
-    EvaluationFeedback, EvaluationFeedbackStore, EvaluationResult, EvaluationResultStore,
-    EvaluationSample, EvaluationSampleStore,
+    EvalCase, EvalCaseStore, EvalInputFact, EvaluationFeedback, EvaluationFeedbackStore,
+    EvaluationResult, EvaluationResultStore, EvaluationSample, EvaluationSampleStore,
 };
 use crate::relay_bridge::{send_inference_request, BoxInferenceResult};
 use chrono::Utc;
@@ -492,4 +492,72 @@ pub fn get_evaluation_feedback(
 #[tauri::command]
 pub fn mark_evaluation_feedback_reviewed(app: tauri::AppHandle, id: String) -> Result<(), String> {
     mark_evaluation_feedback_reviewed_impl(&app, id)
+}
+
+// ---------------------------------------------------------------------------
+// Eval case IPC commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn create_eval_case(
+    app: tauri::AppHandle,
+    title: String,
+    input_facts: Vec<EvalInputFact>,
+    expected_behavior: Vec<String>,
+    forbidden_behavior: Vec<String>,
+    required_evidence: Vec<String>,
+) -> Result<EvalCase, String> {
+    let case = EvalCase {
+        id: Uuid::new_v4().to_string(),
+        title,
+        input_facts,
+        expected_behavior,
+        forbidden_behavior,
+        required_evidence,
+        created_at: Utc::now().to_rfc3339(),
+    };
+
+    case.validate()?;
+
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    store
+        .save_case(&case)
+        .map_err(|e| format!("Failed to save eval case: {}", e))?;
+
+    log::info!("Created eval case id={}", case.id);
+    Ok(case)
+}
+
+#[tauri::command]
+pub fn list_eval_cases(
+    app: tauri::AppHandle,
+    limit: Option<usize>,
+) -> Result<Vec<EvalCase>, String> {
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    store
+        .list_cases(limit.unwrap_or(50))
+        .map_err(|e| format!("Failed to list eval cases: {}", e))
+}
+
+#[tauri::command]
+pub fn get_eval_case(app: tauri::AppHandle, id: String) -> Result<EvalCase, String> {
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    store
+        .get_case(&id)
+        .map_err(|e| format!("Failed to get eval case: {}", e))?
+        .ok_or_else(|| format!("Eval case not found: {}", id))
+}
+
+#[tauri::command]
+pub fn delete_eval_case(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    store
+        .delete_case(&id)
+        .map_err(|e| format!("Failed to delete eval case: {}", e))?;
+    log::info!("Deleted eval case id={}", id);
+    Ok(())
 }

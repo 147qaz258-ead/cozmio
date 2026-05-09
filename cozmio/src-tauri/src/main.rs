@@ -4,6 +4,7 @@ mod app_running;
 mod claude_code_observer;
 mod commands;
 mod config;
+mod eval_commands;
 mod evaluation;
 #[cfg(test)]
 mod executor;
@@ -146,10 +147,10 @@ mod cozmio {
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
         confirm_pending_task, confirm_pending_task_by_token, create_self_iteration_session,
-        dispatch_self_iteration_session,
-        dismiss_pending_task, dismiss_update_reminder, get_claude_code_observer_status, get_config,
-        get_execution_sessions, get_executor_session_detail, get_history, get_running_state,
-        get_runtime_state, get_session_progress, get_tray_state, get_ui_state, get_update_state,
+        dismiss_pending_task, dismiss_update_reminder, dispatch_self_iteration_session,
+        get_claude_code_observer_status, get_config, get_execution_sessions,
+        get_executor_session_detail, get_history, get_running_state, get_runtime_state,
+        get_session_progress, get_tray_state, get_ui_state, get_update_state,
         get_verification_result, hide_main_window, ingest_claude_code_hook_event,
         install_claude_code_local_hooks, interrupt_current_task, list_executor_adapters,
         list_executor_events, list_executor_sessions, list_models, list_trace_events, mini_action,
@@ -157,6 +158,7 @@ mod cozmio {
         restart_application, run_relay_demo, save_config, send_verification_toast, set_tray_state,
         show_main_window, start_running, stop_running,
     };
+    use eval_commands::{create_eval_case, delete_eval_case, get_eval_case, list_eval_cases};
     use memory_commands::{
         add_decision, build_activity_context, get_decision_memory, get_memory_stats,
         get_skill_memory, get_task_threads, import_existing_logs, run_suggestion_replay,
@@ -269,6 +271,10 @@ mod cozmio {
                 check_for_updates,
                 restart_application,
                 dismiss_update_reminder,
+                create_eval_case,
+                list_eval_cases,
+                get_eval_case,
+                delete_eval_case,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");
