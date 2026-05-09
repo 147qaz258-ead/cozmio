@@ -123,6 +123,15 @@ pub fn record_observation(
     input.trace_id = trace_id.map(str::to_string);
     input.window_title = Some(window_title.to_string());
     input.process_name = Some(process_name.to_string());
+    crate::trace_ledger::append_factual_event(
+        "observation",
+        trace_id,
+        None,
+        "experience_recorder",
+        Some(window_title),
+        Some(process_name),
+        Some(&format!("captured_at={captured_at}")),
+    );
     record_and_log(input);
 }
 
@@ -149,6 +158,18 @@ pub fn record_model_output(
     input.window_title = Some(window_title.to_string());
     input.process_name = Some(process_name.to_string());
     input.raw_ref = Some(format!("action_log:trace:{trace_id}:model_output"));
+    crate::trace_ledger::append_factual_event(
+        "model_output",
+        Some(trace_id),
+        None,
+        "experience_recorder",
+        Some(window_title),
+        Some(process_name),
+        Some(&format!(
+            "model_name={} captured_at={} call_duration_ms={}",
+            model_name, captured_at, call_duration_ms
+        )),
+    );
     record_and_log(input);
 }
 
@@ -169,6 +190,15 @@ pub fn record_popup_displayed(
     input.trace_id = Some(trace_id.to_string());
     input.window_title = Some(window_title.to_string());
     input.process_name = Some(process_name.to_string());
+    crate::trace_ledger::append_factual_event(
+        "popup_displayed",
+        Some(trace_id),
+        None,
+        "experience_recorder",
+        Some(window_title),
+        Some(process_name),
+        Some("confirmation popup displayed"),
+    );
     record_and_log(input);
 }
 
@@ -191,6 +221,21 @@ pub fn record_popup_user_action(
     input.trace_id = Some(trace_id.to_string());
     input.window_title = Some(window_title.to_string());
     input.process_name = Some(process_name.to_string());
+    let trace_event_kind = match event_kind {
+        "popup_confirmed" => "user_confirmation",
+        "popup_cancelled" => "user_cancel",
+        "popup_dismissed" => "user_dismiss",
+        _ => "popup_tool_call",
+    };
+    crate::trace_ledger::append_factual_event(
+        trace_event_kind,
+        Some(trace_id),
+        None,
+        "experience_recorder",
+        Some(window_title),
+        Some(process_name),
+        Some(event_kind),
+    );
     record_and_log(input);
 }
 
@@ -231,6 +276,27 @@ pub fn record_relay_dispatch(
     task_text: &str,
     detail: Option<&str>,
 ) {
+    let trace_kind = match event_kind {
+        "relay_dispatch_requested" | "executor_session_started" => "relay_dispatch",
+        "executor_progress_summary" => "relay_progress",
+        "executor_completed" | "executor_failed" => "relay_result",
+        _ if event_kind.contains("failed")
+            || event_kind.contains("error")
+            || event_kind.contains("unavailable") =>
+        {
+            "relay_error"
+        }
+        _ => "relay_progress",
+    };
+    crate::trace_ledger::append_factual_event(
+        trace_kind,
+        trace_id,
+        session_id,
+        "experience_recorder",
+        Some(window_title),
+        Some(process_name),
+        detail,
+    );
     record_and_log(build_relay_dispatch_event(
         trace_id,
         session_id,

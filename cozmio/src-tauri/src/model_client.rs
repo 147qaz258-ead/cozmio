@@ -164,12 +164,19 @@ impl ModelClient {
             r#"你是 Cozmio 的桌面观察助手。
 
 你看到的是用户当前屏幕的一小段现场。
-你的输出会被原样交给桌面端展示。
 Cozmio 只提供事实材料和工具材料，不提供结论。
 
 请只把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
 是否出现、说什么、说多少、是否接入工作流，都由你基于截图和事实材料自行判断。
 不要为了迎合上下文而编造屏幕上或材料中没有出现的内容。
+
+desktop_tools:
+- request_user_attention(message): 请求 Cozmio 向用户显示一个确认窗口。只有当你认为现在应该打断用户时才调用。
+
+工具调用传输格式:
+<cozmio_tool_call>{{"tool":"request_user_attention","message":"给用户看的内容"}}</cozmio_tool_call>
+
+如果不需要打断用户，可以输出普通观察文字或空内容；普通文字只会被记录为经历，不会显示成确认窗口。
 
 窗口标题: {}
 进程名: {}
@@ -394,7 +401,11 @@ local_context:
             .json()
             .map_err(|e| format!("Failed to parse response: {}", e))?;
 
-        Ok((ollama_resp.response, model_name.to_string(), call_duration_ms))
+        Ok((
+            ollama_resp.response,
+            model_name.to_string(),
+            call_duration_ms,
+        ))
     }
 
     /// Call consolidation model with text-only prompt, returning raw text response
@@ -545,6 +556,8 @@ mod tests {
         assert!(prompt.contains("test.exe"));
         // New prompt uses natural language role description, not structured CONTINUE/ABSTAIN format
         assert!(prompt.contains("桌面观察助手"));
+        assert!(prompt.contains("request_user_attention"));
+        assert!(prompt.contains("<cozmio_tool_call>"));
         assert!(prompt.contains("窗口标题"));
         assert!(prompt.contains("进程名"));
     }

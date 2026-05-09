@@ -20,7 +20,11 @@ pub struct RuntimeState {
 impl Default for RuntimeState {
     fn default() -> Self {
         Self {
-            running_state: "Stopped".to_string(),
+            running_state: if crate::app_running::is_running() {
+                "Running".to_string()
+            } else {
+                "Stopped".to_string()
+            },
             loop_tick_count: 0,
             last_loop_at: None,
             last_popup_requested_at: None,
@@ -75,7 +79,22 @@ pub fn increment_tick() {
 
 pub fn record_popup() {
     let mut state = read_state();
+    state.running_state = if crate::app_running::is_running() {
+        "Running".to_string()
+    } else {
+        "Stopped".to_string()
+    };
     state.last_popup_requested_at = Some(Local::now().to_rfc3339());
     state.popup_count += 1;
+    write_state(&state);
+}
+
+pub fn record_running_state() {
+    let mut state = read_state();
+    state.running_state = if crate::app_running::is_running() {
+        "Running".to_string()
+    } else {
+        "Stopped".to_string()
+    };
     write_state(&state);
 }

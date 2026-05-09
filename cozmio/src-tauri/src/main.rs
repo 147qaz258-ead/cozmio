@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_running;
+mod claude_code_observer;
 mod commands;
 mod config;
 #[cfg(test)]
 mod executor;
+mod executor_adapter;
 mod experience_recorder;
 mod logging;
 mod main_loop;
@@ -13,11 +15,14 @@ mod memory_consolidation;
 mod mini_window;
 mod model_client;
 mod notification_manager;
+mod popup_tool;
 mod prompt_context;
 mod protocol_handler;
 mod relay_bridge;
 mod runtime_state;
+mod self_iteration;
 mod toast_verification;
+mod trace_ledger;
 mod tray;
 mod types;
 mod ui_state;
@@ -139,12 +144,16 @@ mod cozmio {
     use super::*;
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
-        confirm_pending_task, confirm_pending_task_by_token, dismiss_pending_task,
-        dismiss_update_reminder, get_config, get_history, get_running_state, get_runtime_state,
-        get_tray_state, get_ui_state, get_update_state, get_verification_result, hide_main_window,
-        interrupt_current_task, list_models, mini_action, reset_verification, restart_application,
-        run_relay_demo, save_config, send_verification_toast, set_tray_state, show_main_window,
-        start_running, stop_running,
+        confirm_pending_task, confirm_pending_task_by_token, create_self_iteration_session,
+        dismiss_pending_task, dismiss_update_reminder, get_claude_code_observer_status, get_config,
+        get_execution_sessions, get_executor_session_detail, get_history, get_running_state,
+        get_runtime_state, get_session_progress, get_tray_state, get_ui_state, get_update_state,
+        get_verification_result, hide_main_window, ingest_claude_code_hook_event,
+        install_claude_code_local_hooks, interrupt_current_task, list_executor_adapters,
+        list_executor_events, list_executor_sessions, list_models, list_trace_events, mini_action,
+        preview_claude_code_local_hooks, remove_claude_code_local_hooks, reset_verification,
+        restart_application, run_relay_demo, save_config, send_verification_toast, set_tray_state,
+        show_main_window, start_running, stop_running,
     };
     use memory_commands::{
         add_decision, build_activity_context, get_decision_memory, get_memory_stats,
@@ -210,6 +219,19 @@ mod cozmio {
                 cancel_pending_task,
                 dismiss_pending_task,
                 interrupt_current_task,
+                get_execution_sessions,
+                get_session_progress,
+                list_executor_adapters,
+                list_executor_sessions,
+                list_executor_events,
+                get_executor_session_detail,
+                list_trace_events,
+                ingest_claude_code_hook_event,
+                get_claude_code_observer_status,
+                preview_claude_code_local_hooks,
+                install_claude_code_local_hooks,
+                remove_claude_code_local_hooks,
+                create_self_iteration_session,
                 send_verification_toast,
                 get_verification_result,
                 reset_verification,

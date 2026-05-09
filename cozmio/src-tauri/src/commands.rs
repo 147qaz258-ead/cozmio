@@ -1212,31 +1212,52 @@ fn build_state_update(state: &AppState) -> StateUpdate {
     let config = Config::load().unwrap_or_else(|_| state.config.clone());
 
     let tray_state = state.tray_state.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] tray_state read lock poisoned"); tray_state_to_string(&p.into_inner()) },
+        |p| {
+            log::error!("[LOCK_POISON] tray_state read lock poisoned");
+            tray_state_to_string(&p.into_inner())
+        },
         |g| tray_state_to_string(&g),
     );
     let current_window = state.current_window.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] current_window read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] current_window read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
     let last_judgment = state.last_judgment.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] last_judgment read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] last_judgment read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
     let pending_confirmation = state.pending_confirmation.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] pending_confirmation read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] pending_confirmation read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
     let current_task = state.current_task.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] current_task read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] current_task read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
     let relay_execution = state.relay_execution.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] relay_execution read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] relay_execution read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
     let inference_source = state.inference_source.read().map_or_else(
-        |p| { log::error!("[LOCK_POISON] inference_source read lock poisoned"); p.into_inner().clone() },
+        |p| {
+            log::error!("[LOCK_POISON] inference_source read lock poisoned");
+            p.into_inner().clone()
+        },
         |g| g.clone(),
     );
 
@@ -1566,6 +1587,145 @@ pub fn get_session_progress(
         .collect();
 
     Ok(events)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ExecutorSessionDetail {
+    pub session: Option<ExecutionSession>,
+    pub progress: Vec<ProgressEvent>,
+    pub trace_events: Vec<crate::trace_ledger::TraceEvent>,
+    pub executor_session: Option<crate::executor_adapter::ExecutorSession>,
+    pub executor_events: Vec<crate::executor_adapter::ExecutorEvent>,
+}
+
+#[tauri::command]
+pub fn list_executor_adapters(
+    state: State<AppState>,
+) -> Result<Vec<crate::executor_adapter::ExecutorAdapterInfo>, String> {
+    let relay_execution = state
+        .relay_execution
+        .read()
+        .ok()
+        .and_then(|value| value.clone());
+    Ok(crate::executor_adapter::default_adapter_infos(
+        relay_execution.as_ref(),
+        &crate::claude_code_observer::current_status(),
+    ))
+}
+
+#[tauri::command]
+pub fn list_executor_sessions(
+    state: State<AppState>,
+    limit: Option<u32>,
+) -> Result<Vec<ExecutionSession>, String> {
+    get_execution_sessions(state, limit)
+}
+
+#[tauri::command]
+pub fn list_executor_events(
+    state: State<AppState>,
+    session_id: String,
+) -> Result<Vec<crate::executor_adapter::ExecutorEvent>, String> {
+    let sessions = get_execution_sessions(state.clone(), Some(100))?;
+    let session = sessions
+        .iter()
+        .find(|session| session.session_id == session_id);
+    let trace_id = session.and_then(|session| session.trace_id.clone());
+    let progress = get_session_progress(state, session_id)?;
+    let trace_events = crate::trace_ledger::list_events(trace_id.as_deref())?;
+    Ok(crate::executor_adapter::events_for_session(
+        session,
+        &progress,
+        &trace_events,
+        crate::claude_code_observer::current_status(),
+    ))
+}
+
+#[tauri::command]
+pub fn get_executor_session_detail(
+    state: State<AppState>,
+    session_id: String,
+) -> Result<ExecutorSessionDetail, String> {
+    let sessions = get_execution_sessions(state.clone(), Some(100))?;
+    let session = sessions
+        .into_iter()
+        .find(|session| session.session_id == session_id);
+    let trace_id = session
+        .as_ref()
+        .and_then(|session| session.trace_id.clone());
+    let progress = get_session_progress(state, session_id)?;
+    let trace_events = crate::trace_ledger::list_events(trace_id.as_deref())?;
+    let executor_session = session
+        .as_ref()
+        .map(crate::executor_adapter::build_session_from_execution);
+    let executor_events = crate::executor_adapter::events_for_session(
+        session.as_ref(),
+        &progress,
+        &trace_events,
+        crate::claude_code_observer::current_status(),
+    );
+    Ok(ExecutorSessionDetail {
+        session,
+        progress,
+        trace_events,
+        executor_session,
+        executor_events,
+    })
+}
+
+#[tauri::command]
+pub fn list_trace_events(
+    trace_id: Option<String>,
+) -> Result<Vec<crate::trace_ledger::TraceEvent>, String> {
+    crate::trace_ledger::list_events(trace_id.as_deref())
+}
+
+#[tauri::command]
+pub fn ingest_claude_code_hook_event(
+    payload: serde_json::Value,
+) -> Result<crate::claude_code_observer::ClaudeCodeObserverStatus, String> {
+    crate::claude_code_observer::ingest_hook_json(payload)
+}
+
+#[tauri::command]
+pub fn get_claude_code_observer_status(
+) -> Result<crate::claude_code_observer::ClaudeCodeObserverStatus, String> {
+    Ok(crate::claude_code_observer::current_status())
+}
+
+#[tauri::command]
+pub fn preview_claude_code_local_hooks(
+    exe_path: String,
+    project_root: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root.map(std::path::PathBuf::from);
+    crate::claude_code_observer::preview_hooks(&exe_path, root.as_deref())
+}
+
+#[tauri::command]
+pub fn install_claude_code_local_hooks(
+    exe_path: String,
+    project_root: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root.map(std::path::PathBuf::from);
+    crate::claude_code_observer::install_hooks(&exe_path, root.as_deref())
+}
+
+#[tauri::command]
+pub fn remove_claude_code_local_hooks(
+    project_root: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root.map(std::path::PathBuf::from);
+    crate::claude_code_observer::remove_hooks(root.as_deref())
+}
+
+#[tauri::command]
+pub fn create_self_iteration_session(
+    user_goal: String,
+) -> Result<crate::self_iteration::PendingSessionProposal, String> {
+    Ok(crate::self_iteration::create_self_iteration_session(
+        user_goal,
+    ))
 }
 
 #[cfg(test)]

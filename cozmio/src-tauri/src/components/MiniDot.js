@@ -1,7 +1,9 @@
 const tauriCore = window.__TAURI__ && window.__TAURI__.core;
 const tauriEvent = window.__TAURI__ && window.__TAURI__.event;
+const tauriWindow = window.__TAURI__ && window.__TAURI__.window;
 const invoke = tauriCore && tauriCore.invoke;
 const listen = tauriEvent && tauriEvent.listen;
+const getCurrentWindow = tauriWindow && tauriWindow.getCurrentWindow;
 
 const ACTIVE_RELAY_STATUSES = new Set(['connecting', 'dispatching', 'running', 'waiting', 'interrupting']);
 const ATTENTION_RELAY_STATUSES = new Set(['relay_unavailable', 'subscription_error', 'interrupt_error']);
@@ -144,9 +146,9 @@ function renderMiniWorkstation(state) {
         <img class="mini-agent-img" src="${escapeHtml(imageSrc)}" alt="">
       </div>
       <div class="mini-copy">
-        <div class="mini-kicker">WORKSTATION</div>
-        <div class="mini-title">${escapeHtml(presenceStatusLabel(presence.overall_status))} · ${escapeHtml(primary && primary.label || '执行端')}</div>
-        <div class="mini-summary">${escapeHtml(primary && primary.detail || presence.summary)}</div>
+        <div class="mini-kicker">STATUS</div>
+        <div class="mini-title"><span class="mini-status-dot"></span>${escapeHtml(presenceStatusLabel(presence.overall_status))}</div>
+        <div class="mini-summary">${escapeHtml(primary && primary.label ? `${primary.label} · ${primary.detail}` : presence.summary)}</div>
       </div>
     </div>
     <div class="mini-targets">
@@ -157,8 +159,17 @@ function renderMiniWorkstation(state) {
     </div>
   `;
 
+  root.onpointerdown = handleDragStart;
+
   root.querySelectorAll('[data-action]').forEach((button) => {
     button.addEventListener('click', () => handleAction(button.dataset.action));
+  });
+}
+
+function handleDragStart(event) {
+  if (!getCurrentWindow || event.button !== 0 || event.target.closest('[data-action]')) return;
+  getCurrentWindow().startDragging().catch((err) => {
+    console.error('[MiniWorkstation] startDragging failed:', err);
   });
 }
 

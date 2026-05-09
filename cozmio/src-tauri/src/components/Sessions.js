@@ -1,0 +1,545 @@
+const { invoke } = window.__TAURI__.core;
+
+const DEFAULT_ADAPTERS = [
+    {
+        id: 'relay',
+        display_name: 'Relay',
+        kind: 'execution_dispatch',
+        connection_status: { status: 'unknown', detail: '后端尚未返回 Relay 状态' },
+        capabilities: [],
+        last_event_at: null,
+        active_provider_session_id: null,
+        unavailable: true
+    },
+    {
+        id: 'claude-code',
+        display_name: 'Claude Code',
+        kind: 'coding_agent',
+        connection_status: { status: 'unknown', detail: '后端尚未返回 Claude Code 状态' },
+        capabilities: [],
+        last_event_at: null,
+        active_provider_session_id: null,
+        unavailable: true
+    }
+];
+
+export function createSessions() {
+    const panel = document.createElement('div');
+    panel.id = 'panel-history';
+    panel.className = 'content-panel sessions-panel';
+    panel.innerHTML = `
+        <div class="panel-title">会话</div>
+        <div class="sessions-toolbar">
+            <div>
+                <div class="section-title">执行会话</div>
+                <div class="section-subtitle">按统一执行端事件显示真实会话，不把某个执行来源当作产品中心。</div>
+            </div>
+            <button class="btn btn-primary" data-action="create-self-iteration">创建自我迭代会话</button>
+        </div>
+
+        <div class="executor-status-grid" id="executor-status-grid">
+            ${renderAdapterCards(DEFAULT_ADAPTERS)}
+        </div>
+
+        <div class="sessions-layout">
+            <div class="session-list" id="session-list">
+                <div class="empty-state">暂无会话</div>
+            </div>
+            <div class="session-detail-pane" id="session-detail">
+                <div class="empty-state">选择一个会话查看统一事件轨迹。</div>
+            </div>
+        </div>
+    `;
+
+    panel.addEventListener('click', async (event) => {
+        const action = event.target.closest('[data-action]')?.dataset.action;
+        if (action === 'create-self-iteration') {
+            await createSelfIterationProposal(panel);
+        }
+    });
+
+    return panel;
+}
+
+export async function loadSessions(panel) {
+    await Promise.all([
+        loadExecutorAdapters(panel),
+        loadSessionList(panel)
+    ]);
+}
+
+async function loadExecutorAdapters(panel) {
+    const target = panel.querySelector('#executor-status-grid');
+    if (!target) return;
+
+    try {
+        const adapters = await invoke('list_executor_adapters');
+        const normalized = normalizeAdapters(adapters);
+        panel.__executorAdapters = normalized;
+        target.innerHTML = renderAdapterCards(normalized);
+    } catch (adapterErr) {
+        const adapters = await fallbackProviderStatus(adapterErr);
+        panel.__executorAdapters = adapters;
+        target.innerHTML = renderAdapterCards(adapters);
+    }
+}
+
+async function fallbackProviderStatus(adapterErr) {
+    const adapters = DEFAULT_ADAPTERS.map((adapter) => ({
+        ...adapter,
+        connection_status: {
+            status: 'unknown',
+            detail: `执行端列表接口不可用：${String(adapterErr)}`
+        },
+        unavailable: true
+    }));
+
+    try {
+        const status = await invoke('get_claude_code_observer_status');
+        const claude = adapters.find((adapter) => adapter.id === 'claude-code');
+        if (claude) {
+            claude.unavailable = false;
+            claude.connection_status = {
+                status: status?.connected ? 'connected' : 'not_connected',
+                detail: status?.last_event?.hook_event_name || status?.error || null
+            };
+            claude.active_provider_session_id = status?.last_event?.session_id || null;
+            claude.last_event_at = status?.last_event?.received_at || null;
+            claude.capabilities = [
+                capability('hook_events', Boolean(status?.connected), 'Claude Code 钩子事件'),
+                capability('transcript_path', Boolean(status?.last_event?.transcript_path), '钩子提供的转录路径'),
+                capability('interrupt', false, '尚未接入'),
+                capability('report_result', Boolean(status?.last_event), '结束钩子事实')
+            ];
+        }
+    } catch (observerErr) {
+        const claude = adapters.find((adapter) => adapter.id === 'claude-code');
+        if (claude) {
+            claude.connection_status = {
+                status: 'unknown',
+                detail: `Claude Code 状态不可用：${String(observerErr)}`
+            };
+        }
+    }
+
+    return adapters;
+}
+
+async function loadSessionList(panel) {
+    const list = panel.querySelector('#session-list');
+    if (!list) return;
+
+    try {
+        const sessions = await invoke('list_executor_sessions', { limit: 50 });
+        if (!sessions || sessions.length === 0) {
+            list.innerHTML = '<div class="empty-state">还没有执行会话。当 Cozmio 派发执行端或观测到真实来源会话后，会话会出现在这里。</div>';
+            return;
+        }
+
+        list.innerHTML = sessions.map((rawSession) => {
+            const session = normalizeSession(rawSession);
+            return `
+                <button class="session-row" data-session-id="${escapeHtml(session.cozmio_session_id)}">
+                    <span class="session-row-main">${escapeHtml(session.task_summary || '未命名会话')}</span>
+                    <span class="session-row-meta">
+                        <span class="level-tag level-${escapeHtml(session.status || 'unknown')}">${escapeHtml(statusLabel(session.status))}</span>
+                        <span>${escapeHtml(executorLabel(panel, session.executor_id))}</span>
+                        <span>${escapeHtml(formatTime(session.started_at))}</span>
+                    </span>
+                </button>
+            `;
+        }).join('');
+
+        list.querySelectorAll('.session-row').forEach((row) => {
+            row.addEventListener('click', async () => {
+                list.querySelectorAll('.session-row').forEach((item) => item.classList.remove('active'));
+                row.classList.add('active');
+                await showSessionDetail(panel, row.dataset.sessionId);
+            });
+        });
+    } catch (err) {
+        list.innerHTML = `<div class="empty-state">会话读取失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+async function showSessionDetail(panel, sessionId) {
+    const detail = panel.querySelector('#session-detail');
+    if (!detail) return;
+
+    detail.innerHTML = '<div class="empty-state">正在读取会话...</div>';
+    try {
+        const data = await invoke('get_executor_session_detail', { sessionId });
+        const session = normalizeSession(data.session, sessionId);
+        const adapter = getAdapter(panel, session.executor_id);
+        const eventResult = await loadExecutorEvents(sessionId, data);
+        const events = eventResult.events;
+
+        detail.innerHTML = `
+            <div class="module-card">
+                <div class="module-header">
+                    <span class="module-name">会话详情</span>
+                    <span class="module-tag">${escapeHtml(statusLabel(session.status))}</span>
+                </div>
+                <div class="monitor-grid">
+                    <div class="monitor-cell">
+                        <div class="monitor-label">Cozmio 会话</div>
+                        <div class="monitor-value monitor-break">${escapeHtml(session.cozmio_session_id || sessionId)}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">执行端</div>
+                        <div class="monitor-value">${escapeHtml(adapter?.display_name || session.executor_id || '未知')}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">原生会话</div>
+                        <div class="monitor-value monitor-break">${escapeHtml(session.provider_session_id || '未知/不可用')}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">追踪 ID</div>
+                        <div class="monitor-value monitor-break">${escapeHtml(session.trace_id || '未知/不可用')}</div>
+                    </div>
+                </div>
+            </div>
+            ${renderProviderSummary(adapter, session)}
+            <div class="module-card">
+                <div class="module-header">
+                    <span class="module-name">统一事件轨迹</span>
+                    <span class="module-tag">${escapeHtml(eventResult.sourceLabel)}</span>
+                </div>
+                ${renderTimeline(events, eventResult)}
+            </div>
+            ${renderProviderDetail(adapter, events)}
+        `;
+    } catch (err) {
+        detail.innerHTML = `<div class="empty-state">会话详情读取失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+async function loadExecutorEvents(sessionId, detailData) {
+    if (Array.isArray(detailData?.executor_events)) {
+        return {
+            events: detailData.executor_events.map(normalizeExecutorEvent),
+            sourceLabel: '详情字段',
+            unavailableReason: null
+        };
+    }
+
+    try {
+        const events = await invoke('list_executor_events', { sessionId });
+        return {
+            events: Array.isArray(events) ? events.map(normalizeExecutorEvent) : [],
+            sourceLabel: '事件接口',
+            unavailableReason: null
+        };
+    } catch (err) {
+        return {
+            events: [],
+            sourceLabel: '不可用',
+            unavailableReason: `统一执行端事件尚不可用：${String(err)}`
+        };
+    }
+}
+
+function renderAdapterCards(adapters) {
+    return adapters.map((adapter) => {
+        const status = adapter.connection_status?.status || 'unknown';
+        return `
+            <div class="executor-status-card tone-${escapeHtml(statusTone(status))}">
+                <div class="executor-status-head">
+                    <span class="presence-led"></span>
+                    <span class="executor-kind">${escapeHtml(kindLabel(adapter.kind))}</span>
+                </div>
+                <div class="executor-name">${escapeHtml(adapter.display_name || adapter.id || '未知执行端')}</div>
+                <div class="executor-state">${escapeHtml(connectionLabel(status))}</div>
+                <div class="executor-detail">${escapeHtml(adapter.connection_status?.detail || (adapter.unavailable ? '未知/不可用' : '无补充状态'))}</div>
+                <div class="executor-meta">
+                    <span>${escapeHtml(adapter.active_provider_session_id || '无活动原生会话')}</span>
+                    <span>${escapeHtml(formatTime(adapter.last_event_at))}</span>
+                </div>
+                <div class="capability-list">${renderCapabilities(adapter.capabilities)}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+function renderProviderSummary(adapter, session) {
+    return `
+        <div class="module-card provider-summary">
+            <div class="module-header">
+                <span class="module-name">来源状态</span>
+                <span class="module-tag">${escapeHtml(adapter?.display_name || session.executor_id || '未知')}</span>
+            </div>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">连接状态</div>
+                    <div class="monitor-value">${escapeHtml(connectionLabel(adapter?.connection_status?.status))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">能力</div>
+                    <div class="monitor-value">${renderCapabilities(adapter?.capabilities, true)}</div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function renderTimeline(events, eventResult) {
+    if (eventResult.unavailableReason) {
+        return `<div class="empty-state">${escapeHtml(eventResult.unavailableReason)}。不会用 Claude Code 转录或钩子私有字段伪造通用轨迹。</div>`;
+    }
+
+    if (events.length === 0) {
+        return '<div class="empty-state">暂无统一执行端事件。</div>';
+    }
+
+    return `
+        <div class="trace-timeline executor-timeline">
+            ${events.map((event) => `
+                <div class="trace-row severity-${escapeHtml(event.severity || 'info')}">
+                    <span class="technical-value">${escapeHtml(formatTime(event.timestamp))}</span>
+                    <span class="level-tag">${escapeHtml(eventKindLabel(event.kind))}</span>
+                    <span>
+                        <strong>${escapeHtml(event.title || event.kind || '事件')}</strong>
+                        <span class="executor-event-body">${escapeHtml(event.body || '-')}</span>
+                    </span>
+                </div>
+            `).join('')}
+        </div>
+    `;
+}
+
+function renderProviderDetail(adapter, events) {
+    const rawRefs = events
+        .map((event) => event.raw_ref)
+        .filter((rawRef) => rawRef && (rawRef.locator || rawRef.source_type));
+
+    return `
+        <div class="module-card provider-detail">
+            <div class="module-header">
+                <span class="module-name">来源详情</span>
+                <span class="module-tag">${escapeHtml(adapter?.display_name || '未知')}</span>
+            </div>
+            ${rawRefs.length === 0 ? '<div class="empty-state">暂无来源原始引用。</div>' : `
+                <div class="trace-timeline">
+                    ${rawRefs.map((rawRef) => `
+                        <div class="trace-row provider-raw-row">
+                            <span class="technical-value">${escapeHtml(formatTime(rawRef.timestamp))}</span>
+                            <span class="level-tag">${escapeHtml(rawRef.source_type || 'raw')}</span>
+                            <span class="monitor-break">${escapeHtml(rawRef.locator || '未知/不可用')}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            `}
+        </div>
+    `;
+}
+
+async function createSelfIterationProposal(panel) {
+    const goal = window.prompt('输入这次自我迭代的目标：', '继续实现自我迭代工作站第一阶段');
+    if (goal === null || goal.trim() === '') return;
+
+    const detail = panel.querySelector('#session-detail');
+    if (detail) detail.innerHTML = '<div class="empty-state">正在读取工位事实...</div>';
+
+    try {
+        const proposal = await invoke('create_self_iteration_session', { userGoal: goal });
+        if (detail) {
+            detail.innerHTML = `
+                <div class="module-card">
+                    <div class="module-header">
+                        <span class="module-name">待确认提案</span>
+                        <span class="module-tag">${escapeHtml(proposal.status)}</span>
+                    </div>
+                    <div class="task-text-block">${escapeHtml(proposal.proposal_text)}</div>
+                    <div class="trace-timeline">
+                        ${proposal.source_refs.map((source) => `
+                            <div class="trace-row">
+                                <span class="level-tag ${source.available ? 'level-completed' : 'level-failed'}">${source.available ? '可用' : '缺失'}</span>
+                                <span class="technical-value">${escapeHtml(source.source_ref)}</span>
+                                <span>${escapeHtml(source.error || '已读取')}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+    } catch (err) {
+        if (detail) detail.innerHTML = `<div class="empty-state">提案创建失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+function normalizeAdapters(adapters) {
+    if (!Array.isArray(adapters) || adapters.length === 0) {
+        return DEFAULT_ADAPTERS;
+    }
+    const byId = new Map(DEFAULT_ADAPTERS.map((adapter) => [adapter.id, { ...adapter }]));
+    adapters.forEach((adapter) => {
+        byId.set(adapter.id, {
+            ...adapter,
+            capabilities: Array.isArray(adapter.capabilities) ? adapter.capabilities : [],
+            connection_status: normalizeConnectionStatus(adapter.connection_status)
+        });
+    });
+    return Array.from(byId.values());
+}
+
+function normalizeConnectionStatus(status) {
+    if (!status) return { status: 'unknown', detail: null };
+    if (typeof status === 'string') return { status, detail: null };
+    return {
+        status: status.status || 'unknown',
+        detail: status.detail || null
+    };
+}
+
+function normalizeSession(rawSession, fallbackId = '') {
+    const session = rawSession || {};
+    return {
+        cozmio_session_id: session.cozmio_session_id || session.session_id || fallbackId,
+        executor_id: session.executor_id || 'relay',
+        provider_session_id: session.provider_session_id || session.session_id || '',
+        trace_id: session.trace_id || '',
+        status: session.status || 'unknown',
+        task_summary: session.task_summary || '',
+        started_at: session.started_at || 0,
+        updated_at: session.updated_at || session.ended_at || null
+    };
+}
+
+function normalizeExecutorEvent(event) {
+    return {
+        event_id: event?.event_id || '',
+        cozmio_session_id: event?.cozmio_session_id || '',
+        executor_id: event?.executor_id || 'unknown',
+        provider_session_id: event?.provider_session_id || '',
+        trace_id: event?.trace_id || '',
+        timestamp: event?.timestamp || 0,
+        kind: event?.kind || 'stdout',
+        title: event?.title || '',
+        body: event?.body || '',
+        severity: event?.severity || 'info',
+        raw_ref: event?.raw_ref || null
+    };
+}
+
+function getAdapter(panel, executorId) {
+    const adapters = Array.isArray(panel.__executorAdapters) ? panel.__executorAdapters : DEFAULT_ADAPTERS;
+    return adapters.find((adapter) => adapter.id === executorId)
+        || adapters.find((adapter) => adapter.id === 'relay')
+        || null;
+}
+
+function executorLabel(panel, executorId) {
+    return getAdapter(panel, executorId)?.display_name || executorId || '未知执行端';
+}
+
+function renderCapabilities(capabilities, compact = false) {
+    if (!Array.isArray(capabilities) || capabilities.length === 0) {
+        return '<span class="capability-pill unavailable">未知/不可用</span>';
+    }
+    return capabilities.map((capabilityItem) => `
+        <span class="capability-pill ${capabilityItem.available ? 'available' : 'unavailable'}" title="${escapeHtml(capabilityItem.detail || '')}">
+            ${escapeHtml(capabilityLabel(capabilityItem.name))}${compact ? '' : `：${capabilityItem.available ? '可用' : '不可用'}`}
+        </span>
+    `).join('');
+}
+
+function capability(name, available, detail) {
+    return { name, available, detail };
+}
+
+function capabilityLabel(name) {
+    const labels = {
+        stream_progress: '进度流',
+        interrupt: '中断',
+        dispatch_session: '派发会话',
+        interrupt_session: '中断会话',
+        hook_ingest: '钩子接入',
+        transcript_ref: '转录引用',
+        tool_events: '工具事件',
+        report_result: '结果',
+        transcript_path: '转录路径',
+        hook_events: '钩子事件'
+    };
+    return labels[name] || name || '未知能力';
+}
+
+function statusLabel(status) {
+    const labels = {
+        pending: '待确认',
+        idle: '空闲',
+        running: '运行中',
+        completed: '已完成',
+        failed: '失败',
+        waiting_for_permission: '等待权限',
+        not_connected: '未连接',
+        connected: '已连接',
+        unknown: '未知'
+    };
+    return labels[status] || status || '未知';
+}
+
+function connectionLabel(status) {
+    const labels = {
+        connected: '已连接',
+        not_connected: '未连接',
+        idle: '空闲',
+        running: '运行中',
+        waiting_for_permission: '等待权限',
+        failed: '失败',
+        completed: '已完成',
+        unknown: '未知/不可用'
+    };
+    return labels[status] || statusLabel(status);
+}
+
+function eventKindLabel(kind) {
+    const labels = {
+        session_started: '会话开始',
+        session_ended: '会话结束',
+        assistant_message: '助手消息',
+        tool_call: '工具调用',
+        tool_result: '工具结果',
+        stdout: '标准输出',
+        stderr: '错误输出',
+        file_changed: '文件变更',
+        permission_requested: '请求权限',
+        permission_denied: '权限拒绝',
+        artifact_created: '产物创建',
+        verification_started: '开始验证',
+        verification_result: '验证结果',
+        error: '错误'
+    };
+    return labels[kind] || kind || '事件';
+}
+
+function kindLabel(kind) {
+    const labels = {
+        execution_dispatch: '调度层',
+        coding_agent: '代码执行端',
+        shell: '命令行',
+        browser_agent: '浏览器执行端'
+    };
+    return labels[kind] || kind || '未知类型';
+}
+
+function statusTone(status) {
+    if (status === 'connected' || status === 'idle' || status === 'completed') return 'online';
+    if (status === 'running') return 'working';
+    if (status === 'waiting_for_permission') return 'attention';
+    if (status === 'failed' || status === 'not_connected') return 'offline';
+    return 'unknown';
+}
+
+function formatTime(timestamp) {
+    if (!timestamp) return '未知/不可用';
+    const value = Number(timestamp);
+    const date = new Date(value > 100000000000 ? value : value * 1000);
+    if (Number.isNaN(date.getTime())) return '未知/不可用';
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text == null ? '' : String(text);
+    return div.innerHTML;
+}

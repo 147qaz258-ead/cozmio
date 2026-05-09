@@ -14,14 +14,14 @@ export function createHistoryList() {
     panel.className = 'content-panel';
 
     panel.innerHTML = `
-        <div class="panel-title">HISTORY</div>
+        <div class="panel-title">历史</div>
 
         <!-- History List -->
         <div class="history-list" id="history-list">
             <div class="history-header">
-                <span class="col-time">time</span>
-                <span class="col-level">level</span>
-                <span class="col-title">window</span>
+                <span class="col-time">时间</span>
+                <span class="col-level">状态</span>
+                <span class="col-title">窗口</span>
             </div>
             <div id="history-items"></div>
         </div>
@@ -31,11 +31,11 @@ export function createHistoryList() {
         <!-- Selected Detail Card -->
         <div class="module-card" id="history-detail">
             <div class="module-header">
-                <span class="module-name">SELECTED RECORD</span>
-                <button class="btn btn-secondary" id="clear-history-btn">CLEAR</button>
+                <span class="module-name">选中记录</span>
+                <button class="btn btn-secondary" id="clear-history-btn">清空</button>
             </div>
             <div id="detail-content">
-                <div class="empty-state">Select a record to view details</div>
+                <div class="empty-state">选择一条记录查看详情</div>
             </div>
         </div>
     `;
@@ -48,11 +48,11 @@ export function createHistoryList() {
             // Reload history after clearing
             const historyItems = panel.querySelector('#history-items');
             if (historyItems) {
-                historyItems.innerHTML = '<div class="empty-state">No history available</div>';
+                historyItems.innerHTML = '<div class="empty-state">暂无历史</div>';
             }
             const detailContent = panel.querySelector('#detail-content');
             if (detailContent) {
-                detailContent.innerHTML = '<div class="empty-state">Select a record to view details</div>';
+                detailContent.innerHTML = '<div class="empty-state">选择一条记录查看详情</div>';
             }
         } catch (err) {
             console.error('Failed to clear history:', err);
@@ -91,14 +91,14 @@ function renderSessionList(panel, sessions) {
     if (!historyItems) return;
 
     if (sessions.length === 0) {
-        historyItems.innerHTML = '<div class="empty-state">No execution sessions yet</div>';
+        historyItems.innerHTML = '<div class="empty-state">暂无执行会话</div>';
         return;
     }
 
     historyItems.innerHTML = sessions.map((session, index) => {
         const time = formatTime(session.started_at);
         const statusClass = `level-${session.status}`;
-        const summary = truncate(session.task_summary || 'unknown task', 40);
+        const summary = truncate(session.task_summary || '未知任务', 40);
 
         return `
             <div class="history-item session-item" data-index="${index}" data-session-id="${escapeHtml(session.session_id)}">
@@ -152,11 +152,11 @@ async function showSessionDetail(panel, sessionId) {
                 </div>
             `;
         } else {
-            detailContent.innerHTML = '<div class="empty-state">No progress events for this session</div>';
+            detailContent.innerHTML = '<div class="empty-state">此会话暂无进展事件</div>';
         }
     } catch (err) {
         console.error('[HistoryList] Failed to load session progress:', err);
-        detailContent.innerHTML = '<div class="empty-state">Failed to load session details</div>';
+        detailContent.innerHTML = '<div class="empty-state">会话详情读取失败</div>';
     }
 }
 
@@ -171,7 +171,7 @@ async function loadLegacyHistory(panel) {
         if (!historyItems) return;
 
         if (!records || records.length === 0) {
-            historyItems.innerHTML = '<div class="empty-state">No history available</div>';
+            historyItems.innerHTML = '<div class="empty-state">暂无历史</div>';
             return;
         }
 
@@ -187,7 +187,7 @@ async function loadLegacyHistory(panel) {
             const status = record.status_label || record.level || 'suggest';
             const title = record.windowTitle || record.window_title || record.title || '-';
             const levelClass = `level-${status.toLowerCase()}`;
-            const levelDisplay = status.toUpperCase();
+            const levelDisplay = statusLabel(status);
 
             return `
                 <div class="history-item" data-index="${index}">
@@ -214,7 +214,7 @@ async function loadLegacyHistory(panel) {
         console.error('Failed to load history:', err);
         const historyItems = panel.querySelector('#history-items');
         if (historyItems) {
-            historyItems.innerHTML = '<div class="empty-state">Failed to load history</div>';
+            historyItems.innerHTML = '<div class="empty-state">历史读取失败</div>';
         }
     }
 }
@@ -230,38 +230,38 @@ function showHistoryDetail(panel, record) {
 
     const status = record.status_label || record.level || 'suggest';
     const levelClass = `level-${status.toLowerCase()}`;
-    const levelDisplay = status.toUpperCase();
+    const levelDisplay = statusLabel(status);
     const modelText = record.model_text || record.nextStep || record.next_step || '-';
     const confidenceScore = record.confidence_score ?? record.confidence ?? 0;
 
     detailContent.innerHTML = `
         <div class="judgment-block">
             <div class="judgment-line">
-                <span class="judgment-key">judgment:</span>
+                <span class="judgment-key">判断</span>
                 <span class="judgment-val">${escapeHtml(record.judgment || '-')}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">model_text:</span>
+                <span class="judgment-key">模型输出</span>
                 <span class="judgment-val">${escapeHtml(modelText)}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">status_label:</span>
+                <span class="judgment-key">状态</span>
                 <span class="level-tag ${levelClass}">${levelDisplay}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">confidence_score:</span>
+                <span class="judgment-key">置信度</span>
                 <span class="judgment-val">${Number(confidenceScore).toFixed(2)}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">grounds:</span>
+                <span class="judgment-key">依据</span>
                 <span class="judgment-val">${escapeHtml(record.grounds || '-')}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">action:</span>
+                <span class="judgment-key">动作</span>
                 <span class="judgment-val">${escapeHtml(record.system_action || record.action || '-')}</span>
             </div>
             <div class="judgment-line">
-                <span class="judgment-key">time:</span>
+                <span class="judgment-key">时间</span>
                 <span class="judgment-val">${formatDateTime(record.timestamp || record.time)}</span>
             </div>
         </div>
@@ -297,6 +297,23 @@ function formatDateTime(timestamp) {
     const minutes = String(date.getMinutes()).padStart(2, '0');
     const seconds = String(date.getSeconds()).padStart(2, '0');
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+}
+
+function statusLabel(status) {
+    const labels = {
+        suggest: '建议',
+        request: '请求确认',
+        execute: '执行',
+        info: '信息',
+        warn: '警告',
+        error: '错误',
+        completed: '完成',
+        failed: '失败',
+        running: '运行中',
+        pending: '待处理',
+        unknown: '未知'
+    };
+    return labels[String(status || '').toLowerCase()] || String(status || '-');
 }
 
 /**

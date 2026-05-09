@@ -54,6 +54,7 @@ fn runtime_region(content: &str) -> String {
 fn runtime_prompt_does_not_hardcode_model_silence_or_popup_policy() {
     let files = [
         "src/model_client.rs",
+        "src/popup_tool.rs",
         "src/prompt_context.rs",
         "src/main_loop.rs",
         "src/window_monitor.rs",
@@ -106,6 +107,20 @@ fn runtime_prompt_does_not_hardcode_model_silence_or_popup_policy() {
             );
         }
     }
+}
+
+#[test]
+fn runtime_popup_is_requested_by_agent_tool_call_not_text_presence() {
+    let main_loop = read_runtime_file("src/main_loop.rs");
+    let runtime_main_loop = runtime_region(&main_loop);
+    let popup_tool = read_runtime_file("src/popup_tool.rs");
+
+    assert!(runtime_main_loop.contains("parse_request_user_attention"));
+    assert!(runtime_main_loop.contains("desktop_tool_call=request_user_attention"));
+    assert!(runtime_main_loop.contains("request_use_native_dialog"));
+    assert!(!runtime_main_loop.contains("raw_output_present"));
+    assert!(popup_tool.contains("request_user_attention"));
+    assert!(popup_tool.contains("<cozmio_tool_call>"));
 }
 
 #[test]

@@ -201,8 +201,6 @@ mod tests {
         }
 
         // Clean up the test config file
-        let _ = std::fs::remove_file(
-            env::temp_dir().join("cozmio").join("config.json")
-        );
+        let _ = std::fs::remove_file(env::temp_dir().join("cozmio").join("config.json"));
     }
 }

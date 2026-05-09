@@ -1,5 +1,6 @@
 use crate::types::NotificationPending;
 use std::sync::RwLock;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use windows::core::HSTRING;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -60,6 +61,42 @@ pub fn send_confirmation_notification(pending: &NotificationPending) -> Result<(
         cancel_url
     );
     Ok(())
+}
+
+pub fn show_confirmation_dialog(app: tauri::AppHandle, pending: &NotificationPending) {
+    let body = pending
+        .user_how
+        .as_deref()
+        .map(|how| {
+            format!(
+                "{}\n\n{}",
+                truncate_for_notification(&pending.content_text, 500),
+                truncate_for_notification(how, 160)
+            )
+        })
+        .unwrap_or_else(|| truncate_for_notification(&pending.content_text, 700));
+
+    let app_for_response = app.clone();
+    app.dialog()
+        .message(body)
+        .title("Cozmio")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "确认".to_string(),
+            "取消".to_string(),
+        ))
+        .show(move |confirmed| {
+            let result = if confirmed {
+                crate::commands::confirm_pending_task(app_for_response)
+                    .map(|session_id| format!("confirmed:{session_id}"))
+            } else {
+                crate::commands::cancel_pending_task(app_for_response)
+                    .map(|_| "cancelled".to_string())
+            };
+            if let Err(error) = result {
+                log::error!("Native confirmation dialog action failed: {}", error);
+            }
+        });
 }
 
 pub fn send_result_notification(

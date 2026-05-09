@@ -5,7 +5,7 @@
   "identifier": "com.cozmio.app",
   "build": {
     "frontendDist": "../src-tauri/src",
-    "devUrl": "http://localhost:1420",
+    "devUrl": null,
     "beforeDevCommand": "",
     "beforeBuildCommand": ""
   },

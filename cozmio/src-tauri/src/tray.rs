@@ -89,10 +89,12 @@ impl TrayManager {
                 }
                 "start" => {
                     crate::app_running::set_running(true);
+                    crate::runtime_state::record_running_state();
                     let _ = app.emit("running-state-changed", "Running");
                 }
                 "stop" => {
                     crate::app_running::set_running(false);
+                    crate::runtime_state::record_running_state();
                     let _ = app.emit("running-state-changed", "Stopped");
                 }
                 "open_log" => {

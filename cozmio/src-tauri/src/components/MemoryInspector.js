@@ -5,17 +5,17 @@ export function createMemoryInspector() {
     panel.id = 'panel-memory';
     panel.className = 'content-panel';
     panel.innerHTML = `
-        <div class="panel-title">MEMORY</div>
+        <div class="panel-title">记忆</div>
         <div class="btn-group memory-toolbar">
-            <button class="btn btn-primary" data-action="refresh-memory">Refresh</button>
-            <button class="btn btn-secondary" data-action="build-packet">Build Packet</button>
-            <button class="btn btn-secondary" data-action="view-hot-context">Hot Context</button>
-            <button class="btn btn-secondary" data-action="run-consolidation">Run Consolidation</button>
-            <button class="btn btn-secondary" data-action="replay-selected" style="display:none">Replay Selected</button>
+            <button class="btn btn-primary" data-action="refresh-memory">刷新</button>
+            <button class="btn btn-secondary" data-action="build-packet">构建上下文包</button>
+            <button class="btn btn-secondary" data-action="view-hot-context">热上下文</button>
+            <button class="btn btn-secondary" data-action="run-consolidation">运行整理</button>
+            <button class="btn btn-secondary" data-action="replay-selected" style="display:none">对比选中来源</button>
         </div>
         <div id="memory-build-output" class="memory-build-output"></div>
         <div id="memory-inspector-body" class="memory-inspector-body">
-            <div class="empty-state">No memory snapshot loaded</div>
+            <div class="empty-state">暂无记忆快照</div>
         </div>
     `;
 
@@ -43,7 +43,7 @@ export function createMemoryInspector() {
         }
         if (action === 'reject-memory') {
             const memoryId = button.dataset.memoryId;
-            const reason = window.prompt('Record rejection text for this memory row:', '');
+            const reason = window.prompt('记录拒绝这条记忆的原因：', '');
             await invoke('reject_agent_memory', {
                 memoryId,
                 reason: reason || null,
@@ -52,7 +52,7 @@ export function createMemoryInspector() {
         }
         if (action === 'supersede-memory') {
             const memoryId = button.dataset.memoryId;
-            const newBody = window.prompt('Enter new body text to supersede this memory:', '');
+            const newBody = window.prompt('输入新的记忆正文以替换这条记忆：', '');
             if (newBody === null) return;
             await invoke('apply_memory_operation', {
                 packet: { packet_id: '', created_at: 0, sources: [], related_memories: [], current_hot_context: '' },
@@ -72,11 +72,11 @@ export function createMemoryInspector() {
             const memories = button.dataset.memories ? JSON.parse(button.dataset.memories) : [];
             const memory = memories.find(m => m.memory_id === memoryId);
             if (!memory) {
-                alert('Memory not found');
+                alert('未找到记忆');
                 return;
             }
             await invoke('set_hot_context', { content: memory.body });
-            alert('Hot context (human_context.md) updated from proposal.');
+            alert('已用该提案更新热上下文 human_context.md。');
         }
         if (action === 'view-hot-context') {
             await viewHotContext(panel);
@@ -94,29 +94,29 @@ export function createMemoryInspector() {
         }
         if (action === 'run-consolidation') {
             const output = panel.querySelector('#memory-build-output');
-            if (output) output.textContent = 'Running consolidation...';
+            if (output) output.textContent = '正在运行记忆整理...';
             try {
                 await invoke('run_manual_memory_consolidation', {
                     triggerKind: 'manual_dev',
                     operations: [{ operation_type: 'abstain', layer: null, body: null, source_refs: [], target_memory_id: null, producer: 'user' }],
                 });
-                if (output) output.innerHTML = '<div class="empty-state">Consolidation run completed.</div>';
+                if (output) output.innerHTML = '<div class="empty-state">记忆整理已完成。</div>';
                 await loadMemoryInspector(panel);
             } catch (err) {
-                if (output) output.innerHTML = `<div class="empty-state">Consolidation failed: ${escapeHtml(String(err))}</div>`;
+                if (output) output.innerHTML = `<div class="empty-state">记忆整理失败：${escapeHtml(String(err))}</div>`;
             }
         }
         if (action === 'replay-selected') {
             if (selectedSources.size === 0) return;
             const output = panel.querySelector('#memory-build-output');
-            if (output) output.textContent = 'Building replay comparison report...';
+            if (output) output.textContent = '正在构建对比报告...';
             try {
                 const result = await invoke('build_replay_comparison_report', { sourceRefs: Array.from(selectedSources) });
                 if (output) {
                     output.innerHTML = renderComparisonReport(result);
                 }
             } catch (err) {
-                if (output) output.innerHTML = `<div class="empty-state">Replay failed: ${escapeHtml(String(err))}</div>`;
+                if (output) output.innerHTML = `<div class="empty-state">对比失败：${escapeHtml(String(err))}</div>`;
             }
         }
     });
@@ -127,21 +127,21 @@ export function createMemoryInspector() {
 export async function loadMemoryInspector(panel) {
     const body = panel.querySelector('#memory-inspector-body');
     if (!body) return;
-    body.innerHTML = '<div class="empty-state">Loading memory snapshot...</div>';
+    body.innerHTML = '<div class="empty-state">正在读取记忆快照...</div>';
     try {
         const snapshot = await invoke('get_memory_inspector_snapshot', { limit: 40 });
         const privacyStatus = await invoke('get_privacy_routing_status').catch(() => null);
         const procedureStats = await invoke('get_procedure_recall_stats').catch(() => null);
         body.innerHTML = renderSnapshot(snapshot || {}, privacyStatus, procedureStats);
     } catch (err) {
-        body.innerHTML = `<div class="empty-state">Failed to load memory snapshot: ${escapeHtml(String(err))}</div>`;
+        body.innerHTML = `<div class="empty-state">记忆快照读取失败：${escapeHtml(String(err))}</div>`;
     }
 }
 
 async function buildPacketPreview(panel) {
     const output = panel.querySelector('#memory-build-output');
     if (!output) return;
-    output.textContent = 'Building packet...';
+    output.textContent = '正在构建上下文包...';
     try {
         const preview = await invoke('build_memory_consolidation_prompt');
         output.innerHTML = `
@@ -151,7 +151,7 @@ async function buildPacketPreview(panel) {
             </div>
         `;
     } catch (err) {
-        output.innerHTML = `<div class="empty-state">Failed to build packet: ${escapeHtml(String(err))}</div>`;
+        output.innerHTML = `<div class="empty-state">上下文包构建失败：${escapeHtml(String(err))}</div>`;
     }
 }
 
@@ -160,7 +160,7 @@ async function viewHotContext(panel) {
     if (!body) return;
     try {
         const content = await invoke('get_hot_context');
-        const editPrompt = window.prompt('Hot Context (human_context.md) content. Edit to update:', content);
+        const editPrompt = window.prompt('热上下文 human_context.md 内容，可直接编辑后保存：', content);
         if (editPrompt !== null && editPrompt !== content) {
             await invoke('set_hot_context', { content: editPrompt });
         }
@@ -171,12 +171,12 @@ async function viewHotContext(panel) {
             output.innerHTML = `
                 <div class="module-card memory-preview">
                     <div class="memory-row-title">human_context.md</div>
-                    <pre class="memory-pre">${escapeHtml(content || '(empty)')}</pre>
+                    <pre class="memory-pre">${escapeHtml(content || '（空）')}</pre>
                 </div>
             `;
         }
     } catch (err) {
-        body.innerHTML = `<div class="empty-state">Failed to load hot context: ${escapeHtml(String(err))}</div>`;
+        body.innerHTML = `<div class="empty-state">热上下文读取失败：${escapeHtml(String(err))}</div>`;
     }
 }
 
@@ -194,12 +194,12 @@ function renderSnapshot(snapshot, privacyStatus, procedureStats) {
 
 function renderPrivacyStatus(status) {
     if (!status) {
-        return section('PRIVACY ROUTING', '<div class="empty-state">Privacy status unavailable</div>');
+        return section('隐私路由', '<div class="empty-state">隐私状态不可用</div>');
     }
     const routeInfo = status.route_distribution && status.route_distribution.length > 0
         ? status.route_distribution.map(r => `${r.route}: ${r.count}`).join(', ')
-        : 'no runs yet';
-    return section('PRIVACY ROUTING', `
+        : '暂无运行记录';
+    return section('隐私路由', `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">mode=${escapeHtml(status.current_mode || 'unknown')}</span>
@@ -216,7 +216,7 @@ function renderPrivacyStatus(status) {
 
 function renderProcedureStats(stats) {
     if (!stats) {
-        return section('PROCEDURE RECALL', '<div class="empty-state">Procedure stats unavailable</div>');
+        return section('过程记忆调用', '<div class="empty-state">过程记忆统计不可用</div>');
     }
     const topProcedures = stats.top_procedures && stats.top_procedures.length > 0
         ? stats.top_procedures.map(p => `
@@ -227,8 +227,8 @@ function renderProcedureStats(stats) {
                 </div>
                 <div class="memory-body">${escapeHtml(p.body_preview || '')}</div>
             </div>`).join('')
-        : '<div class="empty-state">No procedures recorded</div>';
-    return section('PROCEDURE RECALL', `
+        : '<div class="empty-state">暂无过程记忆</div>';
+    return section('过程记忆调用', `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">total=${stats.total_procedures} active=${stats.active_procedures}</span>
@@ -241,13 +241,13 @@ function renderProcedureStats(stats) {
 
 function renderRecallAdmission(admission) {
     if (!admission) {
-        return section('LATEST RECALL ADMISSION', '<div class="empty-state">No runtime recall admission recorded</div>');
+        return section('最近召回准入', '<div class="empty-state">暂无运行时召回准入记录</div>');
     }
     const b = admission.budget || {};
     const hc = admission.hot_context;
     const facts = admission.feedback_facts || [];
     const mems = admission.memories || [];
-    return section('LATEST RECALL ADMISSION', `
+    return section('最近召回准入', `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">captured_at=${formatTime(admission.captured_at)} route=${escapeHtml(admission.route)}</span>
@@ -278,9 +278,9 @@ function renderRecallAdmission(admission) {
 
 function renderMemories(memories) {
     if (!memories.length) {
-        return section('MEMORY ROWS', '<div class="empty-state">No memory rows</div>');
+        return section('记忆条目', '<div class="empty-state">暂无记忆条目</div>');
     }
-    return section('MEMORY ROWS', memories.map((memory) => `
+    return section('记忆条目', memories.map((memory) => `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">#${escapeHtml(memory.memory_id)} ${escapeHtml(memory.layer)} / ${escapeHtml(memory.lifecycle)}</span>
@@ -290,11 +290,11 @@ function renderMemories(memories) {
             <div class="memory-meta">source_refs=${escapeHtml((memory.source_refs || []).join(', ') || '-')}</div>
             <div class="memory-meta">supersedes=${escapeHtml(memory.supersedes || '-')} last_used_at=${formatTime(memory.last_used_at)}</div>
             ${memory.lifecycle === 'active' ? `
-                <button class="btn btn-danger btn-small" data-action="reject-memory" data-memory-id="${escapeHtml(memory.memory_id)}">Reject</button>
-                <button class="btn btn-secondary btn-small" data-action="supersede-memory" data-memory-id="${escapeHtml(memory.memory_id)}">Supersede</button>
+                <button class="btn btn-danger btn-small" data-action="reject-memory" data-memory-id="${escapeHtml(memory.memory_id)}">拒绝</button>
+                <button class="btn btn-secondary btn-small" data-action="supersede-memory" data-memory-id="${escapeHtml(memory.memory_id)}">替换</button>
             ` : ''}
             ${memory.layer === 'hot_context_proposal' ? `
-                <button class="btn btn-secondary btn-small" data-action="apply-proposal" data-memory-id="${escapeHtml(memory.memory_id)}" data-memories="${escapeHtml(JSON.stringify(memories))}">Apply Proposal</button>
+                <button class="btn btn-secondary btn-small" data-action="apply-proposal" data-memory-id="${escapeHtml(memory.memory_id)}" data-memories="${escapeHtml(JSON.stringify(memories))}">应用提案</button>
             ` : ''}
         </div>
     `).join(''));
@@ -302,9 +302,9 @@ function renderMemories(memories) {
 
 function renderSources(sources) {
     if (!sources.length) {
-        return section('RECENT FACTS', '<div class="empty-state">No recent experience sources</div>');
+        return section('最近事实来源', '<div class="empty-state">暂无最近经验来源</div>');
     }
-    return section('RECENT FACTS', sources.map((source) => `
+    return section('最近事实来源', sources.map((source) => `
         <div class="memory-row">
             <div class="memory-row-head">
                 <button class="btn btn-small btn-select" data-action="toggle-source-select" data-source-ref="${escapeHtml(source.source_ref)}">[ ]</button>
@@ -319,9 +319,9 @@ function renderSources(sources) {
 
 function renderRuns(runs) {
     if (!runs.length) {
-        return section('CONSOLIDATION RUNS', '<div class="empty-state">No consolidation runs</div>');
+        return section('整理运行记录', '<div class="empty-state">暂无整理运行记录</div>');
     }
-    return section('CONSOLIDATION RUNS', runs.map((run) => `
+    return section('整理运行记录', runs.map((run) => `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">run=${escapeHtml(run.run_id)} ${escapeHtml(run.status)}</span>
@@ -335,9 +335,9 @@ function renderRuns(runs) {
 
 function renderOperations(operations) {
     if (!operations.length) {
-        return section('MEMORY OPERATIONS', '<div class="empty-state">No memory operations</div>');
+        return section('记忆操作', '<div class="empty-state">暂无记忆操作</div>');
     }
-    return section('MEMORY OPERATIONS', operations.map((operation) => `
+    return section('记忆操作', operations.map((operation) => `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">op=${escapeHtml(operation.operation_id)} ${escapeHtml(operation.operation_type)}</span>
@@ -353,16 +353,16 @@ function renderOperations(operations) {
 function renderComparisonReport(result) {
     return `
     <div class="comparison-report">
-        <div class="comparison-header">Replay Comparison Report</div>
+        <div class="comparison-header">回放对比报告</div>
         <div class="comparison-section">
-            <div class="comparison-label">WITH MEMORY (${result.admitted_memory_count} memories, ${result.hot_context_chars} chars hot context)</div>
-            <pre class="memory-pre">${escapeHtml(result.with_memory_preview || '(empty)')}</pre>
+            <div class="comparison-label">使用记忆（${result.admitted_memory_count} 条记忆，热上下文 ${result.hot_context_chars} 字符）</div>
+            <pre class="memory-pre">${escapeHtml(result.with_memory_preview || '（空）')}</pre>
         </div>
         <div class="comparison-section">
-            <div class="comparison-label">WITHOUT MEMORY (baseline)</div>
-            <pre class="memory-pre">${escapeHtml(result.without_memory_preview || '(empty)')}</pre>
+            <div class="comparison-label">不使用记忆（基线）</div>
+            <pre class="memory-pre">${escapeHtml(result.without_memory_preview || '（空）')}</pre>
         </div>
-        <div class="comparison-footer">sources: ${result.source_count}</div>
+        <div class="comparison-footer">来源数：${result.source_count}</div>
     </div>
     `;
 }

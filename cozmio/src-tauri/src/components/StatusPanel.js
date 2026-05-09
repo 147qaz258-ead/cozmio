@@ -100,18 +100,18 @@ function renderPanel(state) {
     });
 
     return `
-        <div class="panel-title">WORKSTATION</div>
+        <div class="panel-title">工作台</div>
 
         ${renderWorkstationHero(state, presence)}
         ${renderExecutionPresence(presence)}
         ${renderCurrentHandoff(state, presence)}
         ${renderUpdateBanner(state.updatePendingVersion)}
 
-        <div class="panel-title panel-title-secondary">DETAILS</div>
+        <div class="panel-title panel-title-secondary">详情</div>
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">AGENT STATE</span>
+                <span class="module-name">运行状态</span>
                 <span class="module-tag">${escapeHtml(state.agentState)}</span>
             </div>
             <div class="monitor-meta">
@@ -119,21 +119,21 @@ function renderPanel(state) {
                     <span class="status-dot ${statusDotClass(state.agentState)}"></span>
                     <span>${escapeHtml((state.agentState || 'Stopped').toLowerCase())}</span>
                 </div>
-                <div class="monitor-pill">interval ${escapeHtml(String(state.interval || 3))}s</div>
+                <div class="monitor-pill">间隔 ${escapeHtml(String(state.interval || 3))} 秒</div>
                 <div class="monitor-pill">${escapeHtml(state.ollamaUrl || '-')}</div>
                 <div class="monitor-pill">${escapeHtml(state.modelName || '-')}</div>
                 ${state.inferenceSource ? `<div class="monitor-pill inference-source">${escapeHtml(state.inferenceSource)}</div>` : ''}
             </div>
             <div class="btn-group monitor-actions">
                 <button class="btn btn-primary" data-action="toggle-running">
-                    ${state.agentState === 'Stopped' ? 'START' : 'STOP'}
+                    ${state.agentState === 'Stopped' ? '启动' : '停止'}
                 </button>
             </div>
         </div>
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">LAST JUDGMENT</span>
+                <span class="module-name">最近模型输出</span>
                 <span class="module-tag">${escapeHtml(state.lastJudgment?.judgment || '-')}</span>
             </div>
             ${renderLastJudgment(state.lastJudgment, state.windowInfo)}
@@ -141,7 +141,7 @@ function renderPanel(state) {
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">CURRENT TASK</span>
+                <span class="module-name">当前任务</span>
                 <span class="module-tag">${escapeHtml(currentTaskStateLabel(state.currentTask, state.relayExecution))}</span>
             </div>
             ${renderCurrentTask(state.currentTask, state.windowInfo)}
@@ -149,7 +149,7 @@ function renderPanel(state) {
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">RELAY SESSION</span>
+                <span class="module-name">Relay 会话</span>
                 <span class="module-tag">${escapeHtml(state.relayExecution?.relay_status || 'idle')}</span>
             </div>
             ${renderRelaySession(state.relayExecution)}
@@ -157,14 +157,14 @@ function renderPanel(state) {
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">RECENT PROGRESS</span>
+                <span class="module-name">最近进展</span>
             </div>
             ${renderProgress(state.relayExecution)}
         </div>
 
         <div class="module-card">
             <div class="module-header">
-                <span class="module-name">RESULT</span>
+                <span class="module-name">结果</span>
             </div>
             ${renderResult(state.relayExecution)}
         </div>
@@ -191,7 +191,7 @@ function renderWorkstationHero(state, presence) {
                 <img class="workstation-agent-img" src="${escapeHtml(imageSrc)}" alt="">
             </div>
             <div class="workstation-copy">
-                <div class="workstation-kicker">EXECUTION PRESENCE</div>
+                <div class="workstation-kicker">执行端状态</div>
                 <div class="workstation-title">${escapeHtml(presenceStatusLabel(presence.overall_status))} · ${activeCount}/${totalCount} 在岗</div>
                 <div class="workstation-summary">${escapeHtml(presence.summary)}</div>
                 <div class="workstation-meta">
@@ -207,7 +207,7 @@ function renderWorkstationHero(state, presence) {
 function renderExecutionPresence(presence) {
     return `
         <section class="presence-section">
-            <div class="section-label">EXECUTION TARGETS</div>
+            <div class="section-label">执行目标</div>
             <div class="presence-grid">
                 ${presence.targets.map((target) => renderPresenceCard(target)).join('')}
             </div>
@@ -228,7 +228,7 @@ function renderPresenceCard(target) {
             <div class="presence-detail">${escapeHtml(target.detail)}</div>
             <div class="presence-foot">
                 <span>${escapeHtml(compactAgeLabel(target.heartbeat_age_secs))}</span>
-                ${target.session_id ? `<span class="presence-session">${escapeHtml(shortId(target.session_id))}</span>` : '<span>standby</span>'}
+                ${target.session_id ? `<span class="presence-session">${escapeHtml(shortId(target.session_id))}</span>` : '<span>待机</span>'}
             </div>
             ${target.task ? `<div class="presence-task">${escapeHtml(target.task)}</div>` : ''}
         </article>
@@ -261,12 +261,12 @@ function renderCurrentHandoff(state, presence) {
     return `
         <section class="handoff-card ${presenceToneClass(presence.overall_status)}">
             <div>
-                <div class="section-label">CURRENT HANDOFF</div>
+            <div class="section-label">当前交接</div>
                 <div class="handoff-title">${escapeHtml(title)}</div>
                 <div class="handoff-body">${escapeHtml(body)}</div>
             </div>
             ${isInterruptible(relay) ? `
-                <button class="btn btn-danger" data-action="interrupt-task">STOP</button>
+                <button class="btn btn-danger" data-action="interrupt-task">中断</button>
             ` : ''}
         </section>
     `;
@@ -275,14 +275,14 @@ function renderCurrentHandoff(state, presence) {
 function renderCurrentTask(currentTask, windowInfo) {
     if (!currentTask) {
         return `
-            <div class="empty-state">No active task</div>
+            <div class="empty-state">暂无活跃任务</div>
             <div class="monitor-grid">
                 <div class="monitor-cell">
-                    <div class="monitor-label">foreground window</div>
+                    <div class="monitor-label">前台窗口</div>
                     <div class="monitor-value">${escapeHtml(windowInfo?.title || '-')}</div>
                 </div>
                 <div class="monitor-cell">
-                    <div class="monitor-label">process</div>
+                    <div class="monitor-label">进程</div>
                     <div class="monitor-value">${escapeHtml(windowInfo?.processName || windowInfo?.process || '-')}</div>
                 </div>
             </div>
@@ -293,19 +293,19 @@ function renderCurrentTask(currentTask, windowInfo) {
         <div class="task-text-block">${escapeHtml(currentTask.taskText || currentTask.task_text || '-')}</div>
         <div class="monitor-grid">
             <div class="monitor-cell">
-                <div class="monitor-label">source window</div>
+                <div class="monitor-label">来源窗口</div>
                 <div class="monitor-value">${escapeHtml(currentTask.sourceWindow || currentTask.source_window || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">source process</div>
+                <div class="monitor-label">来源进程</div>
                 <div class="monitor-value">${escapeHtml(currentTask.sourceProcess || currentTask.source_process || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">created</div>
+                <div class="monitor-label">创建时间</div>
                 <div class="monitor-value">${escapeHtml(formatTimestamp(currentTask.createdAt || currentTask.created_at))}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">task state</div>
+                <div class="monitor-label">任务状态</div>
                 <div class="monitor-value">${escapeHtml(currentTask.taskState || currentTask.task_state || '-')}</div>
             </div>
         </div>
@@ -314,13 +314,13 @@ function renderCurrentTask(currentTask, windowInfo) {
 
 function renderRelaySession(relayExecution) {
     if (!relayExecution) {
-        return `<div class="empty-state">No relay session yet</div>`;
+        return `<div class="empty-state">暂无 Relay 会话</div>`;
     }
 
     return `
         <div class="monitor-grid">
             <div class="monitor-cell">
-                <div class="monitor-label">transport</div>
+                <div class="monitor-label">传输</div>
                 <div class="monitor-value">${escapeHtml(relayExecution.transport || '-')}</div>
             </div>
             <div class="monitor-cell">
@@ -328,17 +328,17 @@ function renderRelaySession(relayExecution) {
                 <div class="monitor-value monitor-break">${escapeHtml(relayExecution.session_id || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">status</div>
+                <div class="monitor-label">状态</div>
                 <div class="monitor-value">${escapeHtml(relayExecution.relay_status || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">updated</div>
+                <div class="monitor-label">更新时间</div>
                 <div class="monitor-value">${escapeHtml(formatTimestamp(relayExecution.updated_at))}</div>
             </div>
         </div>
         ${isInterruptible(relayExecution) ? `
             <div class="btn-group monitor-actions">
-                <button class="btn btn-danger" data-action="interrupt-task">STOP</button>
+                <button class="btn btn-danger" data-action="interrupt-task">中断</button>
             </div>
         ` : ''}
     `;
@@ -347,7 +347,7 @@ function renderRelaySession(relayExecution) {
 function renderProgress(relayExecution) {
     const progressItems = Array.isArray(relayExecution?.progress) ? relayExecution.progress.slice(-8) : [];
     if (progressItems.length === 0) {
-        return `<div class="empty-state">No relay progress yet</div>`;
+        return `<div class="empty-state">暂无 Relay 进展</div>`;
     }
 
     return `
@@ -369,21 +369,21 @@ function renderProgress(relayExecution) {
 
 function renderResult(relayExecution) {
     if (!relayExecution) {
-        return `<div class="empty-state">No result yet</div>`;
+        return `<div class="empty-state">暂无结果</div>`;
     }
 
     return `
         <div class="monitor-stack">
             <div class="monitor-cell">
-                <div class="monitor-label">summary</div>
+                <div class="monitor-label">摘要</div>
                 <div class="monitor-value">${escapeHtml(relayExecution.result_summary || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">error</div>
+                <div class="monitor-label">错误</div>
                 <div class="monitor-value ${relayExecution.error_message ? 'monitor-error' : ''}">${escapeHtml(relayExecution.error_message || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">output</div>
+                <div class="monitor-label">输出</div>
                 <pre class="result-output">${escapeHtml(relayExecution.result_output || '-')}</pre>
             </div>
         </div>
@@ -393,14 +393,14 @@ function renderResult(relayExecution) {
 function renderLastJudgment(lastJudgment, windowInfo) {
     if (!lastJudgment) {
         return `
-            <div class="empty-state">No judgment yet</div>
+            <div class="empty-state">暂无模型输出</div>
             <div class="monitor-grid">
                 <div class="monitor-cell">
-                    <div class="monitor-label">foreground window</div>
+                    <div class="monitor-label">前台窗口</div>
                     <div class="monitor-value">${escapeHtml(windowInfo?.title || '-')}</div>
                 </div>
                 <div class="monitor-cell">
-                    <div class="monitor-label">process</div>
+                    <div class="monitor-label">进程</div>
                     <div class="monitor-value">${escapeHtml(windowInfo?.processName || windowInfo?.process || '-')}</div>
                 </div>
             </div>
@@ -416,29 +416,29 @@ function renderLastJudgment(lastJudgment, windowInfo) {
         <div class="task-text-block">${escapeHtml(modelText)}</div>
         <div class="monitor-grid">
             <div class="monitor-cell">
-                <div class="monitor-label">judgment</div>
+                <div class="monitor-label">模型原始标记</div>
                 <div class="monitor-value">${escapeHtml(lastJudgment.judgment || '-')}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">confidence</div>
+                <div class="monitor-label">置信值</div>
                 <div class="monitor-value">${confidenceScore != null ? Number(confidenceScore).toFixed(2) : '-'}</div>
             </div>
             ${pc ? `
             <div class="monitor-cell">
-                <div class="monitor-label">stay duration</div>
+                <div class="monitor-label">停留时长</div>
                 <div class="monitor-value">${escapeHtml(pc.stay_duration_seconds)}s</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">switches/min</div>
+                <div class="monitor-label">每分钟切换</div>
                 <div class="monitor-value">${escapeHtml(pc.switches_in_last_minute)}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">rapid switches &lt;5s</div>
+                <div class="monitor-label">五秒内快速切换</div>
                 <div class="monitor-value">${escapeHtml(pc.rapid_switch_intervals_under_5s ?? 0)}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">changed &lt;5s</div>
-                <div class="monitor-value">${pc.foreground_changed_within_5s ? 'YES' : 'no'}</div>
+                <div class="monitor-label">五秒内变化</div>
+                <div class="monitor-value">${pc.foreground_changed_within_5s ? '是' : '否'}</div>
             </div>
             ` : ''}
         </div>
@@ -488,7 +488,7 @@ function renderUpdateBanner(updatePendingVersion) {
     }
     return `
         <div class="update-pending-banner">
-            <span>Update available: ${escapeHtml(updatePendingVersion)}</span>
+            <span>有可用更新：${escapeHtml(updatePendingVersion)}</span>
             <button class="btn-restart" data-action="restart-application">立即重启</button>
             <button class="btn-later" data-action="dismiss-update-banner">稍后</button>
         </div>
@@ -514,7 +514,7 @@ export async function initStateUpdateListener(panel) {
         const payload = event.payload;
         panel.updatePendingVersion = typeof payload === 'string'
             ? payload
-            : (payload?.version || 'new version');
+            : (payload?.version || '新版本');
         updateStatusPanel(panel, { updatePendingVersion: panel.updatePendingVersion });
     });
 

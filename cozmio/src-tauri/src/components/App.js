@@ -2,14 +2,39 @@
  * App - Main application component integrating all UI panels
  */
 
-const { invoke } = window.__TAURI__.core;
-const { getCurrentWindow } = window.__TAURI__.window;
+const tauriCore = window.__TAURI__ && window.__TAURI__.core;
+const tauriEvent = window.__TAURI__ && window.__TAURI__.event;
+const tauriWindow = window.__TAURI__ && window.__TAURI__.window;
+const invoke = tauriCore && tauriCore.invoke ? tauriCore.invoke : async () => null;
+const listen = tauriEvent && tauriEvent.listen ? tauriEvent.listen : async () => () => {};
+const getCurrentWindow = tauriWindow && tauriWindow.getCurrentWindow
+    ? tauriWindow.getCurrentWindow
+    : () => ({
+        minimize: async () => {},
+        isMaximized: async () => false,
+        unmaximize: async () => {},
+        maximize: async () => {},
+        hide: async () => {}
+    });
 
 import { createStatusPanel, updateStatusPanel, initStateUpdateListener, fetchAndApplyRunningState } from './StatusPanel.js';
-import { createHistoryList, loadHistory } from './HistoryList.js';
 import { createSettings, loadSettings } from './Settings.js';
 import { createMemoryInspector, loadMemoryInspector } from './MemoryInspector.js';
+import { createSessions, loadSessions } from './Sessions.js';
 import { buildExecutionPresence, presenceStatusLabel } from './PresenceModel.js';
+
+function icon(name) {
+    const icons = {
+        workstation: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16v10H4z"/><path d="M8 20h8"/><path d="M12 16.5V20"/></svg>',
+        sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12v4H6z"/><path d="M6 15h12v4H6z"/><path d="M8 9v6"/><path d="M16 9v6"/></svg>',
+        memory: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M9 9h6"/><path d="M9 12h6"/><path d="M9 15h4"/></svg>',
+        settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/><path d="M19 12h2"/><path d="M3 12h2"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="m17 7 1.4-1.4"/><path d="M5.6 18.4 7 17"/><path d="M17 17l1.4 1.4"/><path d="M5.6 5.6 7 7"/></svg>',
+        minimize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
+        maximize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>',
+        close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10"/><path d="m17 7-10 10"/></svg>'
+    };
+    return icons[name] || '';
+}
 
 /**
  * Mount the application to a DOM element
@@ -26,9 +51,9 @@ export function mount(el) {
                 <span class="app-title">Cozmio</span>
             </div>
             <div class="window-controls">
-                <button class="window-btn minimize" id="minimize-btn" title="Minimize">&#x2212;</button>
-                <button class="window-btn maximize" id="maximize-btn" title="Maximize">&#x25A1;</button>
-                <button class="window-btn close" id="close-btn" title="Close">&#x2715;</button>
+                <button class="window-btn minimize" id="minimize-btn" title="最小化">${icon('minimize')}</button>
+                <button class="window-btn maximize" id="maximize-btn" title="最大化">${icon('maximize')}</button>
+                <button class="window-btn close" id="close-btn" title="关闭">${icon('close')}</button>
             </div>
         </div>
 
@@ -39,20 +64,20 @@ export function mount(el) {
                 <div class="sidebar-brand">Cozmio</div>
                 <ul class="sidebar-nav">
                     <li class="nav-item active" data-panel="status">
-                        <span class="nav-icon">&#x25CF;</span>
-                        <span class="nav-text">STATUS</span>
+                        <span class="nav-icon">${icon('workstation')}</span>
+                        <span class="nav-text">工作台</span>
                     </li>
                     <li class="nav-item" data-panel="history">
-                        <span class="nav-icon">&#x23F0;</span>
-                        <span class="nav-text">HISTORY</span>
+                        <span class="nav-icon">${icon('sessions')}</span>
+                        <span class="nav-text">会话</span>
                     </li>
                     <li class="nav-item" data-panel="memory">
-                        <span class="nav-icon">&#x25A3;</span>
-                        <span class="nav-text">MEMORY</span>
+                        <span class="nav-icon">${icon('memory')}</span>
+                        <span class="nav-text">记忆</span>
                     </li>
                     <li class="nav-item" data-panel="settings">
-                        <span class="nav-icon">&#x2699;</span>
-                        <span class="nav-text">CONFIG</span>
+                        <span class="nav-icon">${icon('settings')}</span>
+                        <span class="nav-text">设置</span>
                     </li>
                 </ul>
             </nav>
@@ -77,7 +102,7 @@ async function initApp(el) {
 
     // 1. Create all panels
     const statusPanel = createStatusPanel({});
-    const historyPanel = createHistoryList();
+    const historyPanel = createSessions();
     const memoryPanel = createMemoryInspector();
     const settingsPanel = createSettings();
 
@@ -104,7 +129,7 @@ async function initApp(el) {
     await fetchAndApplyRunningState(statusPanel);
 
     // Load initial history
-    await loadHistory(historyPanel);
+    await loadSessions(historyPanel);
 
     // Load initial memory snapshot
     await loadMemoryInspector(memoryPanel);
@@ -150,8 +175,8 @@ function showPanel(panelContainer, panelName) {
     if (targetPanel) {
         targetPanel.classList.add('active');
         if (panelName === 'history') {
-            loadHistory(targetPanel).catch((err) => {
-                console.error('Failed to refresh history:', err);
+            loadSessions(targetPanel).catch((err) => {
+                console.error('Failed to refresh sessions:', err);
             });
         } else if (panelName === 'memory') {
             loadMemoryInspector(targetPanel).catch((err) => {
@@ -215,8 +240,6 @@ function bindWindowControls(el) {
  * the floating dot's color at all times.
  */
 async function initHeaderDotState() {
-    const { listen } = window.__TAURI__.event;
-
     function applyDot(overallStatus) {
         const dot = document.getElementById('header-state-dot');
         const label = document.getElementById('header-state-label');

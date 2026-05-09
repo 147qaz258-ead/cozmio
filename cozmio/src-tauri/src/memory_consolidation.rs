@@ -169,11 +169,11 @@ pub struct MemoryInspectorSnapshot {
 /// Contains factual information only - no semantic inferences about content sensitivity
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PrivacyRoutingStatus {
-    pub current_mode: String,                      // "local" | "cloud" | "executor"
-    pub allowed_material_ids: Vec<String>,         // material ids approved for cloud/executor
-    pub consolidation_routes: Vec<String>,         // distinct routes used in recent runs
-    pub route_distribution: Vec<RouteCount>,       // count per route
-    pub last_approval_source_refs: Vec<String>,     // source refs from last approval
+    pub current_mode: String,                   // "local" | "cloud" | "executor"
+    pub allowed_material_ids: Vec<String>,      // material ids approved for cloud/executor
+    pub consolidation_routes: Vec<String>,      // distinct routes used in recent runs
+    pub route_distribution: Vec<RouteCount>,    // count per route
+    pub last_approval_source_refs: Vec<String>, // source refs from last approval
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -254,9 +254,7 @@ fn load_latest_runtime_recall_admission() -> Option<RuntimeRecallAdmissionSnapsh
 /// Parse model JSON output into MemoryOperationInput list.
 /// Returns error if JSON is malformed or operations fail validation.
 /// Abstain operations with no body are valid and returned as-is.
-fn parse_consolidation_model_output(
-    output: &str,
-) -> Result<Vec<MemoryOperationInput>, String> {
+fn parse_consolidation_model_output(output: &str) -> Result<Vec<MemoryOperationInput>, String> {
     #[derive(serde::Deserialize)]
     struct OperationsWrapper {
         operations: Vec<RawOperation>,
@@ -279,8 +277,7 @@ fn parse_consolidation_model_output(
         validate_operation_type(&op.operation_type)
             .map_err(|err| format!("operation[{}]: {}", i, err))?;
         if let Some(ref layer) = op.layer {
-            validate_layer(layer)
-                .map_err(|err| format!("operation[{}]: {}", i, err))?;
+            validate_layer(layer).map_err(|err| format!("operation[{}]: {}", i, err))?;
         }
         // For non-abstain, body is required by validate_memory_operation but source_refs can be empty
         // if the consolidation prompt itself provides implicit source context.
@@ -684,7 +681,11 @@ fn related_memories_for_packet(
             layer: memory.layer,
             body: memory.body,
             source_refs: serde_json::from_str(&memory.source_refs_json).unwrap_or_default(),
-            use_count: if is_procedure { Some(memory.used_count) } else { None },
+            use_count: if is_procedure {
+                Some(memory.used_count)
+            } else {
+                None
+            },
             last_used_at,
         });
     }
@@ -745,8 +746,7 @@ pub fn set_hot_context(content: String) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create directory: {}", e))?;
     }
-    std::fs::write(&path, &content)
-        .map_err(|e| format!("failed to write hot context: {}", e))?;
+    std::fs::write(&path, &content).map_err(|e| format!("failed to write hot context: {}", e))?;
     Ok(())
 }
 
@@ -901,10 +901,16 @@ pub fn schedule_consolidation_after_event(trigger_kind: &str) {
             let model_client = crate::model_client::ModelClient::new(config);
             let model_name = model_client.consolidation_model_name().to_string();
             let run_id = store
-                .create_consolidation_run(&trigger_kind, "local-live", &packet_json, Some(&model_name))
+                .create_consolidation_run(
+                    &trigger_kind,
+                    "local-live",
+                    &packet_json,
+                    Some(&model_name),
+                )
                 .map_err(|e| e.to_string())?;
-            let (response_text, used_model, _call_duration_ms) =
-                model_client.call_consolidation_model(&prompt.prompt).map_err(|e| {
+            let (response_text, used_model, _call_duration_ms) = model_client
+                .call_consolidation_model(&prompt.prompt)
+                .map_err(|e| {
                     store
                         .fail_consolidation_run(run_id, &format!("model call failed: {}", e))
                         .ok();
@@ -934,17 +940,12 @@ pub fn schedule_consolidation_after_event(trigger_kind: &str) {
                     run_id,
                     &format!(
                         "model={} operations_applied={}\n{}",
-                        used_model,
-                        operations_count,
-                        response_text
+                        used_model, operations_count, response_text
                     ),
                 )
                 .map_err(|e| e.to_string())
         }) {
-            Ok(()) => log::debug!(
-                "Consolidation live run completed trigger={}",
-                trigger_kind
-            ),
+            Ok(()) => log::debug!("Consolidation live run completed trigger={}", trigger_kind),
             Err(error) => log::warn!(
                 "Consolidation live run failed trigger={} error={}",
                 trigger_kind,
@@ -1371,11 +1372,11 @@ pub fn get_privacy_routing_status() -> Result<PrivacyRoutingStatus, String> {
     let current_mode = config.memory_maintenance_mode;
 
     // Get recent consolidation runs to analyze route distribution
-    let recent_runs = list_recent_consolidation_runs_impl(&db, 100)
-        .map_err(|e| e.to_string())?;
+    let recent_runs = list_recent_consolidation_runs_impl(&db, 100).map_err(|e| e.to_string())?;
 
     // Build route distribution
-    let mut route_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut route_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     let mut consolidation_routes: Vec<String> = Vec::new();
     for run in &recent_runs {
         *route_counts.entry(run.route.clone()).or_insert(0) += 1;
@@ -1466,10 +1467,8 @@ pub fn replay_traces(source_refs: Vec<String>) -> Result<ReplayTracesResult, Str
     if matching.is_empty() {
         return Err("no matching sources found for the given source_refs".to_string());
     }
-    let inputs: Vec<ConsolidationSourceInput> = matching
-        .into_iter()
-        .map(source_to_packet_input)
-        .collect();
+    let inputs: Vec<ConsolidationSourceInput> =
+        matching.into_iter().map(source_to_packet_input).collect();
     let packet = prepare_memory_consolidation_impl(inputs)?;
     let prompt = build_consolidation_prompt(&packet)?;
     Ok(ReplayTracesResult {
@@ -1489,7 +1488,9 @@ pub struct ReplayComparisonReport {
 }
 
 #[tauri::command]
-pub fn build_replay_comparison_report(source_refs: Vec<String>) -> Result<ReplayComparisonReport, String> {
+pub fn build_replay_comparison_report(
+    source_refs: Vec<String>,
+) -> Result<ReplayComparisonReport, String> {
     if source_refs.is_empty() {
         return Err("source_refs must be non-empty".to_string());
     }
@@ -1526,10 +1527,8 @@ pub fn build_replay_comparison_report(source_refs: Vec<String>) -> Result<Replay
     let with_memory_preview = clip(&prompt_with_memory.prompt, 500);
 
     // 2. WITHOUT MEMORY: build a factual-only packet (no admitted memories, no hot context)
-    let inputs_without_memories: Vec<ConsolidationSourceInput> = matching
-        .into_iter()
-        .map(source_to_packet_input)
-        .collect();
+    let inputs_without_memories: Vec<ConsolidationSourceInput> =
+        matching.into_iter().map(source_to_packet_input).collect();
     let mut packet_without_memory = prepare_memory_consolidation_impl(inputs_without_memories)?;
     // Ensure no admitted memories and no hot context
     packet_without_memory.related_memories = vec![];

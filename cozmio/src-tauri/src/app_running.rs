@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 单一权威运行状态
 /// - true = Running（应用在分析窗口）
 /// - false = Stopped（应用驻留但不分析）
-static RUNNING_STATE: AtomicBool = AtomicBool::new(false);
+static RUNNING_STATE: AtomicBool = AtomicBool::new(true);
 
 /// 获取当前运行状态
 pub fn is_running() -> bool {

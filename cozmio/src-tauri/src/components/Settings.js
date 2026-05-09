@@ -14,73 +14,105 @@ export function createSettings() {
     panel.className = 'content-panel';
 
     panel.innerHTML = `
-        <div class="panel-title">CONFIG</div>
-
-        <!-- MODEL Configuration Section -->
-        <div class="config-section">
-            <div class="section-title">MODEL</div>
-            <div class="form-group">
-                <label class="form-label" for="ollama-url">Ollama URL:</label>
-                <input type="text" id="ollama-url" class="form-input" placeholder="http://localhost:11434">
+        <div class="panel-title">设置</div>
+        <div class="settings-shell">
+            <div class="settings-category-nav" role="tablist" aria-label="设置分类">
+                <button class="settings-category-tab active" type="button" role="tab" aria-selected="true" data-settings-tab="general">常规</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="model">模型</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="observe">观察</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="execute">执行</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="memory">记忆</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="update">更新</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="appearance">外观</button>
             </div>
-            <div class="form-group">
-                <label class="form-label" for="model-name">Model Name:</label>
-                <div class="input-with-suffix" style="display: flex; gap: 8px;">
-                    <select id="model-name" class="form-input" style="flex: 1;">
-                        <option value="">-- Select Model --</option>
-                    </select>
-                    <button class="btn btn-secondary" id="discover-models-btn" type="button">Refresh</button>
+
+            <div class="settings-category-content">
+                <div class="config-section settings-section active" data-settings-section="general" role="tabpanel">
+                    <div class="section-title">常规</div>
+                    <div class="settings-section-copy">
+                        <div class="settings-section-heading">桌面产品壳</div>
+                        <div class="section-subtitle">配置 Cozmio 的模型、观察、执行、记忆、更新与外观入口。更改后点击保存生效。</div>
+                    </div>
                 </div>
-                <div id="discover-status" style="font-size: 12px; color: #888; margin-top: 4px;"></div>
+
+                <div class="config-section settings-section" data-settings-section="model" role="tabpanel" hidden>
+                    <div class="section-title">模型</div>
+                    <div class="form-group">
+                        <label class="form-label" for="ollama-url">Ollama 地址</label>
+                        <input type="text" id="ollama-url" class="form-input" placeholder="http://localhost:11434">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="model-name">模型名称</label>
+                        <div class="input-with-suffix" style="display: flex; gap: 8px;">
+                            <select id="model-name" class="form-input" style="flex: 1;">
+                                <option value="">选择模型</option>
+                            </select>
+                            <button class="btn btn-secondary" id="discover-models-btn" type="button">刷新</button>
+                        </div>
+                        <div id="discover-status" style="font-size: 12px; color: #888; margin-top: 4px;"></div>
+                    </div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="observe" role="tabpanel" hidden>
+                    <div class="section-title">观察</div>
+                    <div class="form-group">
+                        <label class="form-label" for="poll-interval">观察间隔</label>
+                        <div class="input-with-suffix">
+                            <input type="number" id="poll-interval" class="form-input" min="1" max="60" value="3">
+                            <span class="input-suffix">秒</span>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-checkbox">
+                            <input type="checkbox" id="window-change-detection">
+                            <span>只在前台窗口变化时分析</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="execute" role="tabpanel" hidden>
+                    <div class="section-title">执行</div>
+                    <div class="form-group">
+                        <label class="form-checkbox">
+                            <input type="checkbox" id="execute-auto">
+                            <span>允许自动执行已确认的高置信任务</span>
+                        </label>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-checkbox">
+                            <input type="checkbox" id="request-native-dialog">
+                            <span>优先使用系统确认对话框</span>
+                        </label>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="execute-delay">执行延迟</label>
+                        <div class="input-with-suffix">
+                            <input type="number" id="execute-delay" class="form-input" min="0" max="30" value="1">
+                            <span class="input-suffix">秒</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="memory" role="tabpanel" hidden>
+                    <div class="section-title">记忆</div>
+                    <div class="empty-state">记忆飞轮设置沿用当前配置，详细管理在记忆页进行。</div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="update" role="tabpanel" hidden>
+                    <div class="section-title">更新</div>
+                    <div class="empty-state">更新通道由配置文件保存，检查与重启在工作台处理。</div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="appearance" role="tabpanel" hidden>
+                    <div class="section-title">外观</div>
+                    <div class="empty-state">当前使用系统字体与工作站视觉语言。</div>
+                </div>
             </div>
         </div>
 
-        <!-- MONITOR Configuration Section -->
-        <div class="config-section">
-            <div class="section-title">MONITOR</div>
-            <div class="form-group">
-                <label class="form-label" for="poll-interval">Poll Interval:</label>
-                <div class="input-with-suffix">
-                    <input type="number" id="poll-interval" class="form-input" min="1" max="60" value="3">
-                    <span class="input-suffix">sec</span>
-                </div>
-            </div>
-            <div class="form-group">
-                <label class="form-checkbox">
-                    <input type="checkbox" id="window-change-detection">
-                    <span>Window change detection</span>
-                </label>
-            </div>
-        </div>
-
-        <!-- EXECUTION Configuration Section -->
-        <div class="config-section">
-            <div class="section-title">EXECUTION</div>
-            <div class="form-group">
-                <label class="form-checkbox">
-                    <input type="checkbox" id="execute-auto">
-                    <span>Auto-execute on CONFIDENCE &gt; 0.9</span>
-                </label>
-            </div>
-            <div class="form-group">
-                <label class="form-checkbox">
-                    <input type="checkbox" id="request-native-dialog">
-                    <span>Use native dialog for REQUEST level</span>
-                </label>
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="execute-delay">Execute Delay:</label>
-                <div class="input-with-suffix">
-                    <input type="number" id="execute-delay" class="form-input" min="0" max="30" value="1">
-                    <span class="input-suffix">sec</span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Action Buttons -->
-        <div class="btn-group" style="margin-top: 20px; justify-content: flex-end;">
-            <button class="btn btn-secondary" id="reset-btn">RESET</button>
-            <button class="btn btn-primary" id="save-btn">SAVE</button>
+        <div class="btn-group settings-actions" style="margin-top: 20px; justify-content: flex-end;">
+            <button class="btn btn-secondary" id="reset-btn">重置</button>
+            <button class="btn btn-primary" id="save-btn">保存</button>
         </div>
     `;
 
@@ -102,7 +134,27 @@ export function createSettings() {
         discoverModels(panel);
     });
 
+    panel.querySelectorAll('[data-settings-tab]').forEach(tab => {
+        tab.addEventListener('click', () => {
+            switchSettingsSection(panel, tab.dataset.settingsTab);
+        });
+    });
+
     return panel;
+}
+
+function switchSettingsSection(panel, sectionName) {
+    panel.querySelectorAll('[data-settings-tab]').forEach(tab => {
+        const isActive = tab.dataset.settingsTab === sectionName;
+        tab.classList.toggle('active', isActive);
+        tab.setAttribute('aria-selected', String(isActive));
+    });
+
+    panel.querySelectorAll('[data-settings-section]').forEach(section => {
+        const isActive = section.dataset.settingsSection === sectionName;
+        section.classList.toggle('active', isActive);
+        section.hidden = !isActive;
+    });
 }
 
 /**
@@ -113,13 +165,13 @@ async function discoverModels(panel) {
     const select = panel.querySelector('#model-name');
     const ollamaUrl = panel.querySelector('#ollama-url')?.value || 'http://localhost:11434';
 
-    statusDiv.textContent = 'Discovering...';
-    select.innerHTML = '<option value="">-- Discovering --</option>';
+    statusDiv.textContent = '正在刷新模型列表...';
+    select.innerHTML = '<option value="">正在刷新</option>';
 
     try {
         const models = await invoke('list_models');
 
-        select.innerHTML = '<option value="">-- Select Model --</option>';
+        select.innerHTML = '<option value="">选择模型</option>';
         if (models && models.length > 0) {
             models.forEach(model => {
                 const option = document.createElement('option');
@@ -127,16 +179,16 @@ async function discoverModels(panel) {
                 option.textContent = model;
                 select.appendChild(option);
             });
-            statusDiv.textContent = `Found ${models.length} model(s)`;
+            statusDiv.textContent = `找到 ${models.length} 个模型`;
             // Auto-select the first model
             select.value = models[0];
         } else {
-            statusDiv.textContent = 'No models found';
+            statusDiv.textContent = '未找到模型';
         }
     } catch (err) {
         console.error('Failed to discover models:', err);
-        select.innerHTML = '<option value="">-- Error --</option>';
-        statusDiv.textContent = 'Discovery failed: ' + err;
+        select.innerHTML = '<option value="">刷新失败</option>';
+        statusDiv.textContent = '刷新失败：' + err;
     }
 }
 
@@ -158,7 +210,12 @@ export async function loadSettings(panel, reset = false) {
                 window_change_detection: true,
                 execute_auto: true,
                 request_use_native_dialog: true,
-                execute_delay_secs: 1
+                execute_delay_secs: 1,
+                memory_flywheel_enabled: true,
+                memory_maintenance_mode: 'local',
+                consolidation_model_name: null,
+                last_check_at: null,
+                update_channel: 'stable'
             };
         } else {
             // Load from config file
@@ -184,7 +241,7 @@ export async function loadSettings(panel, reset = false) {
                 // Add the saved model as an option if it doesn't exist
                 const option = document.createElement('option');
                 option.value = savedModel;
-                option.textContent = savedModel + ' (saved)';
+                option.textContent = savedModel + '（已保存）';
                 modelNameInput.appendChild(option);
             }
             modelNameInput.value = savedModel;
@@ -197,7 +254,7 @@ export async function loadSettings(panel, reset = false) {
 
     } catch (err) {
         console.error('Failed to load settings:', err);
-        alert('Failed to load settings: ' + err);
+        alert('设置读取失败：' + err);
     }
 }
 
@@ -207,20 +264,27 @@ export async function loadSettings(panel, reset = false) {
  */
 async function saveSettings(panel) {
     try {
+        const currentConfig = await invoke('get_config');
         const config = {
-            ollama_url: panel.querySelector('#ollama-url')?.value || '',
-            model_name: panel.querySelector('#model-name')?.value || '',
+            ...currentConfig,
+            ollama_url: panel.querySelector('#ollama-url')?.value || 'http://localhost:11434',
+            model_name: panel.querySelector('#model-name')?.value || 'llava',
             poll_interval_secs: parseInt(panel.querySelector('#poll-interval')?.value, 10) || 3,
             window_change_detection: panel.querySelector('#window-change-detection')?.checked || false,
             execute_auto: panel.querySelector('#execute-auto')?.checked || false,
             request_use_native_dialog: panel.querySelector('#request-native-dialog')?.checked || false,
-            execute_delay_secs: parseInt(panel.querySelector('#execute-delay')?.value, 10) || 1
+            execute_delay_secs: parseInt(panel.querySelector('#execute-delay')?.value, 10) || 1,
+            memory_flywheel_enabled: currentConfig.memory_flywheel_enabled !== false,
+            memory_maintenance_mode: currentConfig.memory_maintenance_mode || 'local',
+            consolidation_model_name: currentConfig.consolidation_model_name || null,
+            last_check_at: currentConfig.last_check_at || null,
+            update_channel: currentConfig.update_channel || 'stable'
         };
 
         await invoke('save_config', { config });
-        alert('Settings saved successfully!');
+        alert('设置已保存');
     } catch (err) {
         console.error('Failed to save settings:', err);
-        alert('Failed to save settings: ' + err);
+        alert('设置保存失败：' + err);
     }
 }
