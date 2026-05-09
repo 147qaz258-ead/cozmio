@@ -31,10 +31,11 @@ windows = { version = "0.58", features = [
 ] }
 winrt-notification = "0.5"
 sha256 = "1.5"
+uuid = { version = "1", features = ["v4"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]
 serial_test = "3"
-rusqlite = { version = "0.32", features = ["bundled"] }
 tempfile = "3"
 
 [features]

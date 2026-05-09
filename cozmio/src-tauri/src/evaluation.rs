@@ -401,6 +401,169 @@ impl<'a> EvaluationFeedbackStore<'a> {
 }
 
 // ---------------------------------------------------------------------------
+// EvalInputFact
+// ---------------------------------------------------------------------------
+
+/// EvalInputFact represents a single input fact for an evaluation case.
+///
+/// Fields:
+/// - `source_type`: The type/source of this fact (e.g., "window_title", "process_name")
+/// - `body`: The textual content of the fact
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalInputFact {
+    pub source_type: String,
+    pub body: String,
+}
+
+// ---------------------------------------------------------------------------
+// EvalCase
+// ---------------------------------------------------------------------------
+
+/// EvalCase defines a reusable evaluation case with expected and forbidden behaviors.
+///
+/// Fields:
+/// - `id`: Unique identifier (UUID)
+/// - `title`: Human-readable title for the case
+/// - `input_facts`: List of input facts that describe the scenario
+/// - `expected_behavior`: List of behaviors that SHOULD be observed
+/// - `forbidden_behavior`: List of behaviors that MUST NOT be observed
+/// - `required_evidence`: List of evidence items that must be present for a pass
+/// - `created_at`: ISO8601 timestamp when the case was created
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvalCase {
+    pub id: String,
+    pub title: String,
+    pub input_facts: Vec<EvalInputFact>,
+    pub expected_behavior: Vec<String>,
+    pub forbidden_behavior: Vec<String>,
+    pub required_evidence: Vec<String>,
+    pub created_at: String,
+}
+
+impl EvalCase {
+    /// Validate that the case is well-formed.
+    ///
+    /// Rejects cases where BOTH expected_behavior AND forbidden_behavior are empty,
+    /// since such a case provides no criteria for evaluation.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.expected_behavior.is_empty() && self.forbidden_behavior.is_empty() {
+            return Err(
+                "At least one of expected_behavior or forbidden_behavior must be non-empty"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EvalCaseStore
+// ---------------------------------------------------------------------------
+
+/// Store for persisting and querying EvalCase records.
+pub struct EvalCaseStore<'a>(&'a Database);
+
+impl<'a> EvalCaseStore<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self(db)
+    }
+
+    /// Insert a new eval case into the store.
+    pub fn save_case(&self, case: &EvalCase) -> Result<(), MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let input_facts_json = serde_json::to_string(&case.input_facts)
+            .map_err(|e| MemoryError::NotFound(format!("JSON serialization error: {}", e)))?;
+        let expected_json = serde_json::to_string(&case.expected_behavior)
+            .map_err(|e| MemoryError::NotFound(format!("JSON serialization error: {}", e)))?;
+        let forbidden_json = serde_json::to_string(&case.forbidden_behavior)
+            .map_err(|e| MemoryError::NotFound(format!("JSON serialization error: {}", e)))?;
+        let required_json = serde_json::to_string(&case.required_evidence)
+            .map_err(|e| MemoryError::NotFound(format!("JSON serialization error: {}", e)))?;
+        conn.execute(
+            "INSERT INTO eval_cases (
+                id, title, input_facts, expected_behavior,
+                forbidden_behavior, required_evidence, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                case.id,
+                case.title,
+                input_facts_json,
+                expected_json,
+                forbidden_json,
+                required_json,
+                case.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Retrieve a single eval case by its ID.
+    pub fn get_case(&self, id: &str) -> Result<Option<EvalCase>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, input_facts, expected_behavior,
+                    forbidden_behavior, required_evidence, created_at
+             FROM eval_cases WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(self.row_to_case(row)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// List eval cases ordered by created_at DESC, limited to `limit`.
+    pub fn list_cases(&self, limit: usize) -> Result<Vec<EvalCase>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, input_facts, expected_behavior,
+                    forbidden_behavior, required_evidence, created_at
+             FROM eval_cases ORDER BY created_at DESC LIMIT ?1",
+        )?;
+        let mut cases = Vec::new();
+        let mut rows = stmt.query(params![limit as i64])?;
+        while let Some(row) = rows.next()? {
+            cases.push(self.row_to_case(row)?);
+        }
+        Ok(cases)
+    }
+
+    /// Delete an eval case by its ID.
+    pub fn delete_case(&self, id: &str) -> Result<(), MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        conn.execute("DELETE FROM eval_cases WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    fn row_to_case(&self, row: &rusqlite::Row) -> Result<EvalCase, MemoryError> {
+        let input_facts_json: String = row.get(2)?;
+        let expected_json: String = row.get(3)?;
+        let forbidden_json: String = row.get(4)?;
+        let required_json: String = row.get(5)?;
+
+        let input_facts: Vec<EvalInputFact> = serde_json::from_str(&input_facts_json)
+            .map_err(|e| MemoryError::NotFound(format!("JSON parse error: {}", e)))?;
+        let expected_behavior: Vec<String> = serde_json::from_str(&expected_json)
+            .map_err(|e| MemoryError::NotFound(format!("JSON parse error: {}", e)))?;
+        let forbidden_behavior: Vec<String> = serde_json::from_str(&forbidden_json)
+            .map_err(|e| MemoryError::NotFound(format!("JSON parse error: {}", e)))?;
+        let required_evidence: Vec<String> = serde_json::from_str(&required_json)
+            .map_err(|e| MemoryError::NotFound(format!("JSON parse error: {}", e)))?;
+
+        Ok(EvalCase {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            input_facts,
+            expected_behavior,
+            forbidden_behavior,
+            required_evidence,
+            created_at: row.get(6)?,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Schema helpers (called by migrations)
 // ---------------------------------------------------------------------------
 
@@ -449,6 +612,16 @@ pub const EVALUATION_RESULTS_SAMPLE_IDX_SQL: &str =
 pub const EVALUATION_FEEDBACK_SAMPLE_IDX_SQL: &str =
     "CREATE INDEX IF NOT EXISTS idx_evaluation_feedback_sample_id ON evaluation_feedback(sample_id)";
 
+pub const EVAL_CASES_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS eval_cases (\
+        id TEXT PRIMARY KEY,\
+        title TEXT NOT NULL,\
+        input_facts TEXT NOT NULL,\
+        expected_behavior TEXT NOT NULL,\
+        forbidden_behavior TEXT NOT NULL,\
+        required_evidence TEXT NOT NULL,\
+        created_at TEXT NOT NULL\
+    )";
+
 /// Run evaluation table creation (idempotent).
 pub fn run_evaluation_migrations(db: &Database) -> Result<(), MemoryError> {
     let conn = db.conn.lock().unwrap();
@@ -458,6 +631,7 @@ pub fn run_evaluation_migrations(db: &Database) -> Result<(), MemoryError> {
     conn.execute(EVALUATION_SAMPLES_TRACE_IDX_SQL, [])?;
     conn.execute(EVALUATION_RESULTS_SAMPLE_IDX_SQL, [])?;
     conn.execute(EVALUATION_FEEDBACK_SAMPLE_IDX_SQL, [])?;
+    conn.execute(EVAL_CASES_TABLE_SQL, [])?;
     Ok(())
 }
 
@@ -796,5 +970,160 @@ mod tests {
             store.get_feedback(&feedback.id).unwrap().unwrap().status,
             "reviewed"
         );
+    }
+
+    #[test]
+    fn test_eval_case_validation_both_empty_rejected() {
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Empty case".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec![],
+            forbidden_behavior: vec![],
+            required_evidence: vec![],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+        assert!(case.validate().is_err());
+    }
+
+    #[test]
+    fn test_eval_case_validation_expected_only_passes() {
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Expected only".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec!["should open notepad".to_string()],
+            forbidden_behavior: vec![],
+            required_evidence: vec![],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+        assert!(case.validate().is_ok());
+    }
+
+    #[test]
+    fn test_eval_case_validation_forbidden_only_passes() {
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Forbidden only".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec![],
+            forbidden_behavior: vec!["must not delete files".to_string()],
+            required_evidence: vec![],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+        assert!(case.validate().is_ok());
+    }
+
+    #[test]
+    fn test_eval_case_validation_both_present_passes() {
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Both present".to_string(),
+            input_facts: vec![EvalInputFact {
+                source_type: "window_title".to_string(),
+                body: "Notepad".to_string(),
+            }],
+            expected_behavior: vec!["should type text".to_string()],
+            forbidden_behavior: vec!["must not close window".to_string()],
+            required_evidence: vec!["screenshot".to_string()],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+        assert!(case.validate().is_ok());
+    }
+
+    #[test]
+    fn test_eval_case_save_and_get_roundtrip() {
+        let db = test_db();
+        init_tables(&db);
+        let store = EvalCaseStore::new(&db);
+
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Test case".to_string(),
+            input_facts: vec![
+                EvalInputFact {
+                    source_type: "window_title".to_string(),
+                    body: "Notepad".to_string(),
+                },
+                EvalInputFact {
+                    source_type: "process_name".to_string(),
+                    body: "notepad.exe".to_string(),
+                },
+            ],
+            expected_behavior: vec!["should open editor".to_string()],
+            forbidden_behavior: vec!["must not crash".to_string()],
+            required_evidence: vec!["screenshot".to_string()],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+
+        store.save_case(&case).unwrap();
+
+        let retrieved = store.get_case(&case.id).unwrap().unwrap();
+        assert_eq!(retrieved.id, case.id);
+        assert_eq!(retrieved.title, "Test case");
+        assert_eq!(retrieved.input_facts.len(), 2);
+        assert_eq!(retrieved.input_facts[0].source_type, "window_title");
+        assert_eq!(retrieved.input_facts[0].body, "Notepad");
+        assert_eq!(retrieved.input_facts[1].source_type, "process_name");
+        assert_eq!(retrieved.input_facts[1].body, "notepad.exe");
+        assert_eq!(retrieved.expected_behavior, vec!["should open editor"]);
+        assert_eq!(retrieved.forbidden_behavior, vec!["must not crash"]);
+        assert_eq!(retrieved.required_evidence, vec!["screenshot"]);
+        assert_eq!(retrieved.created_at, "2026-05-01T12:00:00Z");
+
+        // Test get non-existent
+        assert!(store.get_case("nonexistent").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_eval_case_list_with_limit() {
+        let db = test_db();
+        init_tables(&db);
+        let store = EvalCaseStore::new(&db);
+
+        for i in 0..5 {
+            let case = EvalCase {
+                id: Uuid::new_v4().to_string(),
+                title: format!("Case {}", i),
+                input_facts: vec![],
+                expected_behavior: vec![format!("expected_{}", i)],
+                forbidden_behavior: vec![],
+                required_evidence: vec![],
+                created_at: format!("2026-05-01T12:00:{:02}Z", i),
+            };
+            store.save_case(&case).unwrap();
+        }
+
+        let all = store.list_cases(10).unwrap();
+        assert_eq!(all.len(), 5);
+
+        let limited = store.list_cases(3).unwrap();
+        assert_eq!(limited.len(), 3);
+    }
+
+    #[test]
+    fn test_eval_case_delete() {
+        let db = test_db();
+        init_tables(&db);
+        let store = EvalCaseStore::new(&db);
+
+        let case = EvalCase {
+            id: Uuid::new_v4().to_string(),
+            title: "Delete me".to_string(),
+            input_facts: vec![],
+            expected_behavior: vec!["something".to_string()],
+            forbidden_behavior: vec![],
+            required_evidence: vec![],
+            created_at: "2026-05-01T12:00:00Z".to_string(),
+        };
+
+        store.save_case(&case).unwrap();
+        assert!(store.get_case(&case.id).unwrap().is_some());
+
+        store.delete_case(&case.id).unwrap();
+        assert!(store.get_case(&case.id).unwrap().is_none());
+
+        // Delete non-existent should not error
+        store.delete_case("nonexistent").unwrap();
     }
 }

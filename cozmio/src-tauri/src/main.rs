@@ -4,6 +4,7 @@ mod app_running;
 mod claude_code_observer;
 mod commands;
 mod config;
+mod evaluation;
 #[cfg(test)]
 mod executor;
 mod executor_adapter;
@@ -145,6 +146,7 @@ mod cozmio {
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
         confirm_pending_task, confirm_pending_task_by_token, create_self_iteration_session,
+        dispatch_self_iteration_session,
         dismiss_pending_task, dismiss_update_reminder, get_claude_code_observer_status, get_config,
         get_execution_sessions, get_executor_session_detail, get_history, get_running_state,
         get_runtime_state, get_session_progress, get_tray_state, get_ui_state, get_update_state,
@@ -232,6 +234,7 @@ mod cozmio {
                 install_claude_code_local_hooks,
                 remove_claude_code_local_hooks,
                 create_self_iteration_session,
+                dispatch_self_iteration_session,
                 send_verification_toast,
                 get_verification_result,
                 reset_verification,
