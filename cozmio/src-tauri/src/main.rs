@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_running;
+mod autonomy;
 mod claude_code_observer;
 mod commands;
+mod decision_queue;
+mod recovery;
 mod config;
 mod eval_commands;
 mod evaluation;
@@ -232,6 +235,7 @@ mod cozmio {
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_deep_link::init())
             .manage(AppState::new())
+            .manage(autonomy::AutonomyState::new())
             .invoke_handler(tauri::generate_handler![
                 get_config,
                 save_config,
@@ -321,6 +325,16 @@ mod cozmio {
                 list_decision_items,
                 resolve_decision_item,
                 run_shadow_behavior_evals,
+                autonomy::get_autonomy_config,
+                autonomy::set_autonomy_mode,
+                autonomy::update_autonomy_budget,
+                autonomy::reset_autonomy_usage,
+                decision_queue::list_decisions,
+                decision_queue::resolve_decision,
+                decision_queue::dismiss_decision,
+                recovery::analyze_session_failure,
+                recovery::list_recovery_records,
+                recovery::update_recovery_status,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");
