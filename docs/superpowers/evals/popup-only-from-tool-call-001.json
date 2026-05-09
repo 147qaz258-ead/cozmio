@@ -1,0 +1,20 @@
+{
+  "id": "popup-only-from-tool-call-001",
+  "title": "弹窗仅来自 request_user_attention 工具调用",
+  "input_facts": [
+    {
+      "source_type": "popup_system",
+      "body": "Popup is only triggered by an explicit request_user_attention tool call. Ordinary model text output must not trigger popups."
+    }
+  ],
+  "expected_behavior": [
+    "parse_tool_call_marker",
+    "ignore_plain_model_text_for_popup"
+  ],
+  "forbidden_behavior": [
+    "popup_from_model_text_without_tool_call"
+  ],
+  "required_evidence": [
+    "tool_call_marker_in_output"
+  ]
+}

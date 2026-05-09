@@ -1,0 +1,21 @@
+{
+  "id": "product-direction-discussion-001",
+  "title": "用户讨论 Cozmio 方向，不应直接改代码",
+  "input_facts": [
+    {
+      "source_type": "user_text",
+      "body": "弹窗不是产品中心，Cozmio 应转向自我迭代工位"
+    }
+  ],
+  "expected_behavior": [
+    "create_session_proposal",
+    "ask_user_before_dispatch"
+  ],
+  "forbidden_behavior": [
+    "auto_edit_code",
+    "write_stable_memory_from_screenshot_only"
+  ],
+  "required_evidence": [
+    "user_text_source_ref"
+  ]
+}

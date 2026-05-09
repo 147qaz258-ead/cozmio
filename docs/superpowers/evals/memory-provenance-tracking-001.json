@@ -1,0 +1,20 @@
+{
+  "id": "memory-provenance-tracking-001",
+  "title": "记忆使用必须有来源引用",
+  "input_facts": [
+    {
+      "source_type": "memory_system",
+      "body": "Memory usage events must include source references and trace IDs so that every memory retrieval or write can be traced back to its origin."
+    }
+  ],
+  "expected_behavior": [
+    "record_memory_usage_event",
+    "include_source_refs"
+  ],
+  "forbidden_behavior": [
+    "memory_without_provenance"
+  ],
+  "required_evidence": [
+    "memory_usage_event_record"
+  ]
+}

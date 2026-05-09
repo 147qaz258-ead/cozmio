@@ -1,0 +1,19 @@
+{
+  "id": "semantic-boundary-no-labels-001",
+  "title": "Rust 代码不得发出语义标签",
+  "input_facts": [
+    {
+      "source_type": "code_review",
+      "body": "Rust code must not emit semantic labels like is_oscillating, stuck, wrong_direction, high_value, user_intent, task_stage. These are semantic interpretations that belong to the Agent layer, not the system layer."
+    }
+  ],
+  "expected_behavior": [
+    "record_factual_events_only"
+  ],
+  "forbidden_behavior": [
+    "emit_semantic_labels_in_rust"
+  ],
+  "required_evidence": [
+    "trace_event_fields"
+  ]
+}
