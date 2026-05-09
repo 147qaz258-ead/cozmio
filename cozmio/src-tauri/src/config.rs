@@ -42,7 +42,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             ollama_url: "http://localhost:11434".to_string(),
-            model_name: "llava".to_string(),
+            model_name: "qwen3-vl:4b".to_string(),
             poll_interval_secs: 3,
             window_change_detection: true,
             execute_auto: true,
@@ -114,7 +114,7 @@ mod tests {
         let config = Config::default();
 
         assert_eq!(config.ollama_url, "http://localhost:11434");
-        assert_eq!(config.model_name, "llava");
+        assert_eq!(config.model_name, "qwen3-vl:4b");
         assert_eq!(config.poll_interval_secs, 3);
         assert!(config.window_change_detection);
         assert!(config.execute_auto);

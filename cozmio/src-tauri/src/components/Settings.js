@@ -219,7 +219,7 @@ export async function loadSettings(panel, reset = false) {
             // Load default configuration
             config = {
                 ollama_url: 'http://localhost:11434',
-                model_name: 'llava',
+                model_name: 'qwen3-vl:4b',
                 poll_interval_secs: 3,
                 window_change_detection: true,
                 execute_auto: true,
@@ -288,7 +288,7 @@ async function saveSettings(panel) {
         const config = {
             ...currentConfig,
             ollama_url: panel.querySelector('#ollama-url')?.value || 'http://localhost:11434',
-            model_name: panel.querySelector('#model-name')?.value || 'llava',
+            model_name: panel.querySelector('#model-name')?.value || 'qwen3-vl:4b',
             poll_interval_secs: parseInt(panel.querySelector('#poll-interval')?.value, 10) || 3,
             window_change_detection: panel.querySelector('#window-change-detection')?.checked || false,
             execute_auto: panel.querySelector('#execute-auto')?.checked || false,

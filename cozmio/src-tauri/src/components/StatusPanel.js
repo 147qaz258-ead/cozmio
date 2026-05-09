@@ -75,7 +75,7 @@ export function updateStatusPanel(panel, state) {
         agentState: 'Stopped',
         interval: 3,
         ollamaUrl: 'localhost:11434',
-        modelName: 'llava',
+        modelName: 'qwen3-vl:4b',
         windowInfo: null,
         pendingConfirmation: null,
         currentTask: null,
