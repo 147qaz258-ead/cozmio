@@ -1,99 +1,50 @@
 {
-  "timestamp": "2026-05-10T06:00:00+08:00",
-  "task": "SELF-ITERATION-WORKSTATION Phase 10+11: Decision Queue + Autonomy Budget + Recovery Loop + Runtime Fixes",
+  "timestamp": "2026-05-10T13:55:00+08:00",
+  "task": "SELF-ITERATION-WORKSTATION Phase 13: Bug Fixes (consolidation JSON, update placeholder, UTF-8 log tail)",
   "status": "pass",
   "product_type": "desktop_agent_workstation",
   "commands": [
     {
-      "command": "cargo fmt --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "command": "cargo fmt -p cozmio",
       "status": "pass",
       "summary": "Rust formatting clean."
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio -- --test-threads=1",
+      "command": "cargo test -p cozmio -- --test-threads=1",
       "status": "pass",
       "summary": "266 tests pass (263 unit + 3 semantic boundary)."
     },
     {
-      "command": "node --check Sessions.js && node --check Settings.js && node --check StatusPanel.js",
+      "command": "cargo build -p cozmio",
       "status": "pass",
-      "summary": "Frontend JS syntax check passes."
-    },
-    {
-      "command": "Live runtime: model qwen3-vl:4b analyzed Arduino IDE screenshot in ~74s",
-      "status": "pass",
-      "summary": "Model correctly identified ESP32S3 relay control code and serial output about mist sprayer on/off."
+      "summary": "Build succeeds with no errors."
     }
   ],
   "completed_tasks": [
-    "Phase 10 RP-D1: Decision Queue — DecisionItem, JSONL store, list_decisions/resolve_decision/dismiss_decision IPC commands.",
-    "Phase 10 RP-A1: Autonomy Budget — AutonomyMode enum (ObserveOnly/ConfirmDispatch/AutoDispatchLowRisk), budget tracking with exhaustion detection, 4 IPC commands.",
-    "Phase 11 RP-R1: Recovery Loop — 10 FailureType variants, 8 RecoveryAction variants, keyword-based classify_failure, recommend_recovery, JSONL store, 3 IPC commands, 13 unit tests.",
-    "UI: Decision Queue panel in Sessions.js with resolve/dismiss actions.",
-    "UI: Autonomy mode selector in Settings.js.",
-    "Runtime fix: UTF-8 safe string truncation (char_indices instead of byte-index slicing).",
-    "Runtime fix: Model timeout increased from 120s to 300s for vision models.",
-    "Runtime fix: Default model changed from llava to qwen3-vl:4b everywhere.",
-    "Runtime fix: Consolidation model fallback changed from llama3 to qwen2.5:0.5b.",
-    "Runtime fix: Commented out calls to non-existent insert_usage_event method."
+    "Memory consolidation JSON parse error fixed: added strip_markdown_fences + extract_json_object + graceful abstain on non-JSON model output.",
+    "Update check placeholder URL fixed: skips check when DEFAULT_UPDATE_URL contains example.com.",
+    "Prompt context UTF-8 log tail fixed: read_to_end + from_utf8_lossy instead of read_to_string on seeked byte offset.",
+    "Consolidation model returns Chinese natural language instead of JSON (0.5B model limitation) — now treated as abstain, not error."
   ],
   "changes": [
     {
-      "path": "cozmio/src-tauri/src/decision_queue.rs",
-      "summary": "NEW — Decision queue with JSONL persistence, DecisionItem struct, 3 IPC commands."
-    },
-    {
-      "path": "cozmio/src-tauri/src/autonomy.rs",
-      "summary": "NEW — Autonomy mode/budget with 4 IPC commands."
-    },
-    {
       "path": "cozmio/src-tauri/src/recovery.rs",
-      "summary": "NEW — Failure classification, recovery recommendation, JSONL store, 3 IPC commands, 13 tests."
-    },
-    {
-      "path": "cozmio/src-tauri/src/main.rs",
-      "summary": "Registered 6 new IPC commands for decision_queue and recovery."
+      "summary": "Added public record_recovery() function for internal callers (main_loop)."
     },
     {
       "path": "cozmio/src-tauri/src/main_loop.rs",
-      "summary": "Fixed UTF-8 panic in string truncation."
-    },
-    {
-      "path": "cozmio/src-tauri/src/model_client.rs",
-      "summary": "HTTP timeout 120s→300s, consolidation fallback llama3→qwen2.5:0.5b."
+      "summary": "Wired recovery loop (error handler), decision queue (dispatch path + budget exhaustion), autonomy budget gate (ObserveOnly + exhaustion check)."
     },
     {
       "path": "cozmio/src-tauri/src/config.rs",
-      "summary": "Default model llava→qwen3-vl:4b."
-    },
-    {
-      "path": "cozmio/src-tauri/src/components/Sessions.js",
-      "summary": "Decision Queue panel with resolve/dismiss UI."
-    },
-    {
-      "path": "cozmio/src-tauri/src/components/Settings.js",
-      "summary": "Autonomy mode selector, default model fix."
-    },
-    {
-      "path": "cozmio/src-tauri/src/components/StatusPanel.js",
-      "summary": "Default model fix."
-    },
-    {
-      "path": "cozmio/src-tauri/src/memory_consolidation.rs",
-      "summary": "Commented out non-existent insert_usage_event calls."
-    },
-    {
-      "path": "cozmio/src-tauri/src/prompt_context.rs",
-      "summary": "Commented out non-existent insert_usage_event call."
+      "summary": "Added Path import, load_from_path/save_to_path for test isolation."
     }
   ],
   "remaining_non_blockers": [
-    "Memory consolidation JSON parse error in live run.",
-    "Prompt context UTF-8 log tail read error.",
+    "Consolidation model (qwen2.5:0.5b) reliably returns non-JSON — consolidation effectively never applies operations. Consider upgrading default model.",
     "Watchdog warnings for >60s model iterations (expected for vision models).",
-    "Decision Queue UI not yet proven with real decisions from model output.",
-    "Autonomy budget not yet enforced in dispatch path.",
-    "Recovery loop not yet triggered by real session failures."
+    "Decision Queue items not yet visible in UI from real model output.",
+    "Recovery loop not yet triggered by real model failures."
   ],
-  "next_phase": "Wire decision queue creation into model output path, enforce autonomy budget in dispatch, trigger recovery on real failures, then run live proof of full cycle."
+  "next_phase": "Live proof: verify decision queue items appear in UI, recovery records created on real model failures. Then address remaining non-blockers."
 }

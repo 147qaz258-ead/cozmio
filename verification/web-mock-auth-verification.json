@@ -1,0 +1,34 @@
+{
+  "generated": "2026-05-07",
+  "feature_id": "WEB-MOCK-AUTH",
+  "product_type": "traditional_software",
+  "task": "Web frontend mock API for /use page login and Footer subscribe",
+  "verification_commands": [
+    {
+      "command": "npm run build",
+      "cwd": "D:/C_Projects/Agent/cozmio/web",
+      "result": "pass",
+      "evidence": "Build succeeded - 21 static pages generated including /use, /use/tasks, /use/tasks/[id]"
+    }
+  ],
+  "changes_verified": [
+    "api.ts: Added MOCK_MODE=true for demo mode when no backend is available",
+    "api.ts: sendCode() stores pending email and returns success message with demo OTP hint",
+    "api.ts: verifyCode() validates against DEMO_OTP='123456' and stores mock session in localStorage",
+    "api.ts: getTasks(), getTask(), createTask() return mock data in demo mode",
+    "Shell.tsx: CozFooter subscribe form now has onChange handler, submit button, loading/success states"
+  ],
+  "notes": [
+    "Mock auth: OTP code is 123456 for demo purposes",
+    "Real backend needed for production: Email OTP service, database, session management",
+    "Footer subscribe is visual-only in demo mode (no actual subscription API)"
+  ],
+  "uncovered_areas": [
+    {
+      "area": "Real backend API implementation",
+      "reason": "cozmio-api backend not yet implemented",
+      "impact": "Login flow works in demo mode only; real email OTP requires backend service"
+    }
+  ],
+  "failure_conditions_met": []
+}

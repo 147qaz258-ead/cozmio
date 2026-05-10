@@ -656,19 +656,17 @@
       "id": "SELF-ITERATION-WORKSTATION",
       "title": "Cozmio 自我迭代工位",
       "type": "agent_system",
-      "status": "in_progress",
+      "status": "pass_phase_13",
       "verification_script": "cargo check -p cozmio && cargo test -p cozmio -- --test-threads=1 && desktop screenshot verification",
       "last_verification": {
         "status": "pass_phase_10_11",
         "timestamp": "2026-05-10",
         "summary": "Phase 10 Decision Queue + Autonomy Budget + Phase 11 Recovery Loop implemented. 266 tests pass. Runtime verified: model qwen3-vl:4b analyzes screenshots in ~74s. UTF-8 fix, timeout fix, default model fix all committed."
       },
-      "notes": "Phase 10: decision_queue.rs (JSONL, 3 IPC), autonomy.rs (3 modes, budget tracking, 4 IPC). Phase 11: recovery.rs (10 FailureType, 8 RecoveryAction, classify+recommend, 3 IPC, 13 tests). UI: Decision Queue panel in Sessions.js, autonomy mode selector in Settings.js. Runtime fixes: UTF-8 safe truncation, 300s timeout, qwen3-vl:4b default. Next: wire decision creation into model output, enforce autonomy in dispatch, trigger recovery on real failures."
+      "notes": "All modules wired. Config pollution fixed. Consolidation JSON/UTF-8/update placeholder bugs fixed. Live proof pending."
     },
     {
       "id": "AGENT-REQUESTED-POPUP-TRIGGER",
-      "title": "Agent-requested popup trigger — 工具调用触发确认窗口",
-      "type": "agent_system",
       "title": "Agent-requested popup trigger — 工具调用触发确认窗口",
       "type": "agent_system",
       "status": "pass",
@@ -723,40 +721,40 @@
       "id": "DECISION-QUEUE",
       "title": "Decision Queue — 人工决策队列 (RP-D1)",
       "type": "traditional_software",
-      "status": "pass",
+      "status": "integrated",
       "verification_script": "cargo test -p cozmio -- --test-threads=1",
       "last_verification": {
         "status": "pass",
         "timestamp": "2026-05-10",
         "summary": "DecisionItem with JSONL store, 3 IPC commands (list/resolve/dismiss), UI panel in Sessions.js. 266 total tests pass."
       },
-      "notes": "decision_queue.rs: DecisionItem (source_kind, risk_level, blocked_session_ids, resolve/dismiss lifecycle). Static DECISION_STORE_LOCK mutex. create_decision helper for model output integration."
+      "notes": "decision_queue.rs: DecisionItem (source_kind, risk_level, blocked_session_ids, resolve/dismiss lifecycle). Static DECISION_STORE_LOCK mutex. create_decision helper for model output integration. Wired into main_loop dispatch path and error handler."
     },
     {
       "id": "AUTONOMY-BUDGET",
       "title": "Autonomy Budget — 自治预算控制 (RP-A1)",
       "type": "traditional_software",
-      "status": "pass",
+      "status": "integrated",
       "verification_script": "cargo test -p cozmio -- --test-threads=1",
       "last_verification": {
         "status": "pass",
         "timestamp": "2026-05-10",
         "summary": "AutonomyMode enum (ObserveOnly/ConfirmDispatch/AutoDispatchLowRisk), budget tracking with exhaustion detection, 4 IPC commands. Settings.js autonomy selector."
       },
-      "notes": "autonomy.rs: AutonomyBudget with limits (30 min, 100 tool calls, 3 retries, 5 child sessions). Default: ConfirmDispatch. Not yet enforced in dispatch path."
+      "notes": "autonomy.rs: AutonomyBudget with limits (30 min, 100 tool calls, 3 retries, 5 child sessions). Default: ConfirmDispatch. Not yet enforced in dispatch path. Wired into main_loop dispatch path and error handler."
     },
     {
       "id": "RECOVERY-LOOP",
       "title": "Recovery Loop — 失败分类与恢复建议 (RP-R1)",
       "type": "traditional_software",
-      "status": "pass",
+      "status": "integrated",
       "verification_script": "cargo test -p cozmio recovery -- --test-threads=1",
       "last_verification": {
         "status": "pass",
         "timestamp": "2026-05-10",
         "summary": "10 FailureType variants, 8 RecoveryAction variants, keyword-based classify_failure, recommend_recovery, JSONL store, 3 IPC commands. 13 unit tests pass."
       },
-      "notes": "recovery.rs: classify_failure matches on error_message only (avoids false matches from session_status). MAX_RECOVERY_RECORDS=1000. update_status validates against [pending, attempted, succeeded, failed]."
+      "notes": "recovery.rs: classify_failure matches on error_message only (avoids false matches from session_status). MAX_RECOVERY_RECORDS=1000. update_status validates against [pending, attempted, succeeded, failed]. Wired into main_loop dispatch path and error handler."
     }
   ]
 }
