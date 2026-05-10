@@ -309,7 +309,13 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             raw_output.raw_text.len(),
             raw_output.call_duration_ms,
             raw_output.model_name,
-            &raw_output.raw_text[..raw_output.raw_text.char_indices().take(200).last().map(|(i, c)| i + c.len_utf8()).unwrap_or(0)]
+            &raw_output.raw_text[..raw_output
+                .raw_text
+                .char_indices()
+                .take(200)
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0)]
         );
 
         // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.

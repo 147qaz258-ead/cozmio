@@ -262,7 +262,10 @@ pub fn list_pending() -> Result<Vec<RecoveryRecord>, String> {
 fn update_status(id: &str, new_status: &str) -> Result<(), String> {
     let valid_statuses = ["pending", "attempted", "succeeded", "failed"];
     if !valid_statuses.contains(&new_status) {
-        return Err(format!("Invalid status '{}'. Must be one of: {:?}", new_status, valid_statuses));
+        return Err(format!(
+            "Invalid status '{}'. Must be one of: {:?}",
+            new_status, valid_statuses
+        ));
     }
     let _guard = RECOVERY_STORE_LOCK
         .lock()

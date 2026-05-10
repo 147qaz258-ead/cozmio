@@ -4,9 +4,8 @@ mod app_running;
 mod autonomy;
 mod claude_code_observer;
 mod commands;
-mod decision_queue;
-mod recovery;
 mod config;
+mod decision_queue;
 mod eval_commands;
 mod evaluation;
 #[cfg(test)]
@@ -24,6 +23,7 @@ mod notification_manager;
 mod popup_tool;
 mod prompt_context;
 mod protocol_handler;
+mod recovery;
 mod relay_bridge;
 mod runtime_state;
 mod self_iteration;

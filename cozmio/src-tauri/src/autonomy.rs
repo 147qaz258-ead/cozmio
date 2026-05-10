@@ -65,13 +65,25 @@ impl AutonomyBudget {
 
     pub fn exhaustion_reason(&self) -> Option<String> {
         if self.used_minutes >= self.max_minutes {
-            Some(format!("Time budget exhausted: {}/{} minutes", self.used_minutes, self.max_minutes))
+            Some(format!(
+                "Time budget exhausted: {}/{} minutes",
+                self.used_minutes, self.max_minutes
+            ))
         } else if self.used_tool_calls >= self.max_tool_calls {
-            Some(format!("Tool call budget exhausted: {}/{}", self.used_tool_calls, self.max_tool_calls))
+            Some(format!(
+                "Tool call budget exhausted: {}/{}",
+                self.used_tool_calls, self.max_tool_calls
+            ))
         } else if self.used_retries >= self.max_retries {
-            Some(format!("Retry budget exhausted: {}/{}", self.used_retries, self.max_retries))
+            Some(format!(
+                "Retry budget exhausted: {}/{}",
+                self.used_retries, self.max_retries
+            ))
         } else if self.used_child_sessions >= self.max_child_sessions {
-            Some(format!("Child session budget exhausted: {}/{}", self.used_child_sessions, self.max_child_sessions))
+            Some(format!(
+                "Child session budget exhausted: {}/{}",
+                self.used_child_sessions, self.max_child_sessions
+            ))
         } else {
             None
         }
@@ -120,7 +132,10 @@ pub fn get_autonomy_config(state: State<'_, AutonomyState>) -> Result<AutonomyBu
 }
 
 #[tauri::command]
-pub fn set_autonomy_mode(state: State<'_, AutonomyState>, mode: String) -> Result<AutonomyBudget, String> {
+pub fn set_autonomy_mode(
+    state: State<'_, AutonomyState>,
+    mode: String,
+) -> Result<AutonomyBudget, String> {
     let mut budget = state.budget.lock().map_err(|e| e.to_string())?;
     budget.mode = AutonomyMode::from_str(&mode);
     Ok(budget.clone())
@@ -136,11 +151,21 @@ pub fn update_autonomy_budget(
     requires_verification: Option<bool>,
 ) -> Result<AutonomyBudget, String> {
     let mut budget = state.budget.lock().map_err(|e| e.to_string())?;
-    if let Some(v) = max_minutes { budget.max_minutes = v; }
-    if let Some(v) = max_tool_calls { budget.max_tool_calls = v; }
-    if let Some(v) = max_retries { budget.max_retries = v; }
-    if let Some(v) = max_child_sessions { budget.max_child_sessions = v; }
-    if let Some(v) = requires_verification { budget.requires_verification = v; }
+    if let Some(v) = max_minutes {
+        budget.max_minutes = v;
+    }
+    if let Some(v) = max_tool_calls {
+        budget.max_tool_calls = v;
+    }
+    if let Some(v) = max_retries {
+        budget.max_retries = v;
+    }
+    if let Some(v) = max_child_sessions {
+        budget.max_child_sessions = v;
+    }
+    if let Some(v) = requires_verification {
+        budget.requires_verification = v;
+    }
     Ok(budget.clone())
 }
 
@@ -179,8 +204,14 @@ mod tests {
 
     #[test]
     fn test_mode_from_str() {
-        assert_eq!(AutonomyMode::from_str("observe_only"), AutonomyMode::ObserveOnly);
-        assert_eq!(AutonomyMode::from_str("unknown"), AutonomyMode::ConfirmDispatch);
+        assert_eq!(
+            AutonomyMode::from_str("observe_only"),
+            AutonomyMode::ObserveOnly
+        );
+        assert_eq!(
+            AutonomyMode::from_str("unknown"),
+            AutonomyMode::ConfirmDispatch
+        );
     }
 
     #[test]

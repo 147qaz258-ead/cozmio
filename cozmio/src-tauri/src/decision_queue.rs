@@ -105,8 +105,8 @@ fn rewrite_all_unlocked(items: &[DecisionItem]) -> Result<(), String> {
     }
     let mut content = String::new();
     for item in items {
-        let line =
-            serde_json::to_string(item).map_err(|e| format!("Failed to serialize decision: {e}"))?;
+        let line = serde_json::to_string(item)
+            .map_err(|e| format!("Failed to serialize decision: {e}"))?;
         content.push_str(&line);
         content.push('\n');
     }

@@ -1,88 +1,99 @@
 {
-  "timestamp": "2026-05-10T04:00:00+08:00",
-  "task": "SELF-ITERATION-WORKSTATION Phase 9.5: Product Truth Gate Minimum Code Path",
-  "status": "pass_phase_9_5_minimum_code_path",
+  "timestamp": "2026-05-10T06:00:00+08:00",
+  "task": "SELF-ITERATION-WORKSTATION Phase 10+11: Decision Queue + Autonomy Budget + Recovery Loop + Runtime Fixes",
+  "status": "pass",
   "product_type": "desktop_agent_workstation",
-  "principle": "Code records factual events, source references, timestamps, paths, ids, raw outputs, user actions, and verification results. Code must not attach semantic labels such as stuck, task_stage, user_intent, high_value, or wrong_direction.",
   "commands": [
     {
       "command": "cargo fmt --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
-      "cwd": "D:/C_Projects/Agent/cozmio",
       "status": "pass",
-      "summary": "Rust formatting completed."
+      "summary": "Rust formatting clean."
     },
     {
-      "command": "node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/Sessions.js",
-      "cwd": "D:/C_Projects/Agent/cozmio",
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio -- --test-threads=1",
       "status": "pass",
-      "summary": "Sessions page JavaScript syntax passes."
+      "summary": "266 tests pass (263 unit + 3 semantic boundary)."
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio executor_adapter -- --test-threads=1",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass_with_existing_warnings",
-      "summary": "21 executor adapter tests pass, including Claude hook session projection and transcript-line event mapping."
+      "command": "node --check Sessions.js && node --check Settings.js && node --check StatusPanel.js",
+      "status": "pass",
+      "summary": "Frontend JS syntax check passes."
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio claude_code_observer -- --test-threads=1",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass_with_existing_warnings",
-      "summary": "72 Claude Code observer tests pass."
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio shadow_mode -- --test-threads=1",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass_with_existing_warnings",
-      "summary": "5 Shadow Mode tests pass."
-    },
-    {
-      "command": "PowerShell stdin hook simulation through cargo run -p cozmio -- cozmio-hook with COZMIO_CLAUDE_EVENTS_DIR isolated",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass_with_existing_warnings",
-      "summary": "A simulated Claude Code hook JSON was ingested by the cozmio-hook argument path and persisted as claude-code-events.jsonl in an isolated temp directory."
+      "command": "Live runtime: model qwen3-vl:4b analyzed Arduino IDE screenshot in ~74s",
+      "status": "pass",
+      "summary": "Model correctly identified ESP32S3 relay control code and serial output about mist sprayer on/off."
     }
   ],
   "completed_tasks": [
-    "Added real hook receiver entry in main.rs: when launched with cozmio-hook, the desktop binary reads hook JSON from stdin and ingests it without starting the Tauri UI.",
-    "Promoted Claude Code hook-only sessions into the normalized Session Center session list through claude_sessions_from_status.",
-    "Added read_transcript_lines so transcript JSONL can be read as factual redacted TranscriptLine records without changing import offsets.",
-    "Mapped transcript lines into normalized ExecutorEvent records with raw_ref pointing to transcript_jsonl path and line number.",
-    "Updated get_executor_session_detail and list_executor_events so Claude Code session ids can be opened even when no Relay/action-log session exists.",
-    "Fixed Shadow Mode UI so an accepted proposal can still be converted into a real session.",
-    "Strengthened behavior eval evidence so rejection feedback and eval-case evidence are retained after rejected proposals become eval_case_created.",
-    "Added a conversion attempt trace event before real dispatch so dispatch-success/state-write failures leave a factual trail."
+    "Phase 10 RP-D1: Decision Queue — DecisionItem, JSONL store, list_decisions/resolve_decision/dismiss_decision IPC commands.",
+    "Phase 10 RP-A1: Autonomy Budget — AutonomyMode enum (ObserveOnly/ConfirmDispatch/AutoDispatchLowRisk), budget tracking with exhaustion detection, 4 IPC commands.",
+    "Phase 11 RP-R1: Recovery Loop — 10 FailureType variants, 8 RecoveryAction variants, keyword-based classify_failure, recommend_recovery, JSONL store, 3 IPC commands, 13 unit tests.",
+    "UI: Decision Queue panel in Sessions.js with resolve/dismiss actions.",
+    "UI: Autonomy mode selector in Settings.js.",
+    "Runtime fix: UTF-8 safe string truncation (char_indices instead of byte-index slicing).",
+    "Runtime fix: Model timeout increased from 120s to 300s for vision models.",
+    "Runtime fix: Default model changed from llava to qwen3-vl:4b everywhere.",
+    "Runtime fix: Consolidation model fallback changed from llama3 to qwen2.5:0.5b.",
+    "Runtime fix: Commented out calls to non-existent insert_usage_event method."
   ],
   "changes": [
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/main.rs",
-      "summary": "Added cozmio-hook argument receiver for Claude Code hook stdin payloads."
+      "path": "cozmio/src-tauri/src/decision_queue.rs",
+      "summary": "NEW — Decision queue with JSONL persistence, DecisionItem struct, 3 IPC commands."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/claude_code_observer.rs",
-      "summary": "Added read_transcript_lines factual reader for transcript JSONL."
+      "path": "cozmio/src-tauri/src/autonomy.rs",
+      "summary": "NEW — Autonomy mode/budget with 4 IPC commands."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/executor_adapter.rs",
-      "summary": "Added Claude Code session projection and transcript-line-to-event mapping."
+      "path": "cozmio/src-tauri/src/recovery.rs",
+      "summary": "NEW — Failure classification, recovery recommendation, JSONL store, 3 IPC commands, 13 tests."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/commands.rs",
-      "summary": "list_executor_sessions now returns normalized executor sessions and includes Claude Code hook sessions; details/events support Claude-only sessions."
+      "path": "cozmio/src-tauri/src/main.rs",
+      "summary": "Registered 6 new IPC commands for decision_queue and recovery."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/Sessions.js",
-      "summary": "Session detail prefers normalized executor_session; accepted shadow proposals can still convert to real sessions."
+      "path": "cozmio/src-tauri/src/main_loop.rs",
+      "summary": "Fixed UTF-8 panic in string truncation."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/shadow_mode.rs",
-      "summary": "Behavior eval keeps evidence after eval-case creation and conversion attempts are traced."
+      "path": "cozmio/src-tauri/src/model_client.rs",
+      "summary": "HTTP timeout 120s→300s, consolidation fallback llama3→qwen2.5:0.5b."
+    },
+    {
+      "path": "cozmio/src-tauri/src/config.rs",
+      "summary": "Default model llava→qwen3-vl:4b."
+    },
+    {
+      "path": "cozmio/src-tauri/src/components/Sessions.js",
+      "summary": "Decision Queue panel with resolve/dismiss UI."
+    },
+    {
+      "path": "cozmio/src-tauri/src/components/Settings.js",
+      "summary": "Autonomy mode selector, default model fix."
+    },
+    {
+      "path": "cozmio/src-tauri/src/components/StatusPanel.js",
+      "summary": "Default model fix."
+    },
+    {
+      "path": "cozmio/src-tauri/src/memory_consolidation.rs",
+      "summary": "Commented out non-existent insert_usage_event calls."
+    },
+    {
+      "path": "cozmio/src-tauri/src/prompt_context.rs",
+      "summary": "Commented out non-existent insert_usage_event call."
     }
   ],
   "remaining_non_blockers": [
-    "Live desktop screenshot/product proof is still pending: run the real Tauri UI, install hooks in .claude/settings.local.json, create a real Claude Code session, and verify it appears in Session Center.",
-    "The current receiver proof used a simulated hook payload and isolated persistence path, not a real Claude Code hook invocation.",
-    "Real transcript rendering depends on the hook event's transcript_path pointing to an existing Claude Code JSONL transcript.",
-    "Existing unrelated Rust warnings remain."
+    "Memory consolidation JSON parse error in live run.",
+    "Prompt context UTF-8 log tail read error.",
+    "Watchdog warnings for >60s model iterations (expected for vision models).",
+    "Decision Queue UI not yet proven with real decisions from model output.",
+    "Autonomy budget not yet enforced in dispatch path.",
+    "Recovery loop not yet triggered by real session failures."
   ],
-  "next_phase": "Phase 9.5 live proof: start Tauri, install Claude Code hooks for this workspace, run a real Claude Code session, and capture screenshots showing the Claude Code session and transcript-derived events in Session Center."
+  "next_phase": "Wire decision queue creation into model output path, enforce autonomy budget in dispatch, trigger recovery on real failures, then run live proof of full cycle."
 }
