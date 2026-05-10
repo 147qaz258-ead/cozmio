@@ -16,10 +16,10 @@ const nav = [
 export function CozLogo() {
   return (
     <Link href="/" className="flex items-center gap-3">
-      <span className="grid h-9 w-9 place-items-center rounded-full border border-[#e1d5b9] bg-white shadow-[inset_0_1px_0_rgba(255,255,255,.9)]">
-        <span className="h-5 w-5 rounded-[7px] border-2 border-[#151515] bg-gradient-to-br from-[#fff9d8] to-[#9df2b2]" />
+      <span className="grid h-10 w-10 place-items-center rounded-xl border border-[#e1d5b9] bg-white shadow-[0_8px_16px_rgba(23,20,16,0.1),inset_0_1px_0_rgba(255,255,255,0.9)]">
+        <span className="h-5 w-5 rounded-full border-2 border-[#151515] bg-gradient-to-br from-[#ffd589] to-[#7ee089]" />
       </span>
-      <span className="text-2xl font-bold tracking-tight text-[#111]">Cozmio</span>
+      <span className="text-2xl font-black tracking-tighter text-[#111]">Cozmio</span>
     </Link>
   );
 }
@@ -30,13 +30,13 @@ export function CozHeader() {
     <header className="coz-shell sticky top-3 z-50">
       <div className="coz-glass flex h-[58px] items-center justify-between rounded-[16px] px-5">
         <CozLogo />
-        <nav className="hidden items-center gap-12 text-[13px] font-semibold text-[#1b1b1b] lg:flex">
+        <nav className="hidden items-center gap-10 text-[14px] font-black tracking-tight text-[#1b1b1b] lg:flex">
           {nav.map((item) => {
             const active = pathname === item.href || (item.href === "/request" && pathname?.startsWith("/request"));
             return (
-              <Link key={item.href} href={item.href} className="relative py-5">
+              <Link key={item.href} href={item.href} className={`relative py-5 transition-opacity hover:opacity-70 ${active ? "opacity-100" : "opacity-60"}`}>
                 {item.label}
-                {active && <span className="absolute inset-x-1 -bottom-1 h-[3px] rounded-full bg-[#111]" />}
+                {active && <span className="absolute inset-x-0 -bottom-1 h-[4px] rounded-full bg-[#111]" />}
               </Link>
             );
           })}
@@ -151,7 +151,7 @@ export function CozPageShell({ children }: { children: React.ReactNode }) {
     <div className="coz-page min-h-screen text-[#151515]">
       <div className="coz-light-field" />
       <CozHeader />
-      <main>{children}</main>
+      <main className="relative z-10">{children}</main>
       <CozFooter />
     </div>
   );

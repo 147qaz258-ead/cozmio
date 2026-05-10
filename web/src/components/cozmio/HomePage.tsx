@@ -20,9 +20,9 @@ function DesktopStage() {
         />
         <div className="relative z-10 max-w-[560px] pt-8">
           <CozBadge><Monitor className="h-4 w-4" />DESKTOP NODE</CozBadge>
-          <h2 className="mt-8 text-5xl font-black leading-tight tracking-tight md:text-6xl">把你的电脑<br />变成本地节点。</h2>
-          <h3 className="mt-6 text-2xl font-bold">越用，系统越理解你。</h3>
-          <p className="mt-5 max-w-[470px] text-base leading-8 text-[#6a625a]">Cozmio Desktop 让你的电脑安全接入网络，连接真实项目、长期记忆与执行端点。</p>
+          <h2 className="mt-8 text-5xl font-black leading-[1.1] tracking-tight md:text-7xl">把你的电脑<br />变成本地节点。</h2>
+          <h3 className="mt-6 text-2xl font-black">越用，系统越理解你。</h3>
+          <p className="mt-5 max-w-[470px] text-base font-medium leading-8 text-[#6a625a]">Cozmio Desktop 让你的电脑安全接入网络，连接真实项目、长期记忆与执行端点。</p>
           <div className="mt-6 space-y-3 text-sm font-semibold text-[#39342f]">
             {["本地执行，数据不出你手", "接入长期记忆，能力越用越强", "连接执行端与工具链，高效可靠"].map((item) => (
               <p key={item} className="flex items-center gap-3"><CheckCircle2 className="h-5 w-5" />{item}</p>

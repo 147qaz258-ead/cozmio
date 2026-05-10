@@ -1,29 +1,38 @@
 import { CheckCircle2, Download, Lock, Monitor, Shield, Sparkles, Zap } from "lucide-react";
 import { siteConfig } from "@/lib/site-config";
 import { CozBadge, CozButton, CozCard, CozIconOrb, CozSection } from "./Primitives";
-import { CtaBand, DesktopPanel, ExecutorStrip, FlowRail } from "./VisualPanels";
+import { CtaBand, DesktopHeroPanel, DesktopPanel, ExecutorStrip, FlowRail } from "./VisualPanels";
 import { CozPageShell } from "./Shell";
 
 export function DesktopPage() {
   return (
     <CozPageShell>
-      <CozSection className="grid items-center gap-10 pt-12 lg:grid-cols-[.78fr_1.22fr]">
-        <div>
-          <CozBadge><Monitor className="h-4 w-4" />DESKTOP NODE</CozBadge>
-          <h1 className="mt-8 text-[46px] font-black leading-[1.1] tracking-tight md:text-[58px]">
+      <CozSection className="grid items-center gap-12 pt-16 lg:grid-cols-[.95fr_1.05fr]">
+        <div className="z-10">
+          <CozBadge className="mb-8"><Monitor className="h-4 w-4" />DESKTOP NODE</CozBadge>
+          <h1 className="text-[52px] font-black leading-[1.08] tracking-tight md:text-[72px]">
             把你的电脑，<br />变成 Agent 网络里的<br />本地节点。
           </h1>
-          <h2 className="mt-6 text-3xl font-bold">越用，系统越理解你。</h2>
-          <p className="mt-7 max-w-[560px] text-lg leading-9 text-[#625b54]">Cozmio Desktop Node 在本地执行任务、沉淀长期记忆、理解真实项目上下文，并安全地连接你的执行端。你的电脑不只是工具，而是 Agent 网络中的信任节点。</p>
-          <div className="mt-9 flex flex-wrap gap-5">
-            <CozButton href={siteConfig.downloads.windows}>下载 Desktop App<Download className="h-4 w-4" /></CozButton>
-            <CozButton href="/request" variant="light">申请内测</CozButton>
-          </div>
+          <p className="mt-8 max-w-[580px] text-lg font-medium leading-[1.8] text-[#625b54]">越用，系统越理解你。Cozmio Desktop Node 在本地执行任务、沉淀长期记忆、理解真实项目上下文，并安全地连接你的执行端。你的电脑不只是工具，而是 Agent 网络中的信任节点。</p>
+          
           <div className="mt-10 flex flex-wrap gap-4">
-            {["数据本地优先", "端到端加密", "你完全掌控"].map((item) => <CozBadge key={item}><Shield className="h-4 w-4" />{item}</CozBadge>)}
+            {[
+              ["数据本地优先", Shield],
+              ["端到端加密", Lock],
+              ["你完全掌控", Sparkles],
+            ].map(([item, Icon]) => (
+              <CozBadge key={item as string} className="bg-white/60">
+                <Icon className="h-4 w-4" />{item as string}
+              </CozBadge>
+            ))}
+          </div>
+
+          <div className="mt-12 flex flex-wrap gap-5">
+            <CozButton href={siteConfig.downloads.windows} className="h-14 px-8 text-base">下载 Desktop App<Download className="ml-2 h-5 w-5" /></CozButton>
+            <CozButton href="/request" variant="light" className="h-14 px-8 text-base">申请内测</CozButton>
           </div>
         </div>
-        <DesktopPanel />
+        <DesktopHeroPanel />
       </CozSection>
 
       <CozSection className="mt-12 grid gap-6 md:grid-cols-3">

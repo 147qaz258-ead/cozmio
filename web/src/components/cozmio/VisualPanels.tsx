@@ -30,6 +30,22 @@ export function DesktopPanel({ className = "" }: { className?: string }) {
   );
 }
 
+export function DesktopHeroPanel({ className = "" }: { className?: string }) {
+  return (
+    <div className={`relative pt-12 ${className}`}>
+      <div className="absolute left-1/2 top-1/2 h-[600px] w-[800px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(245,181,68,0.15),transparent_70%)] blur-3xl" />
+      <Image 
+        src={cozmioAssets.desktopHero} 
+        alt="Cozmio Desktop Node Dashboard" 
+        width={1080} 
+        height={720} 
+        priority 
+        className="relative z-10 w-full drop-shadow-[0_42px_84px_rgba(30,27,21,0.22)]"
+      />
+    </div>
+  );
+}
+
 export function CtaBand({
   title,
   body,

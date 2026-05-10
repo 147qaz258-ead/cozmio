@@ -1,0 +1,324 @@
+/* Cozmio Premium Design System */
+/* Combined from coz-rules.css and missing-coz.css with additional refinements */
+
+@layer components {
+  /* --- Base Layout --- */
+  html {
+    scroll-behavior: smooth;
+  }
+  
+  .coz-page {
+    isolation: isolate;
+    background: radial-gradient(circle at 76% 8%, #ffdfa938, #0000 28%),
+                radial-gradient(circle at 18% 34%, #ffffffb8, #0000 24%),
+                linear-gradient(#f8f5ef 0%, #f4efe8 100%);
+    position: relative;
+    overflow-x: hidden;
+  }
+
+  .coz-light-field {
+    z-index: 0;
+    pointer-events: none;
+    background: radial-gradient(circle at 74% 18%, #ffd1813d, #0000 26%),
+                linear-gradient(120deg, #0000 8%, #ffffff6b, #0000 34%),
+                linear-gradient(35deg, #0000 34%, #ffd38d2e, #0000 48%);
+    position: fixed;
+    inset: 0;
+  }
+
+  .coz-page > :not(.coz-light-field) {
+    z-index: 1;
+    position: relative;
+    animation: coz-fade-in 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes coz-fade-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .coz-shell {
+    width: min(100% - 48px, 1708px);
+    margin-inline: auto;
+    padding-inline: 0;
+  }
+
+  .coz-stage-shell {
+    width: min(100% - 48px, 1804px);
+    margin-inline: auto;
+    padding-inline: 0;
+  }
+
+  /* --- Glassmorphism & Cards --- */
+  .coz-glass {
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    background: #ffffffc7;
+    border: 1px solid #1a161214;
+    box-shadow: 0 16px 46px #2c221612, inset 0 1px #ffffffd1;
+  }
+
+  .coz-card {
+    background: #ffffffbd;
+    border: 1px solid #1a161214;
+    border-radius: 18px;
+    box-shadow: 0 18px 48px #2c22160f;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .coz-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 24px 64px #2c221614;
+  }
+
+  .coz-soft-band {
+    background: radial-gradient(circle at 82% 42%, #ffd69247, #0000 28%),
+                linear-gradient(135deg, #ffffffc7, #f6efe5ad);
+    border: 1px solid #1a161214;
+    border-radius: 22px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 20px 58px #2c22160f;
+  }
+
+  /* --- Buttons & Interactive --- */
+  .coz-btn-dark, .coz-btn-light, .coz-button {
+    transition: transform 0.2s, box-shadow 0.2s, background-color 0.2s;
+  }
+
+  .coz-button {
+    border-radius: 16px;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    height: 50px;
+    padding-inline: 26px;
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .coz-button:hover, .coz-btn-dark:hover, .coz-btn-light:hover {
+    transform: translateY(-1px);
+  }
+
+  .coz-btn-dark {
+    color: #fff;
+    background: linear-gradient(#1b1b1b, #070707);
+    box-shadow: 0 16px 32px #0003;
+  }
+
+  .coz-btn-light {
+    color: #141414;
+    background: #ffffffc7;
+    border: 1px solid #16120e1a;
+    box-shadow: inset 0 1px #ffffffd1;
+  }
+
+  .coz-badge {
+    background: #ffffffc2;
+    border: 1px solid #16120e14;
+    border-radius: 999px;
+    box-shadow: inset 0 1px #ffffffd1;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  /* --- Hero & Visual Stages --- */
+  .coz-hero-art {
+    filter: drop-shadow(0 44px 72px #5a3f1c2e);
+    mix-blend-mode: multiply;
+  }
+
+  .coz-stage-hero {
+    isolation: isolate;
+    background: 0 0;
+    border-radius: 22px;
+    min-height: 650px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .coz-stage-hero:before, .coz-stage-hero:after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+  }
+
+  .coz-stage-hero:before {
+    z-index: 2;
+    background: linear-gradient(90deg, #f8f5ef 0%, #f8f5efdb 5%, #f8f5ef2e 17%, #0000 36% 76%, #f8f5ef7a 94%, #f8f5ef 100%),
+                linear-gradient(#f8f5ef 0%, #f8f5ef80 5%, #0000 16% 84%, #f8f5efb8 96%, #f8f5ef 100%);
+    inset: -2px;
+  }
+
+  .coz-stage-hero:after {
+    z-index: 3;
+    background: linear-gradient(90deg, #f8f5effa 0%, #f8f5efeb 20%, #f8f5ef80 37%, #f8f5ef1a 55%, #0000 74%),
+                linear-gradient(#f8f5ef3d 0%, #0000 24%, #f8f5ef1a 100%);
+    inset: 0;
+  }
+
+  .coz-stage-light {
+    z-index: 1;
+    pointer-events: none;
+    background: radial-gradient(circle at 18% 42%, #fffffff5, #0000 32%),
+                radial-gradient(circle at 68% 46%, #ffd38433, #0000 38%),
+                linear-gradient(24deg, #0000 18%, #ffe3b12e, #0000 54%);
+    position: absolute;
+    inset: -12% -8%;
+  }
+
+  .coz-stage-visual {
+    z-index: 0;
+    object-fit: cover;
+    object-position: center right;
+    filter: saturate(1.03) contrast(1.01);
+    width: 107%;
+    height: 108%;
+    position: absolute;
+    inset: -3% -4% -5% -3%;
+  }
+
+  .coz-stage-copy {
+    z-index: 4;
+    max-width: 660px;
+    padding: 104px 0 70px 28px;
+    position: relative;
+  }
+
+  .coz-stage-copy h1 {
+    color: #090909;
+    letter-spacing: -0.02em;
+    margin-top: 30px;
+    font-size: clamp(48px, 6vw, 84px);
+    font-weight: 900;
+    line-height: 1.05;
+  }
+
+  .coz-stage-copy h1:first-child {
+    margin-top: 0;
+  }
+
+  .coz-stage-copy p {
+    color: #625b54;
+    max-width: 520px;
+    margin-top: 32px;
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1.8;
+  }
+
+  .coz-stage-pills, .coz-stage-actions {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 34px;
+    display: flex;
+  }
+
+  .coz-visual-stage {
+    isolation: isolate;
+    background: radial-gradient(circle at 74% 32%, #f5b5442e, #0000 32%),
+                linear-gradient(135deg, #ffffff61, #f3ebde33);
+    border-radius: 22px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .coz-visual-stage:before {
+    content: "";
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(90deg, #f8f5ef 0%, #f8f5efb8 7%, #0000 26% 78%, #f8f5ef8c 96%, #f8f5ef 100%),
+                linear-gradient(#f8f5ef 0%, #0000 17% 82%, #f8f5ef 100%);
+    position: absolute;
+    inset: -2px;
+  }
+
+  /* --- Desktop Panel Special --- */
+  .coz-desktop-panel-stage {
+    isolation: isolate;
+    min-height: 560px;
+    position: relative;
+    overflow: visible;
+  }
+
+  .coz-desktop-panel-glow {
+    z-index: 0;
+    filter: blur(4px);
+    background: radial-gradient(circle at 56% 42%, #96ec7033, #0000 28%),
+                radial-gradient(circle at 70% 55%, #f5b54438, #0000 36%),
+                linear-gradient(115deg, #ffffff2e, #ffe2ac24);
+    border-radius: 32px;
+    position: absolute;
+    inset: 4% -5% -8% -12%;
+  }
+
+  .coz-desktop-panel-image {
+    z-index: 1;
+    object-fit: contain;
+    filter: drop-shadow(0 34px 72px #1e1b152e);
+    width: 116%;
+    max-width: none;
+    height: auto;
+    position: absolute;
+    inset: 0 -5% auto -12%;
+    -webkit-mask-image: linear-gradient(90deg, #0000 0%, #000 15% 91%, #0000 100%);
+    mask-image: linear-gradient(90deg, #0000 0%, #000 15% 91%, #0000 100%);
+  }
+
+  .coz-layer-card {
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    background: #ffffffb8;
+    border: 1px solid #1a161214;
+    border-radius: 22px;
+    box-shadow: 0 24px 70px #2c221614, inset 0 1px #ffffffc7;
+  }
+
+  .coz-hero-toolbelt {
+    z-index: 4;
+    position: absolute;
+    bottom: 34px;
+    left: 34px;
+    right: 34px;
+  }
+
+  @media (max-width: 768px) {
+    .coz-shell {
+      width: min(100% - 28px, 1708px);
+    }
+    .coz-stage-hero {
+      min-height: 660px;
+    }
+    .coz-stage-copy h1 {
+      font-size: 42px;
+    }
+    .coz-stage-visual {
+      object-position: 72% center;
+      width: 170%;
+      height: 110%;
+      inset: 0 -32% -8% -38%;
+    }
+    .coz-desktop-panel-stage {
+      min-height: 360px;
+    }
+    .coz-desktop-panel-image {
+      width: 160%;
+      inset: 0 -28% auto -34%;
+    }
+    .coz-hero-toolbelt {
+      margin: 0 16px 20px;
+      position: relative;
+      bottom: auto;
+      left: auto;
+      right: auto;
+    }
+  }
+}

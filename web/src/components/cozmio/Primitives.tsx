@@ -45,7 +45,7 @@ export function CozButton({
 }
 
 export function CozBadge({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <span className={`coz-badge inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#322d27] ${className}`}>{children}</span>;
+  return <span className={`coz-badge ${className}`}>{children}</span>;
 }
 
 export function CozCard({

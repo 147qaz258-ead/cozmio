@@ -1,5 +1,6 @@
 export const cozmioAssets = {
   homeHero: "/images/cozmio/home-task-core-hero.png",
+  desktopHero: "/images/cozmio/desktop-node-hero.png",
   desktopPanel: "/images/cozmio/desktop-node-panel.png",
   requestHero: "/images/cozmio/request-task-core.png",
   agentsCore: "/images/cozmio/agents-core.png",
