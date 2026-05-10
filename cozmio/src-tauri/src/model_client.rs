@@ -65,7 +65,7 @@ impl ModelClient {
         self.config
             .consolidation_model_name
             .as_deref()
-            .unwrap_or("llama3")
+            .unwrap_or("qwen2.5:0.5b")
     }
 }
 #[derive(Serialize)]
@@ -86,7 +86,7 @@ impl ModelClient {
     /// Create a new ModelClient with the given configuration
     pub fn new(config: Config) -> Self {
         let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(std::time::Duration::from_secs(300))
             .build()
             .expect("Failed to build HTTP client");
         ModelClient { client, config }
