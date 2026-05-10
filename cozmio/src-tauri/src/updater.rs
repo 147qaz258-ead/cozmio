@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const DEFAULT_UPDATE_URL: &str = "https://updates.example.com";
+pub const DEFAULT_UPDATE_URL: &str = "https://updates.example.com";
 const CHECK_INTERVAL_SECS: u64 = 24 * 3600;
 const RETRY_BASE_DELAY_SECS: u64 = 3600;
 

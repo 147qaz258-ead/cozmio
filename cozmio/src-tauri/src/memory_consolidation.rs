@@ -251,6 +251,55 @@ fn load_latest_runtime_recall_admission() -> Option<RuntimeRecallAdmissionSnapsh
     serde_json::from_str(&content).ok()
 }
 
+/// Strip markdown code fences (```json, ```, ```text) from model output.
+fn strip_markdown_fences(text: &str) -> String {
+    let trimmed = text.trim();
+    // Remove opening fence
+    let after_open = if trimmed.starts_with("```json") {
+        trimmed.strip_prefix("```json").unwrap_or(trimmed)
+    } else if trimmed.starts_with("```text") {
+        trimmed.strip_prefix("```text").unwrap_or(trimmed)
+    } else if trimmed.starts_with("```") {
+        trimmed.strip_prefix("```").unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    // Remove closing fence
+    let after_close = after_open.trim_end();
+    if let Some(inner) = after_close.strip_suffix("```") {
+        inner.trim_end().to_string()
+    } else {
+        after_close.to_string()
+    }
+}
+
+/// Extract the first JSON object from text that may contain surrounding prose.
+/// Returns None if no `{...}` found.
+fn extract_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    // Find matching closing brace by counting nesting depth
+    let mut depth = 0;
+    let mut end = start;
+    for (i, ch) in text[start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = start + i + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 && end > start {
+        Some(&text[start..end])
+    } else {
+        None
+    }
+}
+
 /// Parse model JSON output into MemoryOperationInput list.
 /// Returns error if JSON is malformed or operations fail validation.
 /// Abstain operations with no body are valid and returned as-is.
@@ -269,8 +318,13 @@ fn parse_consolidation_model_output(output: &str) -> Result<Vec<MemoryOperationI
     }
 
     let trimmed = output.trim();
+
+    // Sanitize: strip markdown fences and extract JSON object
+    let sanitized = strip_markdown_fences(trimmed);
+    let json_str = extract_json_object(&sanitized).unwrap_or(&sanitized);
+
     let wrapper: OperationsWrapper =
-        serde_json::from_str(trimmed).map_err(|e| format!("JSON parse error: {}", e))?;
+        serde_json::from_str(json_str).map_err(|e| format!("JSON parse error: {}", e))?;
 
     let mut results = Vec::with_capacity(wrapper.operations.len());
     for (i, op) in wrapper.operations.into_iter().enumerate() {
@@ -924,12 +978,23 @@ pub fn schedule_consolidation_after_event(trigger_kind: &str) {
                     .map_err(|e| e.to_string())?;
                 return Ok(());
             }
-            let operations = parse_consolidation_model_output(&response_text).map_err(|e| {
-                store
-                    .fail_consolidation_run(run_id, &format!("parse error: {}", e))
-                    .ok();
-                e
-            })?;
+            let operations = match parse_consolidation_model_output(&response_text) {
+                Ok(ops) => ops,
+                Err(e) => {
+                    let preview: String = response_text.chars().take(200).collect();
+                    log::warn!(
+                        "[CONSOLIDATION] Parse failed (model returned non-JSON), treating as abstain. raw_preview: {}",
+                        preview
+                    );
+                    store
+                        .complete_consolidation_run(
+                            run_id,
+                            &format!("abstain: model returned non-JSON ({}). preview: {}", e, preview),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+            };
             let operations_count = operations.len();
             for op_input in operations {
                 let result = apply_memory_operation_impl(&db, &packet, op_input);

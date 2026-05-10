@@ -687,7 +687,14 @@ pub fn distill_trace_impl(
 #[tauri::command]
 pub fn distill_trace(app: tauri::AppHandle, trace_id: String) -> Result<serde_json::Value, String> {
     let state = app.state::<crate::commands::AppState>();
-    let candidate = distill_trace_impl(&state.ledger_manager, &state.config, trace_id)?;
+    let config = state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
+    let candidate = distill_trace_impl(&state.ledger_manager, &config, trace_id)?;
 
     Ok(memory_candidate_to_json(candidate))
 }
@@ -749,9 +756,16 @@ pub fn distill_event_range(
     end_timestamp: i64,
 ) -> Result<serde_json::Value, String> {
     let state = app.state::<crate::commands::AppState>();
+    let config = state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
     let candidate = distill_event_range_impl(
         &state.ledger_manager,
-        &state.config,
+        &config,
         start_timestamp,
         end_timestamp,
     )?;
@@ -868,7 +882,14 @@ pub fn distill_date_impl(
 #[tauri::command]
 pub fn distill_date(app: tauri::AppHandle, date: String) -> Result<Vec<serde_json::Value>, String> {
     let state = app.state::<crate::commands::AppState>();
-    let candidates = distill_date_impl(&state.ledger_manager, &state.config, &date)?;
+    let config = state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
+    let candidates = distill_date_impl(&state.ledger_manager, &config, &date)?;
 
     // Convert MemoryCandidate structs to JSON values
     let json_values: Vec<serde_json::Value> = candidates
@@ -1067,9 +1088,12 @@ mod tests {
             model_name: "llava".to_string(),
             poll_interval_secs: 3,
             window_change_detection: true,
+            same_window_recheck_secs: 15,
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
+            model_timeout_secs: 45,
+            text_model_timeout_secs: 30,
             last_check_at: None,
             update_channel: "stable".to_string(),
             distill_command: "".to_string(),
@@ -1316,9 +1340,12 @@ mod tests {
             model_name: "llava".to_string(),
             poll_interval_secs: 3,
             window_change_detection: true,
+            same_window_recheck_secs: 15,
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
+            model_timeout_secs: 45,
+            text_model_timeout_secs: 30,
             last_check_at: None,
             update_channel: "stable".to_string(),
             distill_command: "".to_string(),

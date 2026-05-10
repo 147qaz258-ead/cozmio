@@ -55,7 +55,6 @@ pub struct ModelRawOutput {
 
 /// Model client for calling Ollama API
 pub struct ModelClient {
-    client: Client,
     config: Config,
 }
 
@@ -85,11 +84,14 @@ struct OllamaResponse {
 impl ModelClient {
     /// Create a new ModelClient with the given configuration
     pub fn new(config: Config) -> Self {
-        let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(300))
+        ModelClient { config }
+    }
+
+    fn build_http_client(timeout_secs: u64) -> Client {
+        Client::builder()
+            .timeout(std::time::Duration::from_secs(timeout_secs.max(5)))
             .build()
-            .expect("Failed to build HTTP client");
-        ModelClient { client, config }
+            .expect("Failed to build HTTP client")
     }
 
     /// Call the model with a window snapshot - returns raw output without parsing
@@ -193,6 +195,7 @@ local_context:
     /// Send request to Ollama API for legacy parsed-output tests.
     #[cfg(test)]
     fn send_request(&self, prompt: &str, image_base64: &str) -> Result<String, String> {
+        let client = Self::build_http_client(self.config.model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -202,8 +205,7 @@ local_context:
             stream: false,
         };
 
-        let response = self
-            .client
+        let response = client
             .post(&url)
             .json(&request)
             .send()
@@ -237,6 +239,7 @@ local_context:
         prompt: &str,
         image_base64: &str,
     ) -> Result<(String, String, u64), String> {
+        let client = Self::build_http_client(self.config.model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -247,8 +250,7 @@ local_context:
         };
 
         let start = std::time::Instant::now();
-        let response = self
-            .client
+        let response = client
             .post(&url)
             .json(&request)
             .send()
@@ -290,6 +292,7 @@ local_context:
         image_base64: &str,
         model: &str,
     ) -> Result<String, String> {
+        let client = Self::build_http_client(self.config.model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -299,8 +302,7 @@ local_context:
             stream: false,
         };
 
-        let response = self
-            .client
+        let response = client
             .post(&url)
             .json(&request)
             .send()
@@ -327,6 +329,7 @@ local_context:
         image_base64: &str,
         model: &str,
     ) -> Result<(String, String, u64), String> {
+        let client = Self::build_http_client(self.config.model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -337,8 +340,7 @@ local_context:
         };
 
         let start = std::time::Instant::now();
-        let response = self
-            .client
+        let response = client
             .post(&url)
             .json(&request)
             .send()
@@ -365,6 +367,7 @@ local_context:
         prompt: &str,
         model_name: &str,
     ) -> Result<(String, String, u64), String> {
+        let client = Self::build_http_client(self.config.text_model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -375,8 +378,7 @@ local_context:
         };
 
         let start = std::time::Instant::now();
-        let response = self
-            .client
+        let response = client
             .post(&url)
             .json(&request)
             .send()
@@ -525,9 +527,12 @@ mod tests {
             model_name: "llava".to_string(),
             poll_interval_secs: 3,
             window_change_detection: true,
+            same_window_recheck_secs: 15,
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
+            model_timeout_secs: 45,
+            text_model_timeout_secs: 30,
             shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             consolidation_model_name: None,

@@ -271,9 +271,18 @@ impl ActionLogger {
         file.seek(SeekFrom::Start(file_len.saturating_sub(read_len)))
             .map_err(|e| format!("Failed to seek log tail: {}", e))?;
 
-        let mut buffer = String::new();
-        file.read_to_string(&mut buffer)
+        let mut raw_buf = Vec::new();
+        use std::io::Read;
+        file.read_to_end(&mut raw_buf)
             .map_err(|e| format!("Failed to read log tail: {}", e))?;
+
+        // Skip leading bytes until we find a valid UTF-8 character boundary.
+        // The seek position may land in the middle of a multi-byte character.
+        let start = match std::str::from_utf8(&raw_buf) {
+            Ok(_) => 0,
+            Err(e) => e.valid_up_to(),
+        };
+        let buffer = String::from_utf8_lossy(&raw_buf[start..]);
 
         let mut records: Vec<ActionRecord> = Vec::new();
         for (idx, line) in buffer.lines().enumerate() {

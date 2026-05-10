@@ -36,7 +36,7 @@ pub struct ProgressEvent {
 
 /// Application global state managed by Tauri
 pub struct AppState {
-    pub config: Config,
+    pub config: RwLock<Config>,
     pub logger: ActionLogger,
     pub tray_state: RwLock<TrayState>,
     pub tray_handle: RwLock<Option<TrayIcon>>,
@@ -62,8 +62,9 @@ impl AppState {
             .join("ledger");
         let ledger_manager = crate::ledger::LedgerManager::new(ledger_base)
             .expect("Failed to initialize ledger manager");
+        let initial_config = Config::load().unwrap_or_default();
         Self {
-            config: Config::default(),
+            config: RwLock::new(initial_config),
             logger: ActionLogger::new(),
             tray_state: RwLock::new(TrayState::default()),
             tray_handle: RwLock::new(None),
@@ -87,18 +88,32 @@ impl Default for AppState {
 
 /// Get the current configuration
 #[tauri::command]
-pub fn get_config(_state: State<AppState>) -> Result<Config, String> {
-    Config::load()
+pub fn get_config(state: State<AppState>) -> Result<Config, String> {
+    state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            Ok(p.into_inner().clone())
+        },
+        |g| Ok(g.clone()),
+    )
 }
 
 /// Save the configuration
 #[tauri::command]
 pub fn save_config(
     app: tauri::AppHandle,
-    _state: State<AppState>,
+    state: State<AppState>,
     config: Config,
 ) -> Result<(), String> {
-    config.save()?;
+    let saved_config = config.clone();
+    saved_config.save()?;
+    match state.config.write() {
+        Ok(mut guard) => *guard = saved_config,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] config write lock poisoned, recovering");
+            *poisoned.into_inner() = config;
+        }
+    }
     emit_state_update(&app);
     Ok(())
 }
@@ -1217,7 +1232,13 @@ pub fn emit_state_update(app: &tauri::AppHandle) {
 }
 
 fn build_state_update(state: &AppState) -> StateUpdate {
-    let config = Config::load().unwrap_or_else(|_| state.config.clone());
+    let config = state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
 
     let tray_state = state.tray_state.read().map_or_else(
         |p| {
@@ -1240,6 +1261,7 @@ fn build_state_update(state: &AppState) -> StateUpdate {
         },
         |g| g.clone(),
     );
+    let last_judgment = last_judgment.map(truncate_judgment_for_state_update);
     let pending_confirmation = state.pending_confirmation.read().map_or_else(
         |p| {
             log::error!("[LOCK_POISON] pending_confirmation read lock poisoned");
@@ -1282,6 +1304,23 @@ fn build_state_update(state: &AppState) -> StateUpdate {
         model_name: config.model_name,
         inference_source,
     }
+}
+
+fn truncate_judgment_for_state_update(mut judgment: JudgmentInfo) -> JudgmentInfo {
+    const MAX_STATE_TEXT_CHARS: usize = 2000;
+    judgment.model_text = truncate_chars(&judgment.model_text, MAX_STATE_TEXT_CHARS);
+    judgment.grounds = truncate_chars(&judgment.grounds, MAX_STATE_TEXT_CHARS);
+    judgment
+}
+
+fn truncate_chars(input: &str, limit: usize) -> String {
+    let current_len = input.chars().count();
+    if current_len <= limit {
+        return input.to_string();
+    }
+
+    let truncated: String = input.chars().take(limit).collect();
+    format!("{truncated}… [truncated {} chars]", current_len - limit)
 }
 
 fn tray_state_to_string(state: &TrayState) -> String {
@@ -1866,7 +1905,10 @@ mod tests {
     #[test]
     fn test_app_state_new() {
         let state = AppState::new();
-        assert_eq!(state.config.ollama_url, "http://localhost:11434");
+        assert_eq!(
+            state.config.read().unwrap().ollama_url,
+            "http://localhost:11434"
+        );
         assert_eq!(*state.tray_state.read().unwrap(), TrayState::Idle);
     }
 

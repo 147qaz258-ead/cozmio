@@ -239,6 +239,29 @@ fn save_record(record: &RecoveryRecord) -> Result<(), String> {
     }
 }
 
+/// Create and persist a recovery record from the given failure classification.
+///
+/// This is the non-IPC entry point for internal callers (e.g. main_loop).
+pub fn record_recovery(
+    trace_id: &str,
+    failure_type: &FailureType,
+    recovery_action: &RecoveryAction,
+    recovery_detail: &str,
+) -> Result<RecoveryRecord, String> {
+    let record = RecoveryRecord {
+        id: trace_id.to_string(),
+        session_id: String::new(), // main_loop doesn't have session context
+        failure_type: failure_type.clone(),
+        failure_detail: format!("{:?}", failure_type),
+        recovery_action: recovery_action.clone(),
+        recovery_detail: recovery_detail.to_string(),
+        created_at: Utc::now().to_rfc3339(),
+        status: "pending".to_string(),
+    };
+    save_record(&record)?;
+    Ok(record)
+}
+
 /// Load all recovery records, sorted by created_at descending.
 pub fn load_all() -> Result<Vec<RecoveryRecord>, String> {
     let _guard = RECOVERY_STORE_LOCK

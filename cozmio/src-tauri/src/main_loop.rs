@@ -26,6 +26,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut startup_update_check_done = false;
     let mut iteration_start: Option<std::time::Instant> = None;
     let mut consecutive_panics: u32 = 0;
+    let mut last_evaluated_window_title = String::new();
+    let mut last_evaluated_at: Option<i64> = None;
 
     loop {
         // Watchdog: detect long-running iterations by elapsed time.
@@ -63,13 +65,18 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 .unwrap_or(true);
 
             if should_check {
-                log::info!("Checking for updates on startup...");
-                let app = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = run_update_check(&app).await {
-                        log::error!("Startup update check failed: {}", e);
-                    }
-                });
+                // Skip update check if URL is still the placeholder
+                if crate::updater::DEFAULT_UPDATE_URL.contains("example.com") {
+                    log::info!("Skipping update check: update URL is placeholder");
+                } else {
+                    log::info!("Checking for updates on startup...");
+                    let app = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = run_update_check(&app).await {
+                            log::error!("Startup update check failed: {}", e);
+                        }
+                    });
+                }
             }
             startup_update_check_done = true;
         }
@@ -242,7 +249,14 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         }
 
         // Step 4: Check for window change (if detection enabled)
-        if active_config.window_change_detection && !monitor.has_changed(&snapshot) {
+        if should_skip_unchanged_window(
+            &active_config,
+            &snapshot.window_info.title,
+            snapshot.timestamp,
+            &last_evaluated_window_title,
+            last_evaluated_at,
+            monitor.has_changed(&snapshot),
+        ) {
             log::debug!("No window change detected, skipping");
             set_tray_state(&app_handle, TrayState::Idle);
             commands::emit_state_update(&app_handle);
@@ -282,6 +296,26 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             Ok(output) => output,
             Err(e) => {
                 log::error!("Model call failed: {}", e);
+                // Recovery loop: classify failure and record recovery recommendation
+                let failure_type = crate::recovery::classify_failure(&e, "model_error");
+                let (recovery_action, explanation) =
+                    crate::recovery::recommend_recovery(&failure_type);
+                log::warn!(
+                    "[RECOVERY] failure={:?} action={:?} explanation={}",
+                    failure_type,
+                    recovery_action,
+                    explanation
+                );
+                let recovery_trace_id =
+                    format!("recovery-{}", chrono::Utc::now().timestamp_millis());
+                if let Err(rec_err) = crate::recovery::record_recovery(
+                    &recovery_trace_id,
+                    &failure_type,
+                    &recovery_action,
+                    &explanation,
+                ) {
+                    log::warn!("[RECOVERY] Failed to record recovery: {}", rec_err);
+                }
                 set_tray_state(&app_handle, TrayState::Idle);
                 // Clear stale pending confirmation when model is unreachable
                 // (prevents stale popups from persisting when Ollama is down)
@@ -303,6 +337,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         last_error_signature = None;
         monitor.update_last_title(&snapshot.window_info.title);
+        last_evaluated_window_title = snapshot.window_info.title.clone();
+        last_evaluated_at = Some(snapshot.timestamp);
 
         log::info!(
             "Model raw output ({} chars, {}ms, model={}): {}",
@@ -320,19 +356,34 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.
         let window_title = snapshot.window_info.title.clone();
-        let popup_tool_request =
-            match crate::popup_tool::parse_request_user_attention(&raw_output.raw_text) {
-                Ok(request) => request,
-                Err(error) => {
-                    log::warn!(
-                        "Ignored malformed desktop tool call trace_id={}: {}",
-                        raw_output.trace_id,
-                        error
-                    );
-                    None
-                }
-            };
+        let popup_inspection = crate::popup_tool::inspect_request_user_attention(&raw_output.raw_text);
+        let popup_tool_request = match &popup_inspection {
+            crate::popup_tool::PopupToolInspection::Request(request) => Some(request.clone()),
+            crate::popup_tool::PopupToolInspection::Malformed { reason } => {
+                log::warn!(
+                    "Ignored malformed desktop tool call trace_id={}: {}",
+                    raw_output.trace_id,
+                    reason
+                );
+                None
+            }
+            crate::popup_tool::PopupToolInspection::EmptyMessage => {
+                log::warn!(
+                    "Ignored empty desktop tool call message trace_id={}",
+                    raw_output.trace_id
+                );
+                None
+            }
+            _ => None,
+        };
         let popup_requested = popup_tool_request.is_some();
+        let no_popup_reason = match &popup_inspection {
+            crate::popup_tool::PopupToolInspection::NoMarker => "no_tool_call_marker",
+            crate::popup_tool::PopupToolInspection::Malformed { .. } => "malformed_tool_call",
+            crate::popup_tool::PopupToolInspection::UnsupportedTool { .. } => "unsupported_tool_call",
+            crate::popup_tool::PopupToolInspection::EmptyMessage => "empty_tool_message",
+            crate::popup_tool::PopupToolInspection::Request(_) => "popup_requested",
+        };
 
         crate::experience_recorder::record_model_output(
             &raw_output.trace_id,
@@ -347,13 +398,13 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         let original_judgment = if popup_requested {
             "desktop_tool_call=request_user_attention"
         } else {
-            "desktop_tool_call=none"
+            no_popup_reason
         }
         .to_string();
         let execution_result_str = if popup_requested {
             "popup_requested"
         } else {
-            "popup_not_requested"
+            no_popup_reason
         }
         .to_string();
         let state = app_handle.state::<AppState>();
@@ -382,81 +433,155 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         let pending_confirmation: Option<PendingConfirmationInfo>;
 
         if let Some(tool_request) = popup_tool_request {
-            // Create pending confirmation with the agent-provided tool message as task content.
-            let trace_id = raw_output.trace_id.clone();
-            let content_text = tool_request.message.clone();
+            // --- Autonomy Budget Gate ---
+            let autonomy_state = app_handle.state::<crate::autonomy::AutonomyState>();
+            let autonomy_budget = autonomy_state
+                .budget
+                .lock()
+                .map(|mut b| {
+                    b.record_tool_call();
+                    b.clone()
+                })
+                .unwrap_or_else(|_| crate::autonomy::AutonomyBudget::default_budget());
 
-            let notification_pending = crate::types::NotificationPending::new(
-                trace_id.clone(),
-                content_text.clone(),
-                None,
-            );
-
-            system_action = "awaiting-confirmation".to_string();
-            pending_confirmation = Some(PendingConfirmationInfo {
-                trace_id,
-                task_text: content_text.clone(),
-                user_how: None,
-                source_window: window_title.clone(),
-                source_process: snapshot.window_info.process_name.clone(),
-                created_at: chrono::Utc::now().timestamp(),
-                process_context: Some(process_context.clone()),
-                runtime_context: Some(popup_context.clone()),
-            });
-
-            if let Some(ref pc) = pending_confirmation {
-                log::debug!(
-                    "[MAIN_LOOP] Storing pending confirmation, trace_id={}",
-                    pc.trace_id
+            if autonomy_budget.mode == crate::autonomy::AutonomyMode::ObserveOnly {
+                log::info!(
+                    "[AUTONOMY] ObserveOnly mode — skipping popup dispatch for trace_id={}",
+                    raw_output.trace_id
                 );
-                let store_result = commands::store_current_task_safe(&app_handle, None);
-                log::debug!("[MAIN_LOOP] store_current_task result: {:?}", store_result);
-                let relay_result = commands::store_relay_execution_safe(&app_handle, None);
-                log::debug!(
-                    "[MAIN_LOOP] store_relay_execution result: {:?}",
-                    relay_result
+                system_action = "observed-only".to_string();
+                pending_confirmation = None;
+                // Fall through to else branch behavior
+            } else if autonomy_budget.is_exhausted() {
+                let reason = autonomy_budget
+                    .exhaustion_reason()
+                    .unwrap_or_else(|| "unknown".to_string());
+                log::warn!(
+                    "[AUTONOMY] Budget exhausted ({}), creating decision instead of dispatching",
+                    reason
                 );
-                let confirm_result =
-                    commands::store_pending_confirmation_safe(&app_handle, Some(pc.clone()));
-                log::debug!(
-                    "[MAIN_LOOP] store_pending_confirmation result: {:?}",
-                    confirm_result
+                // Create a decision item for user to resolve
+                let decision = crate::decision_queue::create_decision(
+                    &raw_output.trace_id,
+                    "budget_exhaustion",
+                    &raw_output.trace_id,
+                    "Autonomy budget exhausted — dispatch blocked",
+                    &reason,
+                    "reset_budget",
+                    vec!["dismiss".to_string()],
+                    vec![],
+                    "high",
                 );
-            }
-
-            if active_config.request_use_native_dialog {
-                crate::notification_manager::show_confirmation_dialog(
-                    app_handle.clone(),
-                    &notification_pending,
-                );
-                crate::runtime_state::record_popup();
-                crate::experience_recorder::record_popup_displayed(
-                    &notification_pending.trace_id,
-                    &window_title,
-                    &snapshot.window_info.process_name,
-                    &content_text,
-                );
-            } else if let Err(e) =
-                crate::notification_manager::send_confirmation_notification(&notification_pending)
-            {
-                log::error!("Failed to send confirmation notification: {}", e);
-                if let Some(window) = app_handle.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                if let Err(e) = crate::decision_queue::append_decision(&decision) {
+                    log::warn!("[DECISION_QUEUE] Failed to append decision: {}", e);
                 }
+                system_action = "budget-exhausted".to_string();
+                pending_confirmation = None;
             } else {
-                crate::runtime_state::record_popup();
-                crate::experience_recorder::record_popup_displayed(
-                    &notification_pending.trace_id,
-                    &window_title,
-                    &snapshot.window_info.process_name,
-                    &content_text,
+                // Create pending confirmation with the agent-provided tool message as task content.
+                let trace_id = raw_output.trace_id.clone();
+                let content_text = tool_request.message.clone();
+
+                // --- Decision Queue: record the dispatch decision ---
+                let decision = crate::decision_queue::create_decision(
+                    &trace_id,
+                    "dispatch_confirmation",
+                    &trace_id,
+                    &format!(
+                        "Dispatch: {}",
+                        &content_text[..content_text
+                            .char_indices()
+                            .take(80)
+                            .last()
+                            .map(|(i, c)| i + c.len_utf8())
+                            .unwrap_or(0)]
+                    ),
+                    "Model requested user attention popup",
+                    "confirm_dispatch",
+                    vec!["dismiss".to_string(), "defer".to_string()],
+                    vec![],
+                    "medium",
                 );
-            }
+                if let Err(e) = crate::decision_queue::append_decision(&decision) {
+                    log::warn!("[DECISION_QUEUE] Failed to append decision: {}", e);
+                }
+
+                let notification_pending = crate::types::NotificationPending::new(
+                    trace_id.clone(),
+                    content_text.clone(),
+                    None,
+                );
+
+                system_action = "awaiting-confirmation".to_string();
+                pending_confirmation = Some(PendingConfirmationInfo {
+                    trace_id,
+                    task_text: content_text.clone(),
+                    user_how: None,
+                    source_window: window_title.clone(),
+                    source_process: snapshot.window_info.process_name.clone(),
+                    created_at: chrono::Utc::now().timestamp(),
+                    process_context: Some(process_context.clone()),
+                    runtime_context: Some(popup_context.clone()),
+                });
+
+                if let Some(ref pc) = pending_confirmation {
+                    log::debug!(
+                        "[MAIN_LOOP] Storing pending confirmation, trace_id={}",
+                        pc.trace_id
+                    );
+                    let store_result = commands::store_current_task_safe(&app_handle, None);
+                    log::debug!("[MAIN_LOOP] store_current_task result: {:?}", store_result);
+                    let relay_result = commands::store_relay_execution_safe(&app_handle, None);
+                    log::debug!(
+                        "[MAIN_LOOP] store_relay_execution result: {:?}",
+                        relay_result
+                    );
+                    let confirm_result =
+                        commands::store_pending_confirmation_safe(&app_handle, Some(pc.clone()));
+                    log::debug!(
+                        "[MAIN_LOOP] store_pending_confirmation result: {:?}",
+                        confirm_result
+                    );
+                }
+
+                if active_config.request_use_native_dialog {
+                    crate::notification_manager::show_confirmation_dialog(
+                        app_handle.clone(),
+                        &notification_pending,
+                    );
+                    crate::runtime_state::record_popup();
+                    crate::experience_recorder::record_popup_displayed(
+                        &notification_pending.trace_id,
+                        &window_title,
+                        &snapshot.window_info.process_name,
+                        &content_text,
+                    );
+                } else if let Err(e) = crate::notification_manager::send_confirmation_notification(
+                    &notification_pending,
+                ) {
+                    log::error!("Failed to send confirmation notification: {}", e);
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                } else {
+                    crate::runtime_state::record_popup();
+                    crate::experience_recorder::record_popup_displayed(
+                        &notification_pending.trace_id,
+                        &window_title,
+                        &snapshot.window_info.process_name,
+                        &content_text,
+                    );
+                }
+            } // end autonomy else (normal dispatch path)
         } else {
-            system_action = "desktop_tool_call_not_requested".to_string();
+            system_action = no_popup_reason.to_string();
             pending_confirmation = None;
-            log::debug!("[MAIN_LOOP] No desktop tool call requested by agent output");
+            log::debug!(
+                "[MAIN_LOOP] No popup request accepted, trace_id={}, reason={}",
+                raw_output.trace_id,
+                no_popup_reason
+            );
         }
 
         // Step 7: Reset to running state
@@ -467,14 +592,14 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             judgment: if popup_requested {
                 "desktop_tool_call=request_user_attention"
             } else {
-                "desktop_tool_call=none"
+                no_popup_reason
             }
             .to_string(),
             model_text: raw_output.raw_text.clone(),
             status_label: if popup_requested {
                 "popup_requested"
             } else {
-                "popup_not_requested"
+                no_popup_reason
             }
             .to_string(),
             confidence_score: 0.0,
@@ -513,10 +638,24 @@ async fn run_update_check(app_handle: &AppHandle) -> Result<(), String> {
 
     // Update last_check_at in config
     let state = app_handle.state::<AppState>();
-    let mut config = state.config.clone();
+    let mut config = state.config.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] config read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
     config.last_check_at = Some(chrono::Utc::now().to_rfc3339());
     if let Err(e) = config.save() {
         log::warn!("Failed to save config after update check: {}", e);
+    } else {
+        match state.config.write() {
+            Ok(mut guard) => *guard = config,
+            Err(poisoned) => {
+                log::error!("[LOCK_POISON] config write lock poisoned, recovering");
+                *poisoned.into_inner() = config;
+            }
+        }
     }
 
     if response.needs_update {
@@ -564,6 +703,34 @@ fn set_tray_state(app_handle: &AppHandle, state: TrayState) {
             *poisoned.into_inner() = state;
         }
     }
+}
+
+fn should_skip_unchanged_window(
+    config: &Config,
+    window_title: &str,
+    current_timestamp: i64,
+    last_evaluated_window_title: &str,
+    last_evaluated_at: Option<i64>,
+    title_changed: bool,
+) -> bool {
+    if !config.window_change_detection {
+        return false;
+    }
+
+    if title_changed {
+        return false;
+    }
+
+    if window_title != last_evaluated_window_title {
+        return false;
+    }
+
+    let recheck_secs = config.same_window_recheck_secs.max(1) as i64;
+    let elapsed = last_evaluated_at
+        .map(|timestamp| current_timestamp.saturating_sub(timestamp))
+        .unwrap_or(recheck_secs);
+
+    elapsed < recheck_secs
 }
 
 fn store_error_judgment(
@@ -615,6 +782,38 @@ fn store_error_judgment(
 
     if let Err(e) = logger.log(record) {
         log::error!("Failed to log error action: {}", e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_skip_unchanged_window;
+    use crate::config::Config;
+
+    #[test]
+    fn unchanged_window_skips_before_recheck_deadline() {
+        let config = Config::default();
+        assert!(should_skip_unchanged_window(
+            &config,
+            "Claude Code",
+            110,
+            "Claude Code",
+            Some(100),
+            false,
+        ));
+    }
+
+    #[test]
+    fn unchanged_window_rechecks_after_deadline() {
+        let config = Config::default();
+        assert!(!should_skip_unchanged_window(
+            &config,
+            "Claude Code",
+            200,
+            "Claude Code",
+            Some(100),
+            false,
+        ));
     }
 }
 
