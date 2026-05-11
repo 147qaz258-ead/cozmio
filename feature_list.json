@@ -1,5 +1,5 @@
 {
-  "current_task_id": "SELF-ITERATION-WORKSTATION",
+  "current_task_id": "CLOSED-LOOP-REPAIR",
   "features": [
     {
       "id": "WINDOW-MONITOR",
@@ -755,6 +755,149 @@
         "summary": "10 FailureType variants, 8 RecoveryAction variants, keyword-based classify_failure, recommend_recovery, JSONL store, 3 IPC commands. 13 unit tests pass."
       },
       "notes": "recovery.rs: classify_failure matches on error_message only (avoids false matches from session_status). MAX_RECOVERY_RECORDS=1000. update_status validates against [pending, attempted, succeeded, failed]. Wired into main_loop dispatch path and error handler."
+    },
+    {
+      "id": "CLOSED-LOOP-REPAIR",
+      "title": "Closed-Loop Repair — 从功能存在到行为飞轮",
+      "type": "model_output_validated",
+      "status": "in_progress",
+      "verification_script": "Behavior proof: Workbench/Sessions screenshot regression + feedback-to-recall eval",
+      "last_verification": {
+        "status": "controlled_proof_pass_with_concerns",
+        "timestamp": "2026-05-11",
+        "summary": "Live Product Proof controlled harness passes the five-step chain: SessionEpisode facts/source refs, explicit user feedback writes sourced memory, embedding metadata exists, similar scene admits feedback through vector recall, and next prompt context changes. Concern: no literal live desktop screenshot/model response artifact was captured."
+      },
+      "notes": "Canonical docs: docs/superpowers/research/2026-05-11-agent-closed-loop-practices.md and docs/superpowers/plans/2026-05-11-closed-loop-repair-master-plan.md. Current proof is behavior-harness verified, not full product_verified, because Step 5 was proven by prompt_context admission change before model call rather than live model output. Next proof: capture a real desktop UI/model-output artifact for the same chain."
+    },
+    {
+      "id": "PROMPT-HELP-CANDIDATE-CONTRACT",
+      "title": "Prompt Help Candidate Contract — 每轮输出可读帮助候选",
+      "type": "model_output_validated",
+      "status": "code_complete",
+      "verification_script": "Live proof: observe normal screen and error screen; Workbench must show observation/help/no-action reason, with request_user_attention only when tool call exists.",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-11",
+        "summary": "Prompt now asks for user-readable sections; no-tool-call path shows observation recorded and keeps raw marker in folded debug facts. node --check StatusPanel.js and cargo check pass."
+      },
+      "notes": "Files: model_client.rs, main_loop.rs, StatusPanel.js. This is code-complete but not product-verified until live model output is checked."
+    },
+    {
+      "id": "VECTOR-COGNITION-LOOP",
+      "title": "Vector Cognition Loop — 向量模型作为认知竞争层",
+      "type": "model_output_validated",
+      "status": "in_progress",
+      "verification_script": "Behavior proof: run cognition competition from current scene, verify selected candidates enter prompt context, then verify user feedback changes later recall.",
+      "last_verification": {
+        "status": "code_complete",
+        "timestamp": "2026-05-11",
+        "summary": "RP-VEC3 minimal loop implemented: embed_pending_agent_memories IPC and feedback-triggered backfill embed active agent_memories with the configured FastEmbed provider/model/dimension; hybrid recall now filters by model+dimension. cargo fmt -p cozmio_memory -p cozmio, cargo check -p cozmio_memory, and cargo check -p cozmio pass."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-vector-cognition-loop-design.md. Current truth: main-loop prompt context uses hybrid agent-memory recall; active feedback memories are backfilled through FastEmbed model+dimension metadata, and recall excludes model/dimension mismatches. Full cognition candidate store/competition and live behavior proof remain incomplete."
+    },
+    {
+      "id": "MEMORY-COMPACTION-LOOP",
+      "title": "Memory Compaction Loop — 记忆压缩与运行指南",
+      "type": "model_output_validated",
+      "status": "code_complete",
+      "verification_script": "Behavior proof: create long memory packet, generate compact summary/run guide with source refs, verify next model context uses compacted guide.",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-11",
+        "summary": "RP-MEM-COMPACT automatic execution loop minimal slice implemented: execute_pending_memory_compaction reads latest_run_guide_prompt.md, calls the existing text/consolidation model path, writes run_guide.md plus run_guide.meta.json and compact summary artifact, and main-loop idle scheduling applies pending/new packets. cargo fmt -p cozmio and cargo check -p cozmio pass with existing warnings."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-product-gap-verification-and-design.md. Runtime now prepares compaction prompts from human_context.md size plus feedback/recovery/session facts, then applies pending prompts by saving the model-provided natural-language run guide with source refs. prompt_context still reads %LOCALAPPDATA%/cozmio/memory_compaction/run_guide.md unchanged. Still needs live behavior proof with an available Ollama text model plus UI history/restore."
+    },
+    {
+      "id": "EXECUTOR-SESSION-EXPERIENCE",
+      "title": "Executor Session Experience — 思考/输出/工具/产物工作台",
+      "type": "traditional_software",
+      "status": "code_complete",
+      "verification_script": "Behavior proof: run/ingest executor session and verify UI shows structured lanes for thinking/output/tool/result/artifact with raw JSON collapsed.",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-11",
+        "summary": "Sessions detail now renders deterministic Episode Summary before provider/workbench detail, keeps raw evidence collapsed, and exposes user feedback actions: 有用, 没用, 修正, 转为记忆候选. Feedback source refs prefer episode source_refs. node --check Sessions.js, cargo fmt -p cozmio, and cargo check -p cozmio pass."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-product-gap-verification-and-design.md. Episode digest is deterministic and factual: event counts, stdout/stderr counts, tool counts, error count, last event, result/failure summary, and source_refs. Feedback enters next recall through active AgentMemory rows in prompt_context recall_admission; still needs live screenshot proof and a feedback-to-recall behavior proof."
+    },
+    {
+      "id": "SELF-ITERATION-TRIGGER-REDESIGN",
+      "title": "Self-Iteration Trigger Redesign — 证据触发的自我迭代提案",
+      "type": "model_output_validated",
+      "status": "code_complete",
+      "verification_script": "Behavior proof: repeated factual failure/feedback creates a pending proposal with source refs without pressing manual create button.",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-11",
+        "summary": "ProjectProfile/FactSource abstraction added; evidence-triggered proposal function added; manual create_self_iteration_session remains compatible. cargo check passes."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-product-gap-verification-and-design.md. Still needs caller wiring from feedback/recovery/eval facts."
+    },
+    {
+      "id": "CODEBASE-BOUNDARY-CLEANUP",
+      "title": "Codebase Boundary Cleanup — 产品关键闭环边界模块",
+      "type": "traditional_software",
+      "status": "planned",
+      "verification_script": "Targeted compile/test after extracting cognition, executor event, session episode, compaction, and self-iteration profile/proposal boundaries.",
+      "last_verification": {
+        "status": "not_run",
+        "timestamp": "2026-05-11",
+        "summary": "Gap verified. Multiple product-critical modules exceed 800-2500 lines and mix storage, parsing, prompts, IPC, UI contracts, and domain lifecycle."
+      },
+      "notes": "Do not do broad cleanup first. Extract boundaries only as needed by RP-UI-SESSION, RP-MEM-COMPACT, RP-SI-TRIGGER, and RP-VEC."
+    },
+    {
+      "id": "INTENT-RESONANCE-LAYER",
+      "title": "Intent Resonance Layer — 本地意图共振层",
+      "type": "model_output_validated",
+      "status": "planned",
+      "verification_script": "Behavior proof: build factual ScenePacket, retrieve resonance candidates, generate sourced IntentCandidate, and show it without code-owned user_intent.",
+      "last_verification": {
+        "status": "not_run",
+        "timestamp": "2026-05-11",
+        "summary": "Design created. No implementation yet."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-intent-resonance-layer-design.md. The layer uses local vision facts plus vector resonance across feedback, episodes, daily dream, run guide and executor capabilities. Model/executor output is stored as raw AgentTextArtifact text with provenance; code must not own user_intent/stuck/high_value/task_stage or force semantic fields."
+    },
+    {
+      "id": "DAILY-DREAM-MEMORY-LOOP",
+      "title": "Daily Dream Memory Loop — 每日意图总结与记忆候选",
+      "type": "model_output_validated",
+      "status": "code_complete",
+      "verification_script": "cargo fmt --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio daily_dream -- --test-threads=1 && cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio --test semantic_boundary -- --test-threads=1 && cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-11",
+        "summary": "RP-DD1/RP-DD2 minimal backend slice implemented: DailyDreamPacket/DailyDreamSourceEntry/DailyDreamArtifact/DailyDreamMeta/DailyDreamGenerationResult, sourced packet and natural Markdown prompt writer, raw dream.md and dream.meta.json writer under %LOCALAPPDATA%/cozmio/daily_dream/YYYY-MM-DD, and generate_daily_dream command wired to the existing consolidation text model path. cargo fmt, daily_dream tests, semantic_boundary test, and cargo check pass with existing warnings."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-daily-dream-memory-loop-design.md. Current slice writes packet/prompt/raw Markdown/meta only and keeps lifecycle pending_review. Code collects/sorts/counts/cites executor session and feedback experience facts; the model writes natural-language Markdown. No automatic stable memory write, embedding trigger, run-guide mutation, Intent Resonance, or Executor Memory Suggestion path was added. User review/promote remains later work."
+    },
+    {
+      "id": "EXECUTOR-MEMORY-SUGGESTION-CHANNEL",
+      "title": "Executor Memory Suggestion Channel — 执行端记忆建议通道",
+      "type": "agent_system",
+      "status": "planned",
+      "verification_script": "Behavior proof: executor final output includes optional Cozmio 记忆建议 block, adapter captures raw text with source refs, user accepts it, accepted text writes AgentMemory and embeds.",
+      "last_verification": {
+        "status": "not_run",
+        "timestamp": "2026-05-11",
+        "summary": "Design created. No implementation yet."
+      },
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-executor-memory-suggestion-channel.md. This is a lightweight adapter channel, not a heavy protocol: executor may optionally append Cozmio 记忆建议, adapter captures original text plus source refs, and accepted text enters memory."
+    },
+    {
+      "id": "LIVE-PRODUCT-PROOF",
+      "title": "Live Product Proof — 落地点体验验收",
+      "type": "desktop_ui_runtime",
+      "status": "behavior_verified",
+      "verification_script": "docs/superpowers/plans/2026-05-11-live-product-proof-plan.md",
+      "last_verification": {
+        "status": "controlled_proof_pass_with_concerns",
+        "timestamp": "2026-05-11",
+        "summary": "Controlled proof harness passes all five acceptance steps. Session episode, feedback memory, embedding metadata, vector recall admission, and changed next prompt context are verified by targeted Rust tests and recorded in verification/last_result.json."
+      },
+      "notes": "The proof chain is session episode visible -> user feedback writes sourced memory -> embedding exists -> similar scene recalls it -> next output/proposal changes. Current status is controlled behavior verification, not full desktop product proof, because no live screenshot/model response artifact was captured."
     }
   ]
 }
