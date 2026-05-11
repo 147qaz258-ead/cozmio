@@ -85,8 +85,59 @@ export function updateStatusPanel(panel, state) {
     };
 
     panel.updatePendingVersion = updatePendingVersion;
-    panel.dataset.state = mergedState.agentState || 'Stopped';
-    panel.innerHTML = renderPanel(mergedState);
+    panel.__pendingState = mergedState;
+
+    if (panel.__renderQueued) {
+        return;
+    }
+
+    panel.__renderQueued = true;
+    requestAnimationFrame(() => {
+        panel.__renderQueued = false;
+        const nextState = panel.__pendingState || mergedState;
+        const nextSignature = buildPanelSignature(nextState);
+        if (panel.__lastRenderSignature === nextSignature) {
+            return;
+        }
+
+        panel.__lastRenderSignature = nextSignature;
+        panel.dataset.state = nextState.agentState || 'Stopped';
+        panel.innerHTML = renderPanel(nextState);
+    });
+}
+
+function buildPanelSignature(state) {
+    const relay = state.relayExecution || {};
+    const currentTask = state.currentTask || {};
+    const pending = state.pendingConfirmation || {};
+    const lastJudgment = state.lastJudgment || {};
+    const windowInfo = state.windowInfo || {};
+
+    return JSON.stringify({
+        agentState: state.agentState || 'Stopped',
+        trayState: state.tray_state || '',
+        interval: state.interval || 0,
+        modelName: state.modelName || '',
+        windowTitle: windowInfo.title || '',
+        windowProcess: windowInfo.processName || '',
+        judgment: lastJudgment.judgment || '',
+        statusLabel: lastJudgment.status_label || lastJudgment.statusLabel || '',
+        modelText: lastJudgment.model_text || lastJudgment.modelText || '',
+        systemAction: lastJudgment.system_action || lastJudgment.systemAction || '',
+        pendingTraceId: pending.trace_id || pending.traceId || '',
+        pendingTask: pending.task_text || pending.taskText || '',
+        currentTaskTraceId: currentTask.trace_id || currentTask.traceId || '',
+        currentTaskText: currentTask.task_text || currentTask.taskText || '',
+        relayStatus: relay.relay_status || '',
+        relaySessionId: relay.session_id || '',
+        relayUpdatedAt: relay.updated_at || 0,
+        relayProgressSize: Array.isArray(relay.progress) ? relay.progress.length : 0,
+        relayResultSummary: relay.result_summary || '',
+        relayResultOutput: relay.result_output || '',
+        relayError: relay.error_message || '',
+        updatePendingVersion: state.updatePendingVersion || '',
+        inferenceSource: state.inferenceSource || ''
+    });
 }
 
 function renderPanel(state) {
@@ -134,7 +185,7 @@ function renderPanel(state) {
         <div class="module-card">
             <div class="module-header">
                 <span class="module-name">最近模型输出</span>
-                <span class="module-tag">${escapeHtml(state.lastJudgment?.judgment || '-')}</span>
+                <span class="module-tag">${escapeHtml(modelOutputTag(state.lastJudgment))}</span>
             </div>
             ${renderLastJudgment(state.lastJudgment, state.windowInfo)}
         </div>
@@ -407,21 +458,27 @@ function renderLastJudgment(lastJudgment, windowInfo) {
         `;
     }
 
-    const pc = lastJudgment.process_context;
-
     const modelText = lastJudgment.model_text || lastJudgment.next_step || '-';
-    const confidenceScore = lastJudgment.confidence_score ?? lastJudgment.confidence;
+    const statusLabel = lastJudgment.status_label || lastJudgment.statusLabel || '-';
+    const systemAction = lastJudgment.system_action || lastJudgment.systemAction || '-';
+    const pc = lastJudgment.process_context;
+    const sections = parseObservationSections(modelText, systemAction);
 
     return `
-        <div class="task-text-block">${escapeHtml(modelText)}</div>
+        <div class="monitor-stack model-observation-block">
+            ${renderObservationSection('看到什么', sections.observation)}
+            ${renderObservationSection('可能能帮什么', sections.candidateHelp)}
+            ${renderObservationSection('为什么现在不行动', sections.abstainReason)}
+            ${renderObservationSection('如果要行动，需要用户确认什么', sections.actionRequest)}
+        </div>
         <div class="monitor-grid">
             <div class="monitor-cell">
-                <div class="monitor-label">模型原始标记</div>
-                <div class="monitor-value">${escapeHtml(lastJudgment.judgment || '-')}</div>
+                <div class="monitor-label">当前状态</div>
+                <div class="monitor-value">${escapeHtml(statusLabel)}</div>
             </div>
             <div class="monitor-cell">
-                <div class="monitor-label">置信值</div>
-                <div class="monitor-value">${confidenceScore != null ? Number(confidenceScore).toFixed(2) : '-'}</div>
+                <div class="monitor-label">系统动作</div>
+                <div class="monitor-value">${escapeHtml(systemAction)}</div>
             </div>
             ${pc ? `
             <div class="monitor-cell">
@@ -442,7 +499,93 @@ function renderLastJudgment(lastJudgment, windowInfo) {
             </div>
             ` : ''}
         </div>
+        <details class="raw-detail">
+            <summary>事实与调试标记</summary>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">原始工具标记</div>
+                    <div class="monitor-value">${escapeHtml(lastJudgment.judgment || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">原始模型输出</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(lastJudgment.grounds || '-')}</div>
+                </div>
+            </div>
+        </details>
     `;
+}
+
+function modelOutputTag(lastJudgment) {
+    if (!lastJudgment) return '-';
+    return lastJudgment.status_label || lastJudgment.statusLabel || '已记录观察';
+}
+
+function renderObservationSection(label, value) {
+    return `
+        <div class="monitor-cell">
+            <div class="monitor-label">${escapeHtml(label)}</div>
+            <div class="monitor-value monitor-break">${escapeHtml(value || '-')}</div>
+        </div>
+    `;
+}
+
+function parseObservationSections(text, systemAction) {
+    const labels = [
+        ['observation', '看到什么'],
+        ['candidateHelp', '可能能帮什么'],
+        ['abstainReason', '为什么现在不行动'],
+        ['actionRequest', '如果要行动，需要用户确认什么']
+    ];
+    const sections = {
+        observation: '',
+        candidateHelp: '',
+        abstainReason: '',
+        actionRequest: ''
+    };
+    let currentKey = null;
+    const fallbackLines = [];
+
+    String(text || '').split(/\r?\n/).forEach((line) => {
+        const trimmed = line.trim();
+        const matched = labels.find(([, label]) => (
+            trimmed.startsWith(`${label}：`) || trimmed.startsWith(`${label}:`)
+        ));
+
+        if (matched) {
+            currentKey = matched[0];
+            const label = matched[1];
+            sections[currentKey] = trimmed
+                .slice(label.length)
+                .replace(/^[：:]\s*/, '')
+                .trim();
+            return;
+        }
+
+        if (currentKey) {
+            sections[currentKey] = [sections[currentKey], trimmed]
+                .filter(Boolean)
+                .join('\n');
+        } else if (trimmed) {
+            fallbackLines.push(trimmed);
+        }
+    });
+
+    if (!sections.observation) {
+        sections.observation = fallbackLines.join('\n') || '暂无可显示观察';
+    }
+    if (!sections.candidateHelp) {
+        sections.candidateHelp = '暂无明确可帮助动作';
+    }
+    if (!sections.abstainReason) {
+        sections.abstainReason = systemAction === 'awaiting-confirmation'
+            ? '已请求用户确认'
+            : '观察已记录，未请求确认';
+    }
+    if (!sections.actionRequest) {
+        sections.actionRequest = '暂无需要确认的动作';
+    }
+
+    return sections;
 }
 
 function currentTaskStateLabel(currentTask, relayExecution) {

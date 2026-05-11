@@ -38,6 +38,9 @@ const STATUS_PRIORITY = {
 };
 
 let currentState = {};
+let pendingState = null;
+let renderQueued = false;
+let lastRenderSignature = '';
 
 async function handleAction(action) {
   try {
@@ -128,8 +131,25 @@ function agentVisualState(state, presence) {
 
 function renderMiniWorkstation(state) {
   currentState = state || {};
+  pendingState = currentState;
   const root = document.getElementById('mini-workstation');
   if (!root) return;
+
+  if (renderQueued) return;
+
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    const nextState = pendingState || currentState || {};
+    const nextSignature = buildMiniWorkstationSignature(nextState);
+    if (lastRenderSignature === nextSignature) return;
+    lastRenderSignature = nextSignature;
+    renderMiniWorkstationNow(root, nextState);
+  });
+}
+
+function renderMiniWorkstationNow(root, state) {
+  currentState = state || {};
 
   const presence = buildExecutionPresence(currentState);
   const primary = pickPrimaryTarget(presence);
@@ -163,6 +183,27 @@ function renderMiniWorkstation(state) {
 
   root.querySelectorAll('[data-action]').forEach((button) => {
     button.addEventListener('click', () => handleAction(button.dataset.action));
+  });
+}
+
+function buildMiniWorkstationSignature(state) {
+  const relay = state.relay_execution || state.relayExecution || {};
+  const currentTask = state.current_task || state.currentTask || {};
+  const pending = state.pending_confirmation || state.pendingConfirmation || {};
+  const windowInfo = state.current_window || state.windowInfo || {};
+  return JSON.stringify({
+    runningState: state.running_state || state.agentState || 'Stopped',
+    trayState: state.tray_state || '',
+    relayStatus: relay.relay_status || '',
+    relaySessionId: relay.session_id || '',
+    relayUpdatedAt: relay.updated_at || 0,
+    relayError: relay.error_message || '',
+    relayResultSummary: relay.result_summary || '',
+    currentTask: currentTask.task_text || currentTask.taskText || '',
+    pendingTask: pending.task_text || pending.taskText || '',
+    pendingTraceId: pending.trace_id || pending.traceId || '',
+    windowTitle: windowInfo.title || '',
+    inferenceSource: state.inference_source || state.inferenceSource || ''
   });
 }
 

@@ -240,7 +240,13 @@ function bindWindowControls(el) {
  * the floating dot's color at all times.
  */
 async function initHeaderDotState() {
+    let pendingStatus = null;
+    let renderQueued = false;
+    let lastAppliedStatus = null;
+
     function applyDot(overallStatus) {
+        if (lastAppliedStatus === overallStatus) return;
+        lastAppliedStatus = overallStatus;
         const dot = document.getElementById('header-state-dot');
         const label = document.getElementById('header-state-label');
         if (!dot) return;
@@ -249,17 +255,27 @@ async function initHeaderDotState() {
         if (label) label.textContent = presenceStatusLabel(overallStatus);
     }
 
+    function queueApply(overallStatus) {
+        pendingStatus = overallStatus;
+        if (renderQueued) return;
+        renderQueued = true;
+        requestAnimationFrame(() => {
+            renderQueued = false;
+            applyDot(pendingStatus);
+        });
+    }
+
     // Listen for state updates and update dot
     await listen('state-update', (event) => {
         const presence = buildExecutionPresence(event.payload || {});
-        applyDot(presence.overall_status);
+        queueApply(presence.overall_status);
     });
 
     // Fetch initial state
     try {
         const initialState = await invoke('get_ui_state');
         const presence = buildExecutionPresence(initialState || {});
-        applyDot(presence.overall_status);
+        queueApply(presence.overall_status);
     } catch (err) {
         console.error('[App] Failed to sync header dot state:', err);
     }

@@ -1,39 +1,41 @@
+import Image from "next/image";
 import { CheckCircle2, Download, Lock, Monitor, Shield, Sparkles, Zap } from "lucide-react";
 import { siteConfig } from "@/lib/site-config";
 import { CozBadge, CozButton, CozCard, CozIconOrb, CozSection } from "./Primitives";
 import { CtaBand, DesktopHeroPanel, DesktopPanel, ExecutorStrip, FlowRail } from "./VisualPanels";
 import { CozPageShell } from "./Shell";
+import { StageHero } from "./StageHero";
 
 export function DesktopPage() {
   return (
     <CozPageShell>
-      <CozSection className="grid items-center gap-12 pt-16 lg:grid-cols-[.95fr_1.05fr]">
-        <div className="z-10">
-          <CozBadge className="mb-8"><Monitor className="h-4 w-4" />DESKTOP NODE</CozBadge>
-          <h1 className="text-[52px] font-black leading-[1.08] tracking-tight md:text-[72px]">
-            把你的电脑，<br />变成 Agent 网络里的<br />本地节点。
-          </h1>
-          <p className="mt-8 max-w-[580px] text-lg font-medium leading-[1.8] text-[#625b54]">越用，系统越理解你。Cozmio Desktop Node 在本地执行任务、沉淀长期记忆、理解真实项目上下文，并安全地连接你的执行端。你的电脑不只是工具，而是 Agent 网络中的信任节点。</p>
-          
-          <div className="mt-10 flex flex-wrap gap-4">
-            {[
-              ["数据本地优先", Shield],
-              ["端到端加密", Lock],
-              ["你完全掌控", Sparkles],
-            ].map(([item, Icon]) => (
-              <CozBadge key={item as string} className="bg-white/60">
-                <Icon className="h-4 w-4" />{item as string}
-              </CozBadge>
-            ))}
-          </div>
-
-          <div className="mt-12 flex flex-wrap gap-5">
-            <CozButton href={siteConfig.downloads.windows} className="h-14 px-8 text-base">下载 Desktop App<Download className="ml-2 h-5 w-5" /></CozButton>
-            <CozButton href="/request" variant="light" className="h-14 px-8 text-base">申请内测</CozButton>
-          </div>
-        </div>
-        <DesktopHeroPanel />
-      </CozSection>
+      <StageHero
+        eyebrow={
+          <CozBadge className="border-white bg-white shadow-sm">
+            <Monitor className="h-4 w-4" />DESKTOP NODE
+          </CozBadge>
+        }
+        title={<>把你的电脑，<br />变成 Agent 网络里的<br />本地节点。</>}
+        body="越用，系统越理解你。Cozmio Desktop Node 在本地执行任务、沉淀长期记忆、理解真实项目上下文，并安全地连接你的执行端。你的电脑不只是工具，而是 Agent 网络中的信任节点。"
+        visualSrc="/images/cozmio/ig_03a34e5c8dcc31dc0169f7275797a8819bb74e18f81c14f3c9.png"
+        visualAlt="Cozmio Desktop Node Dashboard"
+        visualClassName="object-right scale-[1.1] translate-x-4 translate-y-4"
+        pills={[
+          ["数据本地优先", Shield],
+          ["端到端加密", Lock],
+          ["你完全掌控", Sparkles],
+        ].map(([item, Icon]) => (
+          <CozBadge key={item as string} className="border-white/40 bg-white/60 py-2.5 px-5 text-[13px]">
+            <Icon className="h-4 w-4" />{item as string}
+          </CozBadge>
+        ))}
+        actions={(
+          <>
+            <CozButton href={siteConfig.downloads.windows} className="h-16 px-10 text-lg shadow-[0_20px_40px_rgba(0,0,0,0.1)]">下载 Desktop App<Download className="ml-3 h-6 w-6" /></CozButton>
+            <CozButton href="/request" variant="light" className="h-16 px-10 text-lg border-white/80 bg-white/20">申请内测</CozButton>
+          </>
+        )}
+      />
 
       <CozSection className="mt-12 grid gap-6 md:grid-cols-3">
         {[

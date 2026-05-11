@@ -32,16 +32,32 @@ export function DesktopPanel({ className = "" }: { className?: string }) {
 
 export function DesktopHeroPanel({ className = "" }: { className?: string }) {
   return (
-    <div className={`relative pt-12 ${className}`}>
-      <div className="absolute left-1/2 top-1/2 h-[600px] w-[800px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(245,181,68,0.15),transparent_70%)] blur-3xl" />
-      <Image 
-        src={cozmioAssets.desktopHero} 
-        alt="Cozmio Desktop Node Dashboard" 
-        width={1080} 
-        height={720} 
-        priority 
-        className="relative z-10 w-full drop-shadow-[0_42px_84px_rgba(30,27,21,0.22)]"
-      />
+    <div className={`relative flex items-center justify-center ${className}`}>
+      {/* Subtle Glows */}
+      <div className="absolute left-1/2 top-1/2 h-[600px] w-[800px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(245,181,68,0.12),transparent_70%)] blur-[80px]" />
+      
+      {/* Main Visual: SHARP and INTEGRATED */}
+      <div className="relative z-10 w-full overflow-visible">
+        <Image 
+          src={cozmioAssets.desktopHero} 
+          alt="Cozmio Desktop Node Dashboard" 
+          width={1400} 
+          height={900} 
+          priority 
+          className="relative h-auto w-full max-w-none drop-shadow-[0_48px_96px_rgba(30,27,21,0.22)]"
+        />
+      </div>
+
+      {/* Depth Layer: Small UI card (matching the design's bottom-right feel) */}
+      <div className="absolute -bottom-[5%] right-[10%] z-20 scale-90 opacity-90 md:block">
+        <div className="coz-glass flex items-center gap-4 rounded-3xl p-5 shadow-2xl backdrop-blur-2xl">
+          <div className="h-12 w-12 rounded-2xl bg-green-500/10 p-3"><Shield className="h-6 w-6 text-green-600" /></div>
+          <div>
+            <div className="text-sm font-bold text-[#111]">All Secure</div>
+            <div className="text-[11px] text-[#776f66]">Node encrypted</div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

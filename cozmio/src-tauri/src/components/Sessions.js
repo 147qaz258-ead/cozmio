@@ -99,6 +99,9 @@ export function createSessions() {
             const id = event.target.closest('[data-decision-id]')?.dataset.decisionId;
             if (id) await dismissDecision(panel, id);
         }
+        if (action === 'session-feedback') {
+            await recordSessionFeedback(panel, event.target.closest('[data-session-feedback]'));
+        }
     });
 
     return panel;
@@ -239,8 +242,11 @@ async function showSessionDetail(panel, sessionId) {
         const adapter = getAdapter(panel, session.executor_id);
         const eventResult = await loadExecutorEvents(sessionId, data);
         const events = eventResult.events;
+        const episode = normalizeSessionEpisode(data.session_episode, session, events);
+        const workbench = buildSessionWorkbench(events, eventResult);
 
         detail.innerHTML = `
+            ${renderEpisodeSummary(episode)}
             <div class="module-card">
                 <div class="module-header">
                     <span class="module-name">会话详情</span>
@@ -266,14 +272,8 @@ async function showSessionDetail(panel, sessionId) {
                 </div>
             </div>
             ${renderProviderSummary(adapter, session)}
-            <div class="module-card">
-                <div class="module-header">
-                    <span class="module-name">统一事件轨迹</span>
-                    <span class="module-tag">${escapeHtml(eventResult.sourceLabel)}</span>
-                </div>
-                ${renderTimeline(events, eventResult)}
-            </div>
-            ${renderProviderDetail(adapter, events)}
+            ${renderSessionFeedbackPanel(session, events, episode)}
+            ${renderSessionWorkbench(workbench, eventResult)}
         `;
     } catch (err) {
         detail.innerHTML = `<div class="empty-state">会话详情读取失败：${escapeHtml(String(err))}</div>`;
@@ -346,6 +346,298 @@ function renderProviderSummary(adapter, session) {
             </div>
         </div>
     `;
+}
+
+function renderEpisodeSummary(episode) {
+    const sourceRefs = Array.isArray(episode?.source_refs) ? episode.source_refs : [];
+    return `
+        <div class="module-card session-episode-summary">
+            <div class="module-header">
+                <span class="module-name">Episode Summary</span>
+                <span class="module-tag">${escapeHtml(sourceRefs.length)} source refs</span>
+            </div>
+            <div class="episode-title">${escapeHtml(episode.title || '未命名 episode')}</div>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">执行端</div>
+                    <div class="monitor-value">${escapeHtml(episode.provider || episode.executor_id || '未知')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">原生会话</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(episode.provider_session_id || '未知/不可用')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">更新时间</div>
+                    <div class="monitor-value">${escapeHtml(formatTime(episode.updated_at))}</div>
+                </div>
+            </div>
+            <div class="episode-summary-grid">
+                <div>
+                    <div class="monitor-label">Evidence</div>
+                    <div class="task-text-block">${escapeHtml(episode.evidence_summary || '暂无 episode evidence summary。')}</div>
+                </div>
+                <div>
+                    <div class="monitor-label">Actions</div>
+                    <div class="task-text-block">${escapeHtml(episode.actions_summary || '暂无 episode actions summary。')}</div>
+                </div>
+                ${episode.result_summary ? `
+                    <div>
+                        <div class="monitor-label">Result</div>
+                        <div class="task-text-block">${escapeHtml(episode.result_summary)}</div>
+                    </div>
+                ` : ''}
+                ${episode.failure_summary ? `
+                    <div>
+                        <div class="monitor-label">Failure</div>
+                        <div class="task-text-block">${escapeHtml(episode.failure_summary)}</div>
+                    </div>
+                ` : ''}
+            </div>
+            <details class="raw-evidence">
+                <summary>Episode source refs · ${escapeHtml(sourceRefs.length)} 条</summary>
+                <div class="raw-evidence-list">
+                    ${sourceRefs.length === 0 ? '<div class="empty-state">暂无 source refs。</div>' : sourceRefs.map((sourceRef) => `
+                        <div class="raw-evidence-row monitor-break">${escapeHtml(sourceRef)}</div>
+                    `).join('')}
+                </div>
+            </details>
+        </div>
+    `;
+}
+
+function renderSessionFeedbackPanel(session, events, episode = null) {
+    const sourceRefs = buildSessionSourceRefs(session, events, episode);
+    const sourceRefsJson = escapeHtml(JSON.stringify(sourceRefs));
+    const sessionId = escapeHtml(session.cozmio_session_id || '');
+    const traceId = escapeHtml(session.trace_id || '');
+    return `
+        <div class="module-card session-feedback-panel">
+            <div class="module-header">
+                <span class="module-name">反馈和修正</span>
+                <span class="module-tag">${escapeHtml(sourceRefs.length)} source refs</span>
+            </div>
+            <div class="module-actions session-feedback-actions">
+                <button class="btn btn-secondary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="useful" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">有用</button>
+                <button class="btn btn-secondary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="not_useful" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">没用</button>
+                <button class="btn btn-secondary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="correction" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">修正</button>
+                <button class="btn btn-primary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="memory_candidate" data-memory-candidate="true" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">转为记忆候选</button>
+            </div>
+            <div class="technical-value">写入来源：episode source refs / session_id / trace_id / executor events / raw refs。</div>
+        </div>
+    `;
+}
+
+function buildSessionSourceRefs(session, events, episode = null) {
+    const refs = [];
+    (episode?.source_refs || []).forEach((sourceRef) => refs.push(sourceRef));
+    if (episode?.session_id) refs.push(`episode:${episode.session_id}`);
+    if (session?.cozmio_session_id) refs.push(`session:${session.cozmio_session_id}`);
+    if (session?.trace_id) refs.push(`trace:${session.trace_id}`);
+    (events || []).slice(0, 12).forEach((event) => {
+        if (event.event_id) refs.push(`executor_event:${event.event_id}`);
+        if (event.raw_ref?.locator) refs.push(`${event.raw_ref.source_type || 'raw'}:${event.raw_ref.locator}`);
+    });
+    return Array.from(new Set(refs.filter(Boolean)));
+}
+
+async function recordSessionFeedback(panel, button) {
+    if (!button) return;
+    const feedbackKind = button.dataset.feedbackKind || '';
+    const sessionId = button.dataset.sessionId || '';
+    const traceId = button.dataset.traceId || null;
+    const memoryCandidate = button.dataset.memoryCandidate === 'true' || feedbackKind === 'memory_candidate';
+    let feedbackText = '';
+    if (feedbackKind === 'correction') {
+        const value = window.prompt('写下这次会话应该如何修正：', '');
+        if (value === null) return;
+        feedbackText = value;
+    } else if (feedbackKind === 'not_useful') {
+        const value = window.prompt('可选：为什么没用？', '');
+        if (value === null) return;
+        feedbackText = value;
+    } else if (memoryCandidate) {
+        const value = window.prompt('写下要进入记忆候选的原文：', '');
+        if (value === null) return;
+        feedbackText = value;
+    }
+
+    let sourceRefs = [];
+    try {
+        sourceRefs = JSON.parse(button.dataset.sourceRefs || '[]');
+    } catch (_) {
+        sourceRefs = [];
+    }
+
+    button.disabled = true;
+    try {
+        const result = await invoke('record_session_feedback', {
+            sessionId,
+            traceId,
+            feedbackKind,
+            feedbackText: feedbackText || null,
+            sourceRefs,
+            memoryCandidate
+        });
+        const suffix = result?.recorded
+            ? `memory_id=${result.memory_id || 'none'}`
+            : 'memory flywheel disabled';
+        window.alert(`已记录会话反馈：${suffix}`);
+    } catch (err) {
+        window.alert(`记录会话反馈失败：${String(err)}`);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function buildSessionWorkbench(events, eventResult) {
+    const lanes = {
+        thinking: [],
+        assistant: [],
+        tools: [],
+        artifacts: [],
+        recovery: []
+    };
+
+    const rawEvidence = [];
+    events.forEach((event) => {
+        const lane = classifyWorkbenchLane(event);
+        lanes[lane].push(event);
+        if (event.raw_ref || isRawJsonLike(event.body)) {
+            rawEvidence.push(event);
+        }
+    });
+
+    return {
+        lanes,
+        rawEvidence,
+        sourceLabel: eventResult.sourceLabel,
+        unavailableReason: eventResult.unavailableReason
+    };
+}
+
+function classifyWorkbenchLane(event) {
+    const signature = `${event.kind || ''} ${event.title || ''}`.toLowerCase();
+    if (matchesAny(signature, ['thinking', 'thought', 'reasoning'])) return 'thinking';
+    if (matchesAny(signature, ['assistant_output', 'assistant_message', 'assistant', 'message', 'response'])) return 'assistant';
+    if (matchesAny(signature, ['file_changed', 'artifact', 'screenshot', 'link', 'diff', 'patch'])) return 'artifacts';
+    if (matchesAny(signature, ['permission', 'denied', 'error', 'failed', 'failure', 'recovery', 'retry', 'compact'])) return 'recovery';
+    if (matchesAny(signature, ['tool', 'command', 'stdout', 'stderr', 'verification'])) return 'tools';
+    return 'assistant';
+}
+
+function matchesAny(text, needles) {
+    return needles.some((needle) => text.includes(needle));
+}
+
+function renderSessionWorkbench(workbench, eventResult) {
+    if (workbench.unavailableReason) {
+        return `
+            <div class="module-card session-workbench">
+                <div class="module-header">
+                    <span class="module-name">执行工作台</span>
+                    <span class="module-tag">${escapeHtml(eventResult.sourceLabel)}</span>
+                </div>
+                <div class="empty-state">${escapeHtml(workbench.unavailableReason)}。不会用某个执行端的私有字段伪造通用工作台。</div>
+            </div>
+        `;
+    }
+
+    return `
+        <div class="module-card session-workbench">
+            <div class="module-header">
+                <span class="module-name">执行工作台</span>
+                <span class="module-tag">${escapeHtml(workbench.sourceLabel)}</span>
+            </div>
+            <div class="workbench-lanes">
+                ${renderWorkbenchLane('思考', workbench.lanes.thinking, '未提供思考流')}
+                ${renderWorkbenchLane('助手输出', workbench.lanes.assistant, '暂无助手输出')}
+                ${renderWorkbenchLane('工具调用 / 结果', workbench.lanes.tools, '暂无工具调用或结果')}
+                ${renderWorkbenchLane('产物 / 文件', workbench.lanes.artifacts, '暂无产物或文件变更')}
+                ${renderWorkbenchLane('权限 / 错误 / 恢复', workbench.lanes.recovery, '暂无权限、错误或恢复事件')}
+            </div>
+            ${renderRawEvidence(workbench.rawEvidence)}
+        </div>
+    `;
+}
+
+function renderWorkbenchLane(title, events, emptyText) {
+    const body = events.length === 0
+        ? `<div class="workbench-empty">${escapeHtml(emptyText)}</div>`
+        : events.map(renderWorkbenchEvent).join('');
+
+    return `
+        <section class="workbench-lane">
+            <div class="workbench-lane-title">${escapeHtml(title)}</div>
+            <div class="workbench-event-list">${body}</div>
+        </section>
+    `;
+}
+
+function renderWorkbenchEvent(event) {
+    return `
+        <article class="workbench-event severity-${escapeHtml(event.severity || 'info')}">
+            <div class="workbench-event-head">
+                <span class="level-tag">${escapeHtml(eventKindLabel(event.kind))}</span>
+                <span class="technical-value">${escapeHtml(formatTime(event.timestamp))}</span>
+            </div>
+            <div class="workbench-event-title">${escapeHtml(event.title || eventKindLabel(event.kind))}</div>
+            <div class="workbench-event-body">${escapeHtml(readableEventBody(event))}</div>
+        </article>
+    `;
+}
+
+function readableEventBody(event) {
+    const body = String(event.body || '').trim();
+    if (!body) return '-';
+    if (isRawJsonLike(body)) return '原始 JSON 已折叠到原始证据。';
+    return body;
+}
+
+function renderRawEvidence(events) {
+    if (events.length === 0) {
+        return `
+            <details class="raw-evidence">
+                <summary>原始证据</summary>
+                <div class="empty-state">暂无原始 JSON 或来源引用。</div>
+            </details>
+        `;
+    }
+
+    return `
+        <details class="raw-evidence">
+            <summary>原始证据 · ${escapeHtml(events.length)} 条</summary>
+            <div class="raw-evidence-list">
+                ${events.map(renderRawEvidenceEvent).join('')}
+            </div>
+        </details>
+    `;
+}
+
+function renderRawEvidenceEvent(event) {
+    const rawRef = event.raw_ref || {};
+    return `
+        <div class="raw-evidence-row">
+            <div class="raw-evidence-meta">
+                <span class="technical-value">${escapeHtml(formatTime(event.timestamp))}</span>
+                <span class="level-tag">${escapeHtml(eventKindLabel(event.kind))}</span>
+                <span>${escapeHtml(rawRef.source_type || 'raw')}</span>
+            </div>
+            ${rawRef.locator ? `<div class="monitor-break">${escapeHtml(rawRef.locator)}</div>` : ''}
+            ${event.body ? `<pre class="raw-evidence-pre">${escapeHtml(event.body)}</pre>` : ''}
+        </div>
+    `;
+}
+
+function isRawJsonLike(value) {
+    const text = String(value || '').trim();
+    if (!text) return false;
+    if (!(text.startsWith('{') || text.startsWith('['))) return false;
+    try {
+        JSON.parse(text);
+        return true;
+    } catch (_) {
+        return false;
+    }
 }
 
 function renderTimeline(events, eventResult) {
@@ -756,6 +1048,40 @@ function normalizeSession(rawSession, fallbackId = '') {
     };
 }
 
+function normalizeSessionEpisode(rawEpisode, session, events) {
+    const fallbackRefs = buildSessionSourceRefs(session, events, null);
+    if (!rawEpisode) {
+        return {
+            session_id: session?.cozmio_session_id || '',
+            cozmio_session_id: session?.cozmio_session_id || '',
+            executor_id: session?.executor_id || 'unknown',
+            provider: session?.executor_id || 'unknown',
+            provider_session_id: session?.provider_session_id || '',
+            title: session?.task_summary || '未命名 episode',
+            evidence_summary: `本地详情返回了 ${Array.isArray(events) ? events.length : 0} 条 executor events；episode IPC 字段不可用。`,
+            actions_summary: '尚未收到后端 episode digest；界面仍保留结构化 lanes 和折叠 raw evidence。',
+            result_summary: null,
+            failure_summary: null,
+            source_refs: fallbackRefs,
+            updated_at: session?.updated_at || session?.started_at || 0
+        };
+    }
+    return {
+        session_id: rawEpisode.session_id || rawEpisode.cozmio_session_id || session?.cozmio_session_id || '',
+        cozmio_session_id: rawEpisode.cozmio_session_id || rawEpisode.session_id || session?.cozmio_session_id || '',
+        executor_id: rawEpisode.executor_id || session?.executor_id || 'unknown',
+        provider: rawEpisode.provider || rawEpisode.executor_id || session?.executor_id || 'unknown',
+        provider_session_id: rawEpisode.provider_session_id || session?.provider_session_id || '',
+        title: rawEpisode.title || session?.task_summary || '未命名 episode',
+        evidence_summary: rawEpisode.evidence_summary || '',
+        actions_summary: rawEpisode.actions_summary || '',
+        result_summary: rawEpisode.result_summary || null,
+        failure_summary: rawEpisode.failure_summary || null,
+        source_refs: Array.isArray(rawEpisode.source_refs) ? rawEpisode.source_refs : fallbackRefs,
+        updated_at: rawEpisode.updated_at || session?.updated_at || session?.started_at || 0
+    };
+}
+
 function normalizeExecutorEvent(event) {
     return {
         event_id: event?.event_id || '',
@@ -860,17 +1186,28 @@ function eventKindLabel(kind) {
     const labels = {
         session_started: '会话开始',
         session_ended: '会话结束',
+        thinking_started: '思考开始',
+        thinking_delta: '思考更新',
+        thinking_completed: '思考完成',
+        assistant_output: '助手输出',
         assistant_message: '助手消息',
         tool_call: '工具调用',
+        tool_call_started: '工具开始',
+        tool_call_output: '工具输出',
+        tool_call_completed: '工具完成',
         tool_result: '工具结果',
         stdout: '标准输出',
         stderr: '错误输出',
+        command_stdout: '命令输出',
+        command_stderr: '命令错误',
         file_changed: '文件变更',
         permission_requested: '请求权限',
         permission_denied: '权限拒绝',
         artifact_created: '产物创建',
         verification_started: '开始验证',
         verification_result: '验证结果',
+        compact_started: '压缩开始',
+        compact_completed: '压缩完成',
         error: '错误'
     };
     return labels[kind] || kind || '事件';

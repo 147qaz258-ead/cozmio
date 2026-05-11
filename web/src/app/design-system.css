@@ -9,9 +9,9 @@
   
   .coz-page {
     isolation: isolate;
-    background: radial-gradient(circle at 76% 8%, #ffdfa938, #0000 28%),
-                radial-gradient(circle at 18% 34%, #ffffffb8, #0000 24%),
-                linear-gradient(#f8f5ef 0%, #f4efe8 100%);
+    background: radial-gradient(circle at 76% 8%, #ffffff, #0000 45%),
+                radial-gradient(circle at 18% 34%, #ffffff, #0000 40%),
+                linear-gradient(#fdfbf7 0%, #fcf9f4 100%);
     position: relative;
     overflow-x: hidden;
   }
@@ -51,19 +51,19 @@
 
   /* --- Glassmorphism & Cards --- */
   .coz-glass {
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
-    background: #ffffffc7;
-    border: 1px solid #1a161214;
-    box-shadow: 0 16px 46px #2c221612, inset 0 1px #ffffffd1;
+    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
+    background: #ffffffd1;
+    border: 1px solid #1a16121a;
+    box-shadow: 0 16px 48px #2c221614, inset 0 1px #ffffff;
   }
 
   .coz-card {
     background: #ffffffbd;
     border: 1px solid #1a161214;
-    border-radius: 18px;
-    box-shadow: 0 18px 48px #2c22160f;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    border-radius: 20px;
+    box-shadow: 0 18px 52px #2c22160f;
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease;
   }
 
   .coz-card:hover {
@@ -138,11 +138,17 @@
 
   .coz-stage-hero {
     isolation: isolate;
-    background: 0 0;
-    border-radius: 22px;
-    min-height: 650px;
+    background: linear-gradient(135deg, #ffffff 0%, #fdfbf7 100%);
+    border: 1px solid #ffffff;
+    border-radius: 42px;
+    min-height: 740px;
     position: relative;
     overflow: hidden;
+    box-shadow: 0 42px 100px #2c221612, 
+                inset 0 1px 0 #ffffff,
+                0 0 0 1px #1a161205;
+    display: flex;
+    align-items: center;
   }
 
   .coz-stage-hero:before, .coz-stage-hero:after {
@@ -160,8 +166,8 @@
 
   .coz-stage-hero:after {
     z-index: 3;
-    background: linear-gradient(90deg, #f8f5effa 0%, #f8f5efeb 20%, #f8f5ef80 37%, #f8f5ef1a 55%, #0000 74%),
-                linear-gradient(#f8f5ef3d 0%, #0000 24%, #f8f5ef1a 100%);
+    background: linear-gradient(90deg, #fdfbf7f0 0%, #fdfbf7e0 25%, #fdfbf780 45%, #0000 70%),
+                linear-gradient(rgba(253, 251, 247, 0.2) 0%, #0000 30%);
     inset: 0;
   }
 
@@ -187,9 +193,9 @@
   }
 
   .coz-stage-copy {
-    z-index: 4;
-    max-width: 660px;
-    padding: 104px 0 70px 28px;
+    z-index: 10;
+    max-width: 680px;
+    padding: 80px 0 80px 60px;
     position: relative;
   }
 

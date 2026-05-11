@@ -8,6 +8,9 @@ const { listen } = window.__TAURI__.event;
 
 let currentState = null;
 let unlistenFn = null;
+let pendingState = null;
+let renderQueued = false;
+let lastRenderSignature = '';
 
 // State color mapping from backend state to UI color name
 const STATE_COLORS = {
@@ -103,8 +106,25 @@ async function handleMiniAction(action) {
 
 function renderMiniPanel(state) {
   currentState = state;
+  pendingState = state;
   const panel = document.getElementById('mini-panel');
   if (!panel) return;
+
+  if (renderQueued) return;
+
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    const nextState = pendingState || currentState || {};
+    const nextSignature = buildMiniPanelSignature(nextState);
+    if (lastRenderSignature === nextSignature) return;
+    lastRenderSignature = nextSignature;
+    renderMiniPanelNow(panel, nextState);
+  });
+}
+
+function renderMiniPanelNow(panel, state) {
+  currentState = state;
 
   const miniState = computeMiniState(state);
   const color = STATE_COLORS[miniState] || '#636366';
@@ -170,6 +190,28 @@ function renderMiniPanel(state) {
       const action = btn.dataset.action;
       handleMiniAction(action);
     });
+  });
+}
+
+function buildMiniPanelSignature(state) {
+  const relay = state.relay_execution || {};
+  const currentTask = state.current_task || {};
+  const pending = state.pending_confirmation || {};
+  const windowInfo = state.current_window || {};
+  return JSON.stringify({
+    runningState: state.running_state || 'Stopped',
+    trayState: state.tray_state || '',
+    relayStatus: relay.relay_status || '',
+    relaySessionId: relay.session_id || '',
+    relayUpdatedAt: relay.updated_at || 0,
+    relayResultSummary: relay.result_summary || '',
+    relayError: relay.error_message || '',
+    progressSize: Array.isArray(relay.progress) ? relay.progress.length : 0,
+    currentTask: currentTask.task_text || '',
+    pendingTask: pending.task_text || '',
+    pendingTraceId: pending.trace_id || '',
+    windowTitle: windowInfo.title || '',
+    modelName: state.model_name || ''
   });
 }
 

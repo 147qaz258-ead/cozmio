@@ -1111,6 +1111,129 @@ body {
     grid-template-columns: minmax(70px, auto) minmax(120px, auto) 1fr;
 }
 
+.session-workbench {
+    background: #fffef9;
+}
+
+.workbench-lanes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.workbench-lane {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #e8e0d0;
+    border-radius: 6px;
+    background: #fffdf8;
+}
+
+.workbench-lane-title {
+    margin-bottom: 10px;
+    color: #4a3a25;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.workbench-event-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.workbench-event {
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid #eee6d8;
+    border-radius: 4px;
+    background: #ffffff;
+}
+
+.workbench-event-head,
+.raw-evidence-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.workbench-event-head {
+    margin-bottom: 6px;
+    justify-content: space-between;
+}
+
+.workbench-event-title {
+    color: #4a3a25;
+    font-weight: 700;
+    word-break: break-word;
+}
+
+.workbench-event-body {
+    margin-top: 5px;
+    color: #5a5040;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.workbench-empty {
+    padding: 12px;
+    border: 1px dashed #e4d7c5;
+    border-radius: 4px;
+    color: #9a8a75;
+    background: #faf8f3;
+    font-size: 12px;
+}
+
+.raw-evidence {
+    margin-top: 14px;
+    border-top: 1px solid #f0e8d8;
+    padding-top: 12px;
+}
+
+.raw-evidence summary {
+    cursor: pointer;
+    color: #6a5a45;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.raw-evidence-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.raw-evidence-row {
+    padding: 10px;
+    border: 1px solid #eee6d8;
+    border-radius: 4px;
+    background: #fbf8f0;
+}
+
+.raw-evidence-meta {
+    margin-bottom: 6px;
+    color: #8a7a65;
+    font-size: 11px;
+}
+
+.raw-evidence-pre {
+    max-height: 220px;
+    overflow: auto;
+    margin-top: 8px;
+    padding: 10px;
+    border: 1px solid #e8e0d0;
+    border-radius: 4px;
+    background: #fffdf8;
+    color: #4a3a25;
+    font-family: 'SF Mono', 'Consolas', 'Fira Code', monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 .sessions-layout {
     display: grid;
     grid-template-columns: minmax(220px, 320px) 1fr;
@@ -1217,6 +1340,10 @@ body {
 
 @media (max-width: 760px) {
     .executor-status-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .workbench-lanes {
         grid-template-columns: 1fr;
     }
 

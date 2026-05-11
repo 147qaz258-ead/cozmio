@@ -115,7 +115,7 @@ fn runtime_popup_is_requested_by_agent_tool_call_not_text_presence() {
     let runtime_main_loop = runtime_region(&main_loop);
     let popup_tool = read_runtime_file("src/popup_tool.rs");
 
-    assert!(runtime_main_loop.contains("parse_request_user_attention"));
+    assert!(runtime_main_loop.contains("inspect_request_user_attention"));
     assert!(runtime_main_loop.contains("desktop_tool_call=request_user_attention"));
     assert!(runtime_main_loop.contains("request_use_native_dialog"));
     assert!(!runtime_main_loop.contains("raw_output_present"));

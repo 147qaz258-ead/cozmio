@@ -27,29 +27,31 @@ export function CozLogo() {
 export function CozHeader() {
   const pathname = usePathname();
   return (
-    <header className="coz-shell sticky top-3 z-50">
-      <div className="coz-glass flex h-[58px] items-center justify-between rounded-[16px] px-5">
+    <header className="coz-shell sticky top-6 z-50 flex justify-center">
+      <div className="coz-glass flex h-[60px] w-full max-w-[1200px] items-center justify-between rounded-full px-6 shadow-[0_20px_50px_rgba(0,0,0,0.08)] backdrop-blur-xl">
         <CozLogo />
-        <nav className="hidden items-center gap-10 text-[14px] font-black tracking-tight text-[#1b1b1b] lg:flex">
+        <nav className="hidden items-center gap-12 text-[15px] font-bold tracking-tight text-[#1b1b1b] lg:flex">
           {nav.map((item) => {
             const active = pathname === item.href || (item.href === "/request" && pathname?.startsWith("/request"));
             return (
-              <Link key={item.href} href={item.href} className={`relative py-5 transition-opacity hover:opacity-70 ${active ? "opacity-100" : "opacity-60"}`}>
+              <Link key={item.href} href={item.href} className={`relative py-5 transition-all duration-300 hover:text-[#000] ${active ? "text-[#000] opacity-100" : "text-[#1b1b1b] opacity-60"}`}>
                 {item.label}
-                {active && <span className="absolute inset-x-0 -bottom-1 h-[4px] rounded-full bg-[#111]" />}
+                {active && <span className="absolute inset-x-0 -bottom-1 h-[3px] rounded-full bg-[#111]" />}
               </Link>
             );
           })}
         </nav>
-        <div className="flex items-center gap-3">
-          <button className="hidden text-sm font-semibold text-[#171717] sm:block">中 <span className="text-[#999]">/ EN</span></button>
-          <a href={siteConfig.links.github} className="coz-btn-light hidden h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold md:flex">
+        <div className="flex items-center gap-4">
+          <button className="hidden text-sm font-bold text-[#171717] sm:block">中 <span className="text-[#999] font-medium">/ EN</span></button>
+          <a href={siteConfig.links.github} className="coz-btn-light hidden h-10 items-center gap-2 rounded-full px-6 text-[14px] font-bold md:flex">
             <GitBranch className="h-4 w-4" />
             GitHub
           </a>
-          <Link href="/request" className="coz-btn-dark flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold">
+          <Link href="/request" className="coz-btn-dark group flex h-10 items-center gap-3 rounded-full pl-6 pr-2 text-[13px] font-bold transition-all duration-300 hover:scale-[1.02]">
             提交任务
-            <ArrowRight className="h-4 w-4" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 transition-transform duration-300 group-hover:rotate-[-45deg]">
+              <ArrowRight className="h-3.5 w-3.5 text-white" />
+            </span>
           </Link>
         </div>
       </div>
