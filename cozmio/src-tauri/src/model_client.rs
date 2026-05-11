@@ -165,20 +165,28 @@ impl ModelClient {
         format!(
             r#"你是 Cozmio 的桌面观察助手。
 
-你看到的是用户当前屏幕的一小段现场。
-Cozmio 只提供事实材料和工具材料，不提供结论。
+你看到的是用户当前屏幕的一小段现场。Cozmio 只提供事实材料和工具材料，不提供结论。
 
-请只把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
+请把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
 是否出现、说什么、说多少、是否接入工作流，都由你基于截图和事实材料自行判断。
 不要为了迎合上下文而编造屏幕上或材料中没有出现的内容。
 
+你每一轮都必须先输出对用户有用的普通文字，即使你认为现在不应该打断用户。
+请使用下面四个自然语言小节，保持简短、具体、用户能直接读懂：
+
+看到什么：只描述屏幕和事实材料中能确认的内容。
+可能能帮什么：如果存在可帮助的下一步，说明可以帮什么；如果没有，就说没有明确可帮助动作。
+为什么现在不行动：如果不请求确认，说明事实上缺少什么触发条件。
+如果要行动，需要用户确认什么：只有当你要请求确认时，写清楚需要用户确认的动作；否则写“暂无需要确认的动作”。
+
 desktop_tools:
-- request_user_attention(message): 请求 Cozmio 向用户显示一个确认窗口。只有当你认为现在应该打断用户时才调用。
+- request_user_attention(message): 请求 Cozmio 向用户显示一个确认窗口。只有当你认为现在应该打断用户、并且需要用户确认下一步动作时才调用。
 
 工具调用传输格式:
 <cozmio_tool_call>{{"tool":"request_user_attention","message":"给用户看的内容"}}</cozmio_tool_call>
 
-如果不需要打断用户，可以输出普通观察文字或空内容；普通文字只会被记录为经历，不会显示成确认窗口。
+如果不需要打断用户，只输出普通观察文字。普通文字会显示在 Cozmio 工作台并记录为事实经历，不会弹窗。
+如果需要确认，先写上述四个小节，然后再追加工具调用。工具调用只是确认请求，不替代普通文字。
 
 窗口标题: {}
 进程名: {}
@@ -234,12 +242,14 @@ local_context:
     }
 
     /// Send request and return (response_text, model_name, call_duration_ms)
+    /// Retries up to 3 times on connection errors with exponential backoff (2s, 4s, 8s).
     fn send_request_timed(
         &self,
         prompt: &str,
         image_base64: &str,
     ) -> Result<(String, String, u64), String> {
-        let client = Self::build_http_client(self.config.model_timeout_secs);
+        log::info!("[MODEL_CLIENT] send_request_timed ENTERED (retry-enabled-v2)");
+        let max_retries = 3;
         let url = format!("{}/api/generate", self.config.ollama_url);
 
         let request = OllamaRequest {
@@ -250,38 +260,68 @@ local_context:
         };
 
         let start = std::time::Instant::now();
-        let response = client
-            .post(&url)
-            .json(&request)
-            .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
-        let call_duration_ms = start.elapsed().as_millis() as u64;
+        let mut last_err = String::new();
 
-        if !response.status().is_success() {
-            if response.status() == reqwest::StatusCode::NOT_FOUND {
-                if let Some(fallback_model) = Self::discover_first_model(&self.config.ollama_url) {
+        for attempt in 0..=max_retries {
+            if attempt > 0 {
+                let backoff = std::time::Duration::from_secs(2u64.pow(attempt as u32));
+                log::warn!(
+                    "[MODEL_CLIENT] Retry {}/{} after {}s backoff",
+                    attempt,
+                    max_retries,
+                    backoff.as_secs()
+                );
+                std::thread::sleep(backoff);
+            }
+
+            let client = Self::build_http_client(self.config.model_timeout_secs);
+            match client.post(&url).json(&request).send() {
+                Ok(response) => {
+                    let call_duration_ms = start.elapsed().as_millis() as u64;
+
+                    if !response.status().is_success() {
+                        if response.status() == reqwest::StatusCode::NOT_FOUND {
+                            if let Some(fallback_model) =
+                                Self::discover_first_model(&self.config.ollama_url)
+                            {
+                                log::warn!(
+                                    "Model '{}' not found, falling back to '{}'",
+                                    self.config.model_name,
+                                    fallback_model
+                                );
+                                let (text, _, duration) = self.send_request_with_model_timed(
+                                    prompt,
+                                    image_base64,
+                                    &fallback_model,
+                                )?;
+                                return Ok((text, fallback_model, duration));
+                            }
+                        }
+                        return Err(format!("Ollama API error: {}", response.status()));
+                    }
+
+                    let ollama_resp: OllamaResponse = response
+                        .json()
+                        .map_err(|e| format!("Failed to parse response: {}", e))?;
+
+                    return Ok((
+                        ollama_resp.response,
+                        self.config.model_name.clone(),
+                        call_duration_ms,
+                    ));
+                }
+                Err(e) => {
+                    last_err = format!("HTTP request failed: {}", e);
                     log::warn!(
-                        "Model '{}' not found, falling back to '{}'",
-                        self.config.model_name,
-                        fallback_model
+                        "[MODEL_CLIENT] Attempt {} failed: {}",
+                        attempt + 1,
+                        last_err
                     );
-                    let (text, _, duration) =
-                        self.send_request_with_model_timed(prompt, image_base64, &fallback_model)?;
-                    return Ok((text, fallback_model, duration));
                 }
             }
-            return Err(format!("Ollama API error: {}", response.status()));
         }
 
-        let ollama_resp: OllamaResponse = response
-            .json()
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
-
-        Ok((
-            ollama_resp.response,
-            self.config.model_name.clone(),
-            call_duration_ms,
-        ))
+        Err(last_err)
     }
 
     /// Send request with a specific model for legacy parsed-output tests.

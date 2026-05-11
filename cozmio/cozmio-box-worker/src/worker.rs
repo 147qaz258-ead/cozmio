@@ -131,7 +131,8 @@ impl Worker {
         image_data: Option<&[u8]>,
         timeout_secs: u64,
     ) -> Result<(String, u64), crate::model_provider::ProviderError> {
-        self.box_model_runtime.infer(context, image_data, timeout_secs)
+        self.box_model_runtime
+            .infer(context, image_data, timeout_secs)
     }
 
     /// Run the main loop - handle incoming messages from relay

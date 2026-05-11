@@ -14,4 +14,8 @@ impl crate::embed_provider::EmbeddingProvider for DisabledProvider {
     fn is_available(&self) -> bool {
         false
     }
+
+    fn model_name(&self) -> &str {
+        "disabled"
+    }
 }

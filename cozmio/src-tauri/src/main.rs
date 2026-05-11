@@ -5,6 +5,7 @@ mod autonomy;
 mod claude_code_observer;
 mod commands;
 mod config;
+mod daily_dream;
 mod decision_queue;
 mod eval_commands;
 mod evaluation;
@@ -16,6 +17,7 @@ mod ledger;
 mod logging;
 mod main_loop;
 mod memory_commands;
+mod memory_compaction;
 mod memory_consolidation;
 mod mini_window;
 mod model_client;
@@ -27,6 +29,7 @@ mod recovery;
 mod relay_bridge;
 mod runtime_state;
 mod self_iteration;
+mod session_episode;
 mod shadow_mode;
 mod toast_verification;
 mod trace_ledger;
@@ -175,10 +178,11 @@ mod cozmio {
         get_verification_result, hide_main_window, ingest_claude_code_hook_event,
         install_claude_code_local_hooks, interrupt_current_task, list_executor_adapters,
         list_executor_events, list_executor_sessions, list_models, list_trace_events, mini_action,
-        preview_claude_code_local_hooks, remove_claude_code_local_hooks, reset_verification,
-        restart_application, run_relay_demo, save_config, send_verification_toast, set_tray_state,
-        show_main_window, start_running, stop_running,
+        preview_claude_code_local_hooks, record_session_feedback, remove_claude_code_local_hooks,
+        reset_verification, restart_application, run_relay_demo, save_config,
+        send_verification_toast, set_tray_state, show_main_window, start_running, stop_running,
     };
+    use daily_dream::generate_daily_dream;
     use eval_commands::{
         create_eval_case, delete_eval_case, evaluate_sample, get_eval_case,
         get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
@@ -186,9 +190,9 @@ mod cozmio {
         save_evaluation_sample,
     };
     use memory_commands::{
-        add_decision, build_activity_context, get_decision_memory, get_memory_stats,
-        get_skill_memory, get_task_threads, import_existing_logs, run_suggestion_replay,
-        search_memory, update_task_thread,
+        add_decision, build_activity_context, embed_pending_agent_memories, get_decision_memory,
+        get_memory_stats, get_skill_memory, get_task_threads, import_existing_logs,
+        run_suggestion_replay, search_memory, update_task_thread,
     };
     use memory_consolidation::{
         apply_memory_operation, build_memory_consolidation_prompt, build_replay_comparison_report,
@@ -262,6 +266,7 @@ mod cozmio {
                 list_executor_sessions,
                 list_executor_events,
                 get_executor_session_detail,
+                record_session_feedback,
                 list_trace_events,
                 ingest_claude_code_hook_event,
                 get_claude_code_observer_status,
@@ -276,6 +281,7 @@ mod cozmio {
                 confirm_pending_task_by_token,
                 cancel_pending_task_by_token,
                 get_memory_stats,
+                embed_pending_agent_memories,
                 import_existing_logs,
                 search_memory,
                 build_activity_context,
@@ -335,6 +341,7 @@ mod cozmio {
                 recovery::analyze_session_failure,
                 recovery::list_recovery_records,
                 recovery::update_recovery_status,
+                generate_daily_dream,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");

@@ -68,7 +68,7 @@ impl InferenceRouter {
             }
         };
 
-        self.send_inference_request(worker_id, context_bundle, image_data, timeout_secs)
+        self.send_inference_request(worker_id, context_bundle, timeout_secs)
             .await
     }
 

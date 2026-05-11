@@ -22,4 +22,8 @@ impl crate::embed_provider::EmbeddingProvider for MockProvider {
     fn is_available(&self) -> bool {
         true
     }
+
+    fn model_name(&self) -> &str {
+        "mock"
+    }
 }

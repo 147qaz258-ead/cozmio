@@ -21,7 +21,18 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     log::info!("Starting main monitoring loop");
 
     let mut monitor = WindowMonitor::new();
-    let mut fallback_config = config;
+    let startup_config = config.clone();
+    {
+        let state = app_handle.state::<AppState>();
+        let guard = state.config.write();
+        match guard {
+            Ok(mut g) => *g = config,
+            Err(poisoned) => {
+                log::error!("[LOCK_POISON] config write lock poisoned at startup, recovering");
+                *poisoned.into_inner() = startup_config;
+            }
+        }
+    }
     let mut last_error_signature: Option<String> = None;
     let mut startup_update_check_done = false;
     let mut iteration_start: Option<std::time::Instant> = None;
@@ -42,11 +53,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             }
         }
         iteration_start = Some(std::time::Instant::now());
-        let active_config = Config::load().unwrap_or_else(|e| {
-            log::warn!("Failed to reload config, using last known config: {}", e);
-            fallback_config.clone()
-        });
-        fallback_config = active_config.clone();
+        let state = app_handle.state::<AppState>();
+        let active_config = commands::current_config_snapshot(state.inner());
         let poll_interval = Duration::from_secs(active_config.poll_interval_secs.max(1));
 
         // === Startup update check (once per startup) ===
@@ -105,6 +113,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         if !is_waiting {
             crate::memory_consolidation::schedule_idle_consolidation_if_due();
+            crate::memory_compaction::schedule_runtime_compaction_if_due();
         }
 
         if is_waiting {
@@ -353,10 +362,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 .map(|(i, c)| i + c.len_utf8())
                 .unwrap_or(0)]
         );
-
         // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.
         let window_title = snapshot.window_info.title.clone();
-        let popup_inspection = crate::popup_tool::inspect_request_user_attention(&raw_output.raw_text);
+        let popup_inspection =
+            crate::popup_tool::inspect_request_user_attention(&raw_output.raw_text);
         let popup_tool_request = match &popup_inspection {
             crate::popup_tool::PopupToolInspection::Request(request) => Some(request.clone()),
             crate::popup_tool::PopupToolInspection::Malformed { reason } => {
@@ -377,10 +386,18 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             _ => None,
         };
         let popup_requested = popup_tool_request.is_some();
+        let display_model_text = model_output_for_workbench(
+            &raw_output.raw_text,
+            popup_tool_request
+                .as_ref()
+                .map(|request| request.message.as_str()),
+        );
         let no_popup_reason = match &popup_inspection {
             crate::popup_tool::PopupToolInspection::NoMarker => "no_tool_call_marker",
             crate::popup_tool::PopupToolInspection::Malformed { .. } => "malformed_tool_call",
-            crate::popup_tool::PopupToolInspection::UnsupportedTool { .. } => "unsupported_tool_call",
+            crate::popup_tool::PopupToolInspection::UnsupportedTool { .. } => {
+                "unsupported_tool_call"
+            }
             crate::popup_tool::PopupToolInspection::EmptyMessage => "empty_tool_message",
             crate::popup_tool::PopupToolInspection::Request(_) => "popup_requested",
         };
@@ -430,7 +447,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         }
 
         let system_action: String;
-        let pending_confirmation: Option<PendingConfirmationInfo>;
+        let display_status_label: String;
 
         if let Some(tool_request) = popup_tool_request {
             // --- Autonomy Budget Gate ---
@@ -450,7 +467,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     raw_output.trace_id
                 );
                 system_action = "observed-only".to_string();
-                pending_confirmation = None;
+                display_status_label = "需要确认但当前仅观察".to_string();
                 // Fall through to else branch behavior
             } else if autonomy_budget.is_exhausted() {
                 let reason = autonomy_budget
@@ -476,7 +493,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     log::warn!("[DECISION_QUEUE] Failed to append decision: {}", e);
                 }
                 system_action = "budget-exhausted".to_string();
-                pending_confirmation = None;
+                display_status_label = "自治预算已用尽".to_string();
             } else {
                 // Create pending confirmation with the agent-provided tool message as task content.
                 let trace_id = raw_output.trace_id.clone();
@@ -513,7 +530,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 );
 
                 system_action = "awaiting-confirmation".to_string();
-                pending_confirmation = Some(PendingConfirmationInfo {
+                display_status_label = "等待用户确认".to_string();
+                let pending_confirmation = Some(PendingConfirmationInfo {
                     trace_id,
                     task_text: content_text.clone(),
                     user_how: None,
@@ -575,8 +593,22 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 }
             } // end autonomy else (normal dispatch path)
         } else {
-            system_action = no_popup_reason.to_string();
-            pending_confirmation = None;
+            system_action = if matches!(
+                &popup_inspection,
+                crate::popup_tool::PopupToolInspection::NoMarker
+            ) {
+                "observation-recorded".to_string()
+            } else {
+                no_popup_reason.to_string()
+            };
+            display_status_label = if matches!(
+                &popup_inspection,
+                crate::popup_tool::PopupToolInspection::NoMarker
+            ) {
+                "已记录观察".to_string()
+            } else {
+                "工具调用未生效".to_string()
+            };
             log::debug!(
                 "[MAIN_LOOP] No popup request accepted, trace_id={}, reason={}",
                 raw_output.trace_id,
@@ -595,13 +627,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 no_popup_reason
             }
             .to_string(),
-            model_text: raw_output.raw_text.clone(),
-            status_label: if popup_requested {
-                "popup_requested"
-            } else {
-                no_popup_reason
-            }
-            .to_string(),
+            model_text: display_model_text,
+            status_label: display_status_label,
             confidence_score: 0.0,
             grounds: raw_output.raw_text.clone(),
             system_action,
@@ -860,4 +887,50 @@ fn user_facing_error_text(error_kind: &str, message: &str) -> String {
         "EXECUTOR_ERROR" => format!("结果执行失败，系统没有完成提示动作：{}", message),
         _ => message.to_string(),
     }
+}
+
+fn model_output_for_workbench(raw_text: &str, confirmation_message: Option<&str>) -> String {
+    let mut display_text = strip_cozmio_tool_call_blocks(raw_text).trim().to_string();
+    if display_text.is_empty() {
+        display_text = "看到什么：模型没有返回可显示的观察。\n可能能帮什么：暂无可展示建议。\n为什么现在不行动：没有可展示的普通观察文本。".to_string();
+    }
+
+    if let Some(message) = confirmation_message {
+        if !contains_section(&display_text, "如果要行动，需要用户确认什么") {
+            display_text.push_str("\n如果要行动，需要用户确认什么：");
+            display_text.push_str(message.trim());
+        }
+    }
+
+    display_text
+}
+
+fn strip_cozmio_tool_call_blocks(input: &str) -> String {
+    const TOOL_OPEN: &str = "<cozmio_tool_call>";
+    const TOOL_CLOSE: &str = "</cozmio_tool_call>";
+
+    let mut remaining = input;
+    let mut output = String::new();
+
+    loop {
+        let Some(start) = remaining.find(TOOL_OPEN) else {
+            output.push_str(remaining);
+            break;
+        };
+
+        output.push_str(&remaining[..start]);
+        let body_start = start + TOOL_OPEN.len();
+        let Some(relative_end) = remaining[body_start..].find(TOOL_CLOSE) else {
+            break;
+        };
+        let block_end = body_start + relative_end + TOOL_CLOSE.len();
+        remaining = &remaining[block_end..];
+    }
+
+    output.trim().to_string()
+}
+
+fn contains_section(text: &str, label: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim_start().starts_with(label))
 }

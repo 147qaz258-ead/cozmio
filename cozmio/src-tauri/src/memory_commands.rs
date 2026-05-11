@@ -4,11 +4,15 @@
 //! via Tauri's IPC mechanism.
 
 use chrono::Utc;
-use cozmio_memory::search::{SearchEngine, SearchResult, SearchResults};
 use cozmio_memory::{
-    ActivityNote, ContextSlicesStore, Decision, DecisionMemoryStore, MemoryCompetition, MemoryCore,
-    MemoryEventsStore, SearchQuery, SkillMemoryStore, TaskThreadUpdate, TaskThreadsStore,
+    create_provider, ActivityNote, AgentMemoryEmbeddingBackfillResult, AgentMemoryStore,
+    ContextSlicesStore, Decision, DecisionMemoryStore, EmbeddingProvider, MemoryCore,
+    MemoryEventsStore, ProviderType, SearchQuery, SkillMemoryStore, TaskThreadUpdate,
+    TaskThreadsStore,
 };
+use std::sync::Arc;
+
+const AGENT_MEMORY_EMBEDDING_PROVIDER: &str = "fastembed";
 
 // ---------------------------------------------------------------------------
 // DTO types for IPC boundary (must implement serde::Serialize)
@@ -126,9 +130,37 @@ fn open_memory_db() -> Result<cozmio_memory::Database, String> {
     cozmio_memory::Database::new(&memory_db_path()).map_err(|e| e.to_string())
 }
 
+fn create_memory_embedding_provider() -> Option<Arc<dyn EmbeddingProvider>> {
+    create_provider(ProviderType::FastEmbed).ok()
+}
+
+pub(crate) fn embed_pending_agent_memories_impl(
+    limit: usize,
+) -> Result<AgentMemoryEmbeddingBackfillResult, String> {
+    let db = open_memory_db()?;
+    let provider = create_provider(ProviderType::FastEmbed).map_err(|e| e.to_string())?;
+    let store = AgentMemoryStore::new(&db);
+    store
+        .embed_pending_active_memories(
+            limit,
+            AGENT_MEMORY_EMBEDDING_PROVIDER,
+            provider.model_name(),
+            provider.as_ref(),
+        )
+        .map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // IPC Commands
 // ---------------------------------------------------------------------------
+
+/// Embed active agent_memories that are missing or stale for the configured provider.
+#[tauri::command]
+pub async fn embed_pending_agent_memories(
+    limit: Option<usize>,
+) -> Result<AgentMemoryEmbeddingBackfillResult, String> {
+    embed_pending_agent_memories_impl(limit.unwrap_or(32))
+}
 
 /// Get memory statistics: record counts, time range, source distribution
 #[tauri::command]
@@ -306,7 +338,7 @@ pub async fn search_memory(
     limit: usize,
 ) -> Result<SearchResultsDto, String> {
     let db = open_memory_db()?;
-    let core = MemoryCore::new(&db, None);
+    let core = MemoryCore::new(&db, create_memory_embedding_provider());
     let search_engine = core.search_engine();
 
     let search_query = SearchQuery {
@@ -348,7 +380,7 @@ pub async fn build_activity_context(
     current_thread_id: Option<i64>,
 ) -> Result<ReminderContextDto, String> {
     let db = open_memory_db()?;
-    let core = MemoryCore::new(&db, None);
+    let core = MemoryCore::new(&db, create_memory_embedding_provider());
     let competition = core.competition();
 
     let note = ActivityNote {
@@ -402,7 +434,7 @@ pub async fn run_suggestion_replay() -> Result<ReminderContextDto, String> {
         )
     };
 
-    let core = MemoryCore::new(&db, None);
+    let core = MemoryCore::new(&db, create_memory_embedding_provider());
     let competition = core.competition();
 
     let note = ActivityNote {

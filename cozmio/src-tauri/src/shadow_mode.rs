@@ -746,14 +746,22 @@ mod tests {
         PendingSessionProposal {
             proposal_id: "proposal-1".to_string(),
             created_at: 1,
+            project_profile_id: Some("test-profile".to_string()),
             user_goal: "continue current plan".to_string(),
             status: "pending".to_string(),
+            trigger_fact_refs: vec!["feature_list.json".to_string()],
             source_refs: vec![crate::self_iteration::SourceFact {
                 source_ref: "feature_list.json".to_string(),
                 available: true,
                 content: "{}".to_string(),
                 error: None,
             }],
+            observed_gap: "test observed gap supplied by test".to_string(),
+            proposed_task: "continue current plan".to_string(),
+            expected_value: "test expected value".to_string(),
+            risk: "test risk".to_string(),
+            acceptance_criteria: "test acceptance criteria".to_string(),
+            suggested_executor: "test-executor".to_string(),
             proposal_text: "raw proposal text".to_string(),
         }
     }

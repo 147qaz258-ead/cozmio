@@ -8,7 +8,7 @@ use crate::ui_state::{
     CurrentTaskInfo, JudgmentInfo, PendingConfirmationInfo, RelayExecutionInfo, StateUpdate,
     WindowInfo,
 };
-use std::sync::RwLock;
+use std::sync::{Mutex, OnceLock, RwLock};
 use tauri::{Emitter, Manager, State};
 
 /// Represents a single execution session built from ledger records
@@ -33,6 +33,8 @@ pub struct ProgressEvent {
     pub status_label: String,
     pub message: String,
 }
+
+static STATE_UPDATE_SIGNATURE_CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 /// Application global state managed by Tauri
 pub struct AppState {
@@ -1221,6 +1223,33 @@ fn mark_relay_interrupting(app: &tauri::AppHandle) {
 pub fn emit_state_update(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let update = build_state_update(state.inner());
+    let signature = build_state_emit_signature(&update);
+
+    let cache = STATE_UPDATE_SIGNATURE_CACHE.get_or_init(|| Mutex::new(None));
+    let should_emit = match cache.lock() {
+        Ok(mut guard) => {
+            if guard.as_ref() == Some(&signature) {
+                false
+            } else {
+                *guard = Some(signature);
+                true
+            }
+        }
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] state update signature cache poisoned");
+            let mut guard = poisoned.into_inner();
+            if guard.as_ref() == Some(&signature) {
+                false
+            } else {
+                *guard = Some(signature);
+                true
+            }
+        }
+    };
+
+    if !should_emit {
+        return;
+    }
 
     if let Err(e) = app.emit("state-update", &update) {
         log::error!("Failed to emit state-update event: {}", e);
@@ -1231,14 +1260,51 @@ pub fn emit_state_update(app: &tauri::AppHandle) {
     update_tray_icon(app, &mini_state);
 }
 
-fn build_state_update(state: &AppState) -> StateUpdate {
-    let config = state.config.read().map_or_else(
+fn build_state_emit_signature(update: &StateUpdate) -> String {
+    let relay = update.relay_execution.as_ref();
+    let current_task = update.current_task.as_ref();
+    let pending = update.pending_confirmation.as_ref();
+    let judgment = update.last_judgment.as_ref();
+    let window = update.current_window.as_ref();
+
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        update.running_state,
+        update.tray_state,
+        update.poll_interval_secs,
+        update.model_name,
+        update.inference_source.clone().unwrap_or_default(),
+        window.map(|item| item.title.as_str()).unwrap_or(""),
+        window.map(|item| item.process_name.as_str()).unwrap_or(""),
+        judgment.map(|item| item.judgment.as_str()).unwrap_or(""),
+        judgment
+            .map(|item| item.status_label.as_str())
+            .unwrap_or(""),
+        judgment
+            .map(|item| item.system_action.as_str())
+            .unwrap_or(""),
+        pending.map(|item| item.trace_id.as_str()).unwrap_or(""),
+        pending.map(|item| item.task_text.as_str()).unwrap_or(""),
+        current_task
+            .map(|item| item.trace_id.as_str())
+            .unwrap_or(""),
+        relay.map(|item| item.relay_status.as_str()).unwrap_or(""),
+        relay.map(|item| item.updated_at).unwrap_or_default()
+    )
+}
+
+pub fn current_config_snapshot(state: &AppState) -> Config {
+    state.config.read().map_or_else(
         |p| {
             log::error!("[LOCK_POISON] config read lock poisoned");
             p.into_inner().clone()
         },
         |g| g.clone(),
-    );
+    )
+}
+
+fn build_state_update(state: &AppState) -> StateUpdate {
+    let config = current_config_snapshot(state);
 
     let tray_state = state.tray_state.read().map_or_else(
         |p| {
@@ -1643,6 +1709,16 @@ pub struct ExecutorSessionDetail {
     pub trace_events: Vec<crate::trace_ledger::TraceEvent>,
     pub executor_session: Option<crate::executor_adapter::ExecutorSession>,
     pub executor_events: Vec<crate::executor_adapter::ExecutorEvent>,
+    pub session_episode: Option<crate::session_episode::SessionEpisode>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionFeedbackResponse {
+    pub recorded: bool,
+    pub experience_source_ref: Option<String>,
+    pub memory_id: Option<String>,
+    pub memory_layer: Option<String>,
+    pub source_refs: Vec<String>,
 }
 
 #[tauri::command]
@@ -1744,12 +1820,74 @@ pub fn get_executor_session_detail(
     } else {
         crate::executor_adapter::claude_events_for_session(&claude_status, &session_id)
     };
+    let session_episode = executor_session
+        .as_ref()
+        .map(|session| crate::session_episode::build_session_episode(session, &executor_events));
     Ok(ExecutorSessionDetail {
         session,
         progress,
         trace_events,
         executor_session,
         executor_events,
+        session_episode,
+    })
+}
+
+#[tauri::command]
+pub fn record_session_feedback(
+    session_id: String,
+    trace_id: Option<String>,
+    feedback_kind: String,
+    feedback_text: Option<String>,
+    source_refs: Option<Vec<String>>,
+    memory_candidate: Option<bool>,
+) -> Result<SessionFeedbackResponse, String> {
+    let recorded = crate::experience_recorder::record_session_feedback_memory_candidate(
+        &session_id,
+        trace_id.as_deref(),
+        &feedback_kind,
+        feedback_text.as_deref(),
+        source_refs.unwrap_or_default(),
+        memory_candidate.unwrap_or(false) || feedback_kind == "memory_candidate",
+    )?;
+    crate::memory_consolidation::schedule_consolidation_after_event("session_feedback_user_click");
+    if recorded.is_some() {
+        std::thread::spawn(|| {
+            match crate::memory_commands::embed_pending_agent_memories_impl(64) {
+                Ok(result) => {
+                    log::info!(
+                    "agent memory embedding backfill after feedback: embedded={} skipped={} failed={} provider={} model={} dimension={} reasons={:?}",
+                    result.embedded,
+                    result.skipped,
+                    result.failed,
+                    result.provider,
+                    result.model,
+                    result.dimension,
+                    result.failure_reasons
+                );
+                }
+                Err(error) => {
+                    log::warn!("agent memory embedding backfill after feedback failed: {error}");
+                }
+            }
+        });
+    }
+
+    Ok(match recorded {
+        Some(record) => SessionFeedbackResponse {
+            recorded: true,
+            experience_source_ref: Some(record.experience_source_ref),
+            memory_id: Some(record.memory_id),
+            memory_layer: Some(record.memory_layer),
+            source_refs: record.source_refs,
+        },
+        None => SessionFeedbackResponse {
+            recorded: false,
+            experience_source_ref: None,
+            memory_id: None,
+            memory_layer: None,
+            source_refs: Vec::new(),
+        },
     })
 }
 

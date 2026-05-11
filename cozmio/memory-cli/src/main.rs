@@ -3,9 +3,9 @@ use clap::Parser;
 use cozmio_memory::search::SearchQuery;
 use cozmio_memory::{
     build_slices_from_events, create_provider, default_action_log_path, import_from_file,
-    link_events_to_threads, run_migrations, seed_demo_data, ActivityNote, ContextSlicesStore,
-    Database, DecisionMemoryStore, MemoryCore, MemoryEventsStore, ProviderType, SkillMemoryStore,
-    TaskThreadsStore,
+    link_events_to_threads, run_migrations, seed_demo_data, ActivityNote, AgentMemoryStore,
+    ContextSlicesStore, Database, DecisionMemoryStore, MemoryCore, MemoryEventsStore, ProviderType,
+    SkillMemoryStore, TaskThreadsStore,
 };
 
 #[derive(Parser)]
@@ -20,6 +20,15 @@ enum Cli {
     Import,
     /// Search memory with a keyword query
     Search { query: String },
+    /// Recall active agent memories for external agents
+    Recall {
+        #[arg(long)]
+        query: String,
+        #[arg(long, default_value_t = false)]
+        semantic: bool,
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+    },
     /// Generate candidate suggestions (offline, no toast)
     Replay { since: Option<String> },
     /// View context slice details by ID
@@ -46,11 +55,32 @@ fn main() -> Result<()> {
         Cli::Stats => cmd_stats(&db),
         Cli::Import => cmd_import(&db),
         Cli::Search { query } => cmd_search(&db, &query),
+        Cli::Recall {
+            query,
+            semantic,
+            limit,
+        } => cmd_recall(&db, &query, semantic, limit),
         Cli::Replay { since: _ } => cmd_replay(&db),
         Cli::Inspect { slice_id } => cmd_inspect(&db, slice_id),
         Cli::RebuildIndex => cmd_rebuild_index(&db),
         Cli::BuildSlices => cmd_build_slices(&db),
         Cli::LinkThreads => cmd_link_threads(&db),
+    }
+}
+
+fn provider_for_semantic(
+    semantic: bool,
+) -> Option<std::sync::Arc<dyn cozmio_memory::EmbeddingProvider>> {
+    if !semantic {
+        return None;
+    }
+
+    match create_provider(ProviderType::FastEmbed) {
+        Ok(provider) => Some(provider),
+        Err(error) => {
+            eprintln!("Warning: semantic provider unavailable: {error}");
+            None
+        }
     }
 }
 
@@ -192,6 +222,43 @@ fn cmd_search(db: &Database, query: &str) -> Result<()> {
             result.source, result.evidence_source
         );
         println!("  score: {:.4}\n", result.score);
+    }
+
+    Ok(())
+}
+
+fn cmd_recall(db: &Database, query: &str, semantic: bool, limit: usize) -> Result<()> {
+    let store = AgentMemoryStore::new(db);
+    let provider = provider_for_semantic(semantic);
+    let recalled = store.recall_active_hybrid(query, limit, provider.as_deref())?;
+
+    println!("recall_query: {}", query);
+    println!("semantic_requested: {}", semantic);
+    println!("results: {}\n", recalled.len());
+
+    for result in recalled {
+        let memory = result.memory;
+        println!("- memory_id: {}", memory.id.unwrap_or_default());
+        println!("  source_type: agent_memory");
+        println!("  layer: {}", memory.layer);
+        println!("  lifecycle: {}", memory.lifecycle);
+        println!("  recall_source: {}", result.source);
+        println!("  provider: {}", result.provider);
+        println!("  score: {:.4}", result.score);
+        println!("  text_score: {}", result.text_score);
+        println!(
+            "  vector_score: {}",
+            result
+                .vector_score
+                .map(|score| format!("{score:.4}"))
+                .unwrap_or_else(|| "none".to_string())
+        );
+        println!(
+            "  fallback_reason: {}",
+            result.fallback_reason.as_deref().unwrap_or("none")
+        );
+        println!("  source_refs: {}", memory.source_refs_json);
+        println!("  body: {}\n", memory.body);
     }
 
     Ok(())

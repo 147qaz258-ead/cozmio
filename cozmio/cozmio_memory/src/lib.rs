@@ -28,8 +28,9 @@ pub use thread_linker::{link_events_to_threads, relink_all_events};
 
 // re-export types
 pub use agent_memory::{
-    AgentMemory, AgentMemoryStore, ConsolidationRun, ExperienceSource, MemoryOperation,
-    MemoryOperationRecord, MemoryWrite,
+    AgentMemory, AgentMemoryEmbeddingBackfillResult, AgentMemoryEmbeddingRowResult,
+    AgentMemoryStore, ConsolidationRun, ExperienceSource, HybridRecallBatch, HybridRecallResult,
+    MemoryOperation, MemoryOperationRecord, MemoryWrite,
 };
 pub use competition::{ActivityNote, EvidenceRef, MemoryCompetition, MemoryCore, ReminderContext};
 pub use context_slices::{ContextSlice, ContextSlicesStore};

@@ -6,6 +6,9 @@ pub trait EmbeddingProvider: Send + Sync {
     fn embed(&self, text: &str) -> Result<Vec<f32>, MemoryError>;
     fn dimension(&self) -> usize;
     fn is_available(&self) -> bool;
+    fn model_name(&self) -> &str {
+        "unknown"
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

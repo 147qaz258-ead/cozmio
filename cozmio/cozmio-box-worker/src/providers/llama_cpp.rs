@@ -1,11 +1,11 @@
 use crate::model_provider::{ModelProvider, ProviderError, ProviderStatus};
+use image::{DynamicImage, GenericImageView, ImageFormat};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json;
+use std::io::Cursor;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use image::{DynamicImage, GenericImageView, ImageFormat};
-use std::io::Cursor;
 
 pub struct LlamaCppProvider {
     server_url: String,
@@ -47,7 +47,7 @@ impl LlamaCppProvider {
         // Target: ~768 tokens (Qwen-VL uses 28x28 patches usually)
         // 768 * 28 * 28 = ~602,112 pixels
         let target_pixels = 602_112.0;
-        
+
         let mut new_width = (target_pixels * aspect_ratio).sqrt();
         let mut new_height = target_pixels / new_width;
 
@@ -61,7 +61,11 @@ impl LlamaCppProvider {
 
         log::info!(
             "SmartResize: {}x{} -> {}x{} (ratio={:.2})",
-            width, height, final_w, final_h, aspect_ratio
+            width,
+            height,
+            final_w,
+            final_h,
+            aspect_ratio
         );
 
         let resized = img.resize_exact(final_w, final_h, image::imageops::FilterType::Lanczos3);

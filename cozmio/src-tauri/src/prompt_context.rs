@@ -1,7 +1,9 @@
 use crate::logging::{ActionLogger, ActionRecord};
 use crate::window_monitor::ProcessContext;
-use cozmio_memory::{AgentMemory, AgentMemoryStore};
-use std::collections::BTreeSet;
+use cozmio_memory::{
+    create_provider, AgentMemoryStore, EmbeddingProvider, HybridRecallBatch, HybridRecallResult,
+    ProviderType,
+};
 
 const MAX_RECENT_RECORDS: usize = 18;
 const MAX_INCLUDED_RECORDS: usize = 6;
@@ -12,12 +14,14 @@ const MAX_RECALLED_MEMORIES: usize = 4;
 const MAX_MEMORY_CHARS: usize = 260;
 const MAX_RECENT_FEEDBACK_FACTS: usize = 4;
 const MAX_HOT_CONTEXT_CHARS: usize = 360;
+const MAX_COMPACT_RUN_GUIDE_CHARS: usize = 520;
 const MAX_FEEDBACK_ADMISSION_BLOCK_CHARS: usize = 520;
 const MAX_MEMORY_ADMISSION_BLOCK_CHARS: usize = 720;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RecallAdmissionResult {
     budget: RecallAdmissionBudget,
+    memory_recall_facts: Option<MemoryRecallFacts>,
     hot_context: HotStableContextAdmission,
     feedback_facts: Vec<FeedbackFactAdmission>,
     memories: Vec<MemoryAdmission>,
@@ -52,13 +56,27 @@ struct FeedbackFactAdmission {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct MemoryRecallFacts {
+    provider: String,
+    vector_available: bool,
+    fallback_reason: Option<String>,
+    result_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct MemoryAdmission {
     source_type: &'static str,
     memory_id: i64,
     layer: String,
     last_used_at: Option<String>,
     source_refs: Vec<String>,
-    mechanical_score: usize,
+    score: f32,
+    retrieval_source: String,
+    provider: String,
+    vector_available: bool,
+    fallback_reason: Option<String>,
+    text_score: usize,
+    vector_score: Option<f32>,
     mechanical_reason: String,
     body: String,
 }
@@ -76,8 +94,10 @@ pub fn build_popup_context(
             Vec::new()
         });
     let hot_context = load_hot_stable_context();
+    let compact_run_guide = load_compact_run_guide();
     let db = crate::memory_consolidation::open_memory_db().ok();
     let store = db.as_ref().map(AgentMemoryStore::new);
+    let embedding_provider = create_provider(ProviderType::FastEmbed).ok();
 
     build_popup_context_with_recent_and_store(
         &recent,
@@ -85,7 +105,9 @@ pub fn build_popup_context(
         process_name,
         process_context,
         &hot_context,
+        compact_run_guide.as_deref(),
         store.as_ref(),
+        embedding_provider.as_deref(),
     )
 }
 
@@ -95,10 +117,18 @@ fn build_popup_context_with_recent_and_store(
     process_name: &str,
     process_context: &ProcessContext,
     hot_context: &str,
+    compact_run_guide: Option<&str>,
     store: Option<&AgentMemoryStore<'_>>,
+    embedding_provider: Option<&dyn EmbeddingProvider>,
 ) -> String {
     let memory_query = build_memory_query(window_title, process_name, recent);
-    let admission = build_recall_admission(&memory_query, recent, hot_context, store);
+    let admission = build_recall_admission(
+        &memory_query,
+        recent,
+        hot_context,
+        store,
+        embedding_provider,
+    );
 
     let mut protected_lines = vec![
         format_process_context(process_context),
@@ -110,6 +140,9 @@ fn build_popup_context_with_recent_and_store(
     ];
 
     if let Some(channel) = format_hot_stable_context_channel(&admission.hot_context) {
+        protected_lines.push(channel);
+    }
+    if let Some(channel) = format_compact_run_guide_channel(compact_run_guide) {
         protected_lines.push(channel);
     }
     if let Some(block) = format_recall_admission_block(&admission) {
@@ -232,6 +265,7 @@ fn build_recall_admission(
     recent: &[ActionRecord],
     hot_context: &str,
     store: Option<&AgentMemoryStore<'_>>,
+    embedding_provider: Option<&dyn EmbeddingProvider>,
 ) -> RecallAdmissionResult {
     let budget = RecallAdmissionBudget {
         max_memories: MAX_RECALLED_MEMORIES,
@@ -247,42 +281,76 @@ fn build_recall_admission(
         mechanical_reason: "always_admitted_as_separate_channel",
     };
     let feedback_facts = recent_feedback_facts(recent, budget.max_recent_feedback_facts);
-    let memories = store
-        .map(|store| admitted_memories(store, query, budget.max_memories))
-        .unwrap_or_default();
+    let memory_recall =
+        store.map(|store| admitted_memories(store, query, budget.max_memories, embedding_provider));
+    let (memory_recall_facts, memories) = memory_recall
+        .map(|recall| (Some(recall.facts), recall.memories))
+        .unwrap_or((None, Vec::new()));
 
     RecallAdmissionResult {
         budget,
+        memory_recall_facts,
         hot_context,
         feedback_facts,
         memories,
     }
 }
 
+struct MemoryRecallAdmission {
+    facts: MemoryRecallFacts,
+    memories: Vec<MemoryAdmission>,
+}
+
 fn admitted_memories(
     store: &AgentMemoryStore<'_>,
     query: &str,
     limit: usize,
-) -> Vec<MemoryAdmission> {
-    let memories = match store.recall_active_by_text(query, limit) {
-        Ok(memories) => memories,
+    embedding_provider: Option<&dyn EmbeddingProvider>,
+) -> MemoryRecallAdmission {
+    let batch = match store.recall_active_hybrid_with_status(query, limit, embedding_provider) {
+        Ok(batch) => batch,
         Err(error) => {
             log::warn!("Agent memory recall admission failed: {}", error);
-            return Vec::new();
+            HybridRecallBatch {
+                results: Vec::new(),
+                provider: provider_label(embedding_provider),
+                vector_available: false,
+                fallback_reason: Some(format!("recall_error:{error}")),
+            }
         }
     };
 
-    memories
+    let facts = MemoryRecallFacts {
+        provider: batch.provider.clone(),
+        vector_available: batch.vector_available,
+        fallback_reason: batch.fallback_reason.clone(),
+        result_count: batch.results.len(),
+    };
+    let memories = batch
+        .results
         .into_iter()
-        .filter_map(|memory| memory_admission(store, query, memory))
-        .collect()
+        .filter_map(|memory| memory_admission(store, memory))
+        .collect();
+    MemoryRecallAdmission { facts, memories }
+}
+
+fn provider_label(embedding_provider: Option<&dyn EmbeddingProvider>) -> String {
+    embedding_provider
+        .map(|provider| {
+            format!(
+                "model:{};dimension:{}",
+                provider.model_name(),
+                provider.dimension()
+            )
+        })
+        .unwrap_or_else(|| "none".to_string())
 }
 
 fn memory_admission(
     store: &AgentMemoryStore<'_>,
-    query: &str,
-    memory: AgentMemory,
+    recall: HybridRecallResult,
 ) -> Option<MemoryAdmission> {
+    let memory = recall.memory;
     let memory_id = memory.id.unwrap_or_default();
     let refreshed_last_used_at = if memory_id > 0 {
         if let Err(error) = store.mark_used(memory_id) {
@@ -305,21 +373,32 @@ fn memory_admission(
     } else {
         memory.last_used_at.clone()
     };
-    let matched_terms = matched_terms(&memory.body, query);
-    let mechanical_score = matched_terms.len();
     let source_refs = serde_json::from_str::<Vec<String>>(&memory.source_refs_json)
         .unwrap_or_else(|_| Vec::new());
+    let mechanical_reason = if let Some(reason) = &recall.fallback_reason {
+        format!("fallback_reason={reason}")
+    } else if let Some(vector_score) = recall.vector_score {
+        format!(
+            "hybrid_score=vector_similarity:{:.4}+text_term_count:{}",
+            vector_score, recall.text_score
+        )
+    } else {
+        format!("text_term_count={}", recall.text_score)
+    };
     Some(MemoryAdmission {
         source_type: "agent_memory",
         memory_id,
         layer: memory.layer,
         last_used_at: refreshed_last_used_at,
         source_refs,
-        mechanical_score,
-        mechanical_reason: format!(
-            "matched_query_terms=[{}]",
-            matched_terms.into_iter().collect::<Vec<_>>().join("|")
-        ),
+        score: recall.score,
+        retrieval_source: recall.source,
+        provider: recall.provider,
+        vector_available: recall.vector_available,
+        fallback_reason: recall.fallback_reason,
+        text_score: recall.text_score,
+        vector_score: recall.vector_score,
+        mechanical_reason,
         body: clip(&memory.body, MAX_MEMORY_CHARS),
     })
 }
@@ -398,7 +477,8 @@ fn action_record_source_ref(record: &ActionRecord) -> String {
 fn format_recall_admission_block(admission: &RecallAdmissionResult) -> Option<String> {
     let has_feedback = !admission.feedback_facts.is_empty();
     let has_memory = !admission.memories.is_empty();
-    if !has_feedback && !has_memory {
+    let has_memory_recall_facts = admission.memory_recall_facts.is_some();
+    if !has_feedback && !has_memory && !has_memory_recall_facts {
         return None;
     }
 
@@ -413,6 +493,16 @@ fn format_recall_admission_block(admission: &RecallAdmissionResult) -> Option<St
             MAX_MEMORY_ADMISSION_BLOCK_CHARS
         ),
     ];
+
+    if let Some(facts) = &admission.memory_recall_facts {
+        lines.push(format!(
+            "- memory_recall_facts: provider={}, vector_available={}, fallback_reason={}, result_count={}",
+            facts.provider,
+            facts.vector_available,
+            facts.fallback_reason.as_deref().unwrap_or("none"),
+            facts.result_count
+        ));
+    }
 
     if !admission.feedback_facts.is_empty() {
         lines.push(format_feedback_admission_section(
@@ -452,13 +542,23 @@ fn format_memory_admission_section(memories: &[MemoryAdmission], max_chars: usiz
     let mut lines = vec![String::from("admitted_memories:")];
     for memory in memories {
         lines.push(format!(
-            "- source_type={}, memory_id={}, layer={}, last_used_at={}, source_refs={}, mechanical_score={}, mechanical_reason={}, body=\"{}\"",
+            "- source_type={}, memory_id={}, layer={}, last_used_at={}, source_ref={}, source_refs={}, recall_source={}, provider={}, vector_available={}, score={:.4}, text_score={}, vector_score={}, fallback_reason={}, mechanical_reason={}, body=\"{}\"",
             memory.source_type,
             memory.memory_id,
             memory.layer,
             memory.last_used_at.as_deref().unwrap_or("none"),
+            memory.source_refs.first().map(String::as_str).unwrap_or("none"),
             format_source_refs(&memory.source_refs),
-            memory.mechanical_score,
+            memory.retrieval_source,
+            memory.provider,
+            memory.vector_available,
+            memory.score,
+            memory.text_score,
+            memory
+                .vector_score
+                .map(|score| format!("{score:.4}"))
+                .unwrap_or_else(|| "none".to_string()),
+            memory.fallback_reason.as_deref().unwrap_or("none"),
             memory.mechanical_reason,
             clip(&memory.body, MAX_MEMORY_CHARS)
         ));
@@ -482,6 +582,20 @@ fn format_hot_stable_context_channel(admission: &HotStableContextAdmission) -> O
     ))
 }
 
+fn format_compact_run_guide_channel(run_guide: Option<&str>) -> Option<String> {
+    let run_guide = run_guide?.trim();
+    if run_guide.is_empty() {
+        return None;
+    }
+
+    Some(format!(
+        "compact_run_guide:\n- source_type=memory_compaction_run_guide, source_ref={}, budget_chars={}, mechanical_reason=existing_compact_run_guide_file, body=\"{}\"",
+        crate::memory_compaction::compact_run_guide_path().display(),
+        MAX_COMPACT_RUN_GUIDE_CHARS,
+        clip(run_guide, MAX_COMPACT_RUN_GUIDE_CHARS)
+    ))
+}
+
 fn format_source_refs(source_refs: &[String]) -> String {
     if source_refs.is_empty() {
         return "[]".to_string();
@@ -497,20 +611,8 @@ fn load_hot_stable_context() -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-fn matched_terms(body: &str, query: &str) -> BTreeSet<String> {
-    let body = body.to_lowercase();
-    recall_terms(query)
-        .into_iter()
-        .filter(|term| body.contains(term.as_str()))
-        .collect()
-}
-
-fn recall_terms(text: &str) -> BTreeSet<String> {
-    text.split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch as u32 > 0x7f))
-        .map(str::trim)
-        .filter(|term| term.chars().count() >= 2)
-        .map(str::to_lowercase)
-        .collect()
+fn load_compact_run_guide() -> Option<String> {
+    crate::memory_compaction::read_existing_compact_run_guide()
 }
 
 fn clip(value: &str, max_chars: usize) -> String {
@@ -586,6 +688,28 @@ mod tests {
         db
     }
 
+    struct StaticProvider {
+        vector: Vec<f32>,
+    }
+
+    impl EmbeddingProvider for StaticProvider {
+        fn embed(&self, _text: &str) -> Result<Vec<f32>, cozmio_memory::MemoryError> {
+            Ok(self.vector.clone())
+        }
+
+        fn dimension(&self) -> usize {
+            self.vector.len()
+        }
+
+        fn is_available(&self) -> bool {
+            true
+        }
+
+        fn model_name(&self) -> &str {
+            "live-proof-test-provider"
+        }
+    }
+
     #[test]
     fn includes_process_and_recent_feedback() {
         let logger = test_logger("feedback");
@@ -654,7 +778,9 @@ mod tests {
                 foreground_changed_within_5s: false,
             },
             "用户长期偏好：不要让代码硬编码语义，记忆必须可追溯。",
+            None,
             Some(&store),
+            None,
         );
 
         assert!(context.contains("recall_admission:"));
@@ -669,8 +795,10 @@ mod tests {
         assert!(context.contains("source_type=agent_memory"));
         assert!(context.contains("layer=reflection"));
         assert!(context.contains("source_refs=[experience:trace-1:popup_dismissed]"));
-        assert!(context.contains("mechanical_score="));
-        assert!(context.contains("matched_query_terms="));
+        assert!(context.contains("recall_source=text_fallback"));
+        assert!(context.contains("provider=none"));
+        assert!(context.contains("score="));
+        assert!(context.contains("fallback_reason=embedding_provider_not_configured"));
         assert!(context.contains("last_used_at="));
     }
 
@@ -715,7 +843,9 @@ mod tests {
                 foreground_changed_within_5s: false,
             },
             "",
+            None,
             Some(&store),
+            None,
         );
 
         assert!(context.contains(&format!("memory_id={active}")));
@@ -724,6 +854,29 @@ mod tests {
             "memory_id={active}, layer=episode, last_used_at=none"
         )));
         assert_eq!(store.get(active).unwrap().unwrap().used_count, 1);
+    }
+
+    #[test]
+    fn compact_run_guide_enters_protected_context_when_available() {
+        let context = build_popup_context_with_recent_and_store(
+            &[],
+            "Cozmio memory compaction",
+            "Code.exe",
+            &ProcessContext {
+                stay_duration_seconds: 7,
+                switches_in_last_minute: 0,
+                rapid_switch_intervals_under_5s: 0,
+                foreground_changed_within_5s: false,
+            },
+            "",
+            Some("Use feedback-bearing source refs before proposing executor action."),
+            None,
+            None,
+        );
+
+        assert!(context.contains("compact_run_guide:"));
+        assert!(context.contains("source_type=memory_compaction_run_guide"));
+        assert!(context.contains("Use feedback-bearing source refs"));
     }
 
     #[test]
@@ -756,7 +909,9 @@ mod tests {
                 foreground_changed_within_5s: true,
             },
             &"hot stable context must remain independently visible. ".repeat(40),
+            None,
             Some(&store),
+            None,
         );
 
         assert!(context.chars().count() <= MAX_CONTEXT_CHARS + 3);
@@ -808,7 +963,9 @@ mod tests {
                 foreground_changed_within_5s: false,
             },
             "",
+            None,
             Some(&store),
+            None,
         );
 
         assert!(context.contains("recent_feedback_facts:"));
@@ -816,5 +973,81 @@ mod tests {
         assert!(context.contains("critical_dismiss_feedback_should_remain_visible"));
         assert!(context.contains("admitted_memories:"));
         assert!(context.contains("source_type=agent_memory"));
+    }
+
+    #[test]
+    fn live_product_proof_feedback_memory_changes_next_prompt_context() {
+        let db = test_memory_db("live_product_proof");
+        let store = AgentMemoryStore::new(&db);
+        let provider = StaticProvider {
+            vector: vec![1.0, 0.0, 0.0],
+        };
+        let process_context = ProcessContext {
+            stay_duration_seconds: 15,
+            switches_in_last_minute: 1,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+
+        let before = build_popup_context_with_recent_and_store(
+            &[],
+            "Windows Explorer - public/images",
+            "explorer.exe",
+            &process_context,
+            "",
+            None,
+            Some(&store),
+            Some(&provider),
+        );
+
+        let memory_id = store
+            .remember_memory(MemoryWrite {
+                body: String::from(
+                    "Session feedback fact. 用户点击“没用”：当用户只是查看 public/images 文件夹时，不要建议启动执行端；除非屏幕或日志出现明确错误。",
+                ),
+                layer: String::from("reflection"),
+                lifecycle: String::from("active"),
+                source_refs: vec![
+                    String::from("experience:trace-live-proof:session_feedback_not_useful"),
+                    String::from("session:session-live-proof-1"),
+                    String::from("episode:session-live-proof-1"),
+                    String::from("trace:trace-live-proof-1"),
+                    String::from("executor_event:event-live-proof-1"),
+                ],
+                supersedes_id: None,
+                producer: String::from("session-feedback-user-click"),
+                expires_at: None,
+            })
+            .unwrap();
+        store
+            .set_memory_embedding(memory_id, &[1.0, 0.0, 0.0], provider.model_name())
+            .unwrap();
+
+        let after = build_popup_context_with_recent_and_store(
+            &[],
+            "图片目录打不开，文件夹路径显示异常 public images",
+            "explorer.exe",
+            &process_context,
+            "",
+            None,
+            Some(&store),
+            Some(&provider),
+        );
+
+        assert_ne!(before, after);
+        assert!(before.contains("memory_recall_facts"));
+        assert!(before.contains("result_count=0"));
+        assert!(after.contains("memory_recall_facts"));
+        assert!(after.contains("vector_available=true"));
+        assert!(after.contains("fallback_reason=none"));
+        assert!(after.contains(&format!("memory_id={memory_id}")));
+        assert!(after.contains("recall_source=hybrid_vector"));
+        assert!(after.contains("experience:trace-live-proof:session_feedback_not_useful"));
+        assert!(after.contains("episode:session-live-proof-1"));
+        assert!(after.contains("executor_event:event-live-proof-1"));
+        assert!(after.contains("session:session-live-proof-1"));
+        assert!(after.contains("trace:trace-live-proof-1"));
+        assert!(after.contains("不要建议启动执行端"));
+        assert_eq!(store.get(memory_id).unwrap().unwrap().used_count, 1);
     }
 }

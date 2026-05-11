@@ -469,10 +469,7 @@ mod tests {
                 timestamp: (base_time + chrono::Duration::minutes(i * 5)).to_rfc3339(),
                 source: "test".to_string(),
                 window_title: Some("Test".to_string()),
-                content: format!(
-                    "content: step{} | feedback: ground{}",
-                    i, i
-                ),
+                content: format!("content: step{} | feedback: ground{}", i, i),
                 raw_ref: None,
                 embedding: None,
                 thread_id: None,

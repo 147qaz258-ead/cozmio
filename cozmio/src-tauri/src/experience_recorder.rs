@@ -1,4 +1,4 @@
-use cozmio_memory::{AgentMemoryStore, ExperienceSource};
+use cozmio_memory::{AgentMemoryStore, ExperienceSource, MemoryWrite};
 use serde::{Deserialize, Serialize};
 use sha256::digest;
 
@@ -357,6 +357,206 @@ pub fn record_memory_feedback_with_store(
     record_experience_with_store(store, input)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionFeedbackRecord {
+    pub experience_source_ref: String,
+    pub memory_id: String,
+    pub memory_layer: String,
+    pub source_refs: Vec<String>,
+}
+
+pub fn record_session_feedback_memory_candidate(
+    session_id: &str,
+    trace_id: Option<&str>,
+    feedback_kind: &str,
+    feedback_text: Option<&str>,
+    source_refs: Vec<String>,
+    memory_candidate: bool,
+) -> Result<Option<SessionFeedbackRecord>, String> {
+    if !is_enabled() {
+        return Ok(None);
+    }
+
+    let session_id = normalize_required("session_id", session_id)?;
+    let feedback_kind = normalize_feedback_kind(feedback_kind)?;
+    let trace_id = trace_id.map(str::trim).filter(|value| !value.is_empty());
+
+    crate::trace_ledger::append_factual_event(
+        "user_feedback",
+        trace_id,
+        Some(&session_id),
+        "experience_recorder",
+        None,
+        None,
+        Some(&format!("feedback_kind={feedback_kind}")),
+    );
+
+    let db = crate::memory_consolidation::open_memory_db()?;
+    let store = AgentMemoryStore::new(&db);
+    record_session_feedback_memory_candidate_with_store(
+        &store,
+        &session_id,
+        trace_id,
+        &feedback_kind,
+        feedback_text,
+        source_refs,
+        memory_candidate,
+    )
+}
+
+pub fn record_session_feedback_memory_candidate_with_store(
+    store: &AgentMemoryStore<'_>,
+    session_id: &str,
+    trace_id: Option<&str>,
+    feedback_kind: &str,
+    feedback_text: Option<&str>,
+    source_refs: Vec<String>,
+    memory_candidate: bool,
+) -> Result<Option<SessionFeedbackRecord>, String> {
+    let session_id = normalize_required("session_id", session_id)?;
+    let feedback_kind = normalize_feedback_kind(feedback_kind)?;
+    let user_text = feedback_text
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("");
+    let trace_id = trace_id.map(str::trim).filter(|value| !value.is_empty());
+
+    let mut input = ExperienceEventInput::new(
+        format!("session_feedback_{feedback_kind}").as_str(),
+        format!(
+            "Session feedback recorded session_id={} trace_id={} feedback_kind={} feedback_text=\"{}\".",
+            clip(&session_id, 160),
+            trace_id.unwrap_or(""),
+            feedback_kind,
+            clip(user_text, 900)
+        ),
+    );
+    input.trace_id = trace_id.map(str::to_string);
+    input.session_id = Some(session_id.clone());
+    input.raw_ref = Some(format!(
+        "executor_session:{session_id}:feedback:{feedback_kind}"
+    ));
+    input.artifact_refs = normalize_feedback_source_refs(source_refs);
+
+    let experience_source_ref = record_experience_with_store(store, input)?;
+
+    let mut memory_source_refs = vec![
+        experience_source_ref.clone(),
+        format!("session:{session_id}"),
+    ];
+    if let Some(trace_id) = trace_id {
+        memory_source_refs.push(format!("trace:{trace_id}"));
+    }
+    memory_source_refs.extend(
+        normalize_feedback_source_refs(
+            memory_source_refs_from_artifacts(&experience_source_ref, &store).unwrap_or_default(),
+        )
+        .into_iter(),
+    );
+    memory_source_refs = normalize_feedback_source_refs(memory_source_refs);
+
+    let memory_layer = if memory_candidate {
+        "hot_context_proposal"
+    } else {
+        "reflection"
+    }
+    .to_string();
+    let memory_body = build_session_feedback_memory_body(
+        &session_id,
+        trace_id,
+        &feedback_kind,
+        user_text,
+        memory_candidate,
+    );
+    let memory_id = store
+        .remember_memory(MemoryWrite {
+            body: memory_body,
+            layer: memory_layer.clone(),
+            lifecycle: "active".to_string(),
+            source_refs: memory_source_refs.clone(),
+            supersedes_id: None,
+            producer: "session-feedback-user-click".to_string(),
+            expires_at: None,
+        })
+        .map_err(|error| error.to_string())?;
+
+    Ok(Some(SessionFeedbackRecord {
+        experience_source_ref,
+        memory_id: memory_id.to_string(),
+        memory_layer,
+        source_refs: memory_source_refs,
+    }))
+}
+
+fn normalize_feedback_kind(value: &str) -> Result<String, String> {
+    let value = normalize_required("feedback_kind", value)?;
+    match value.as_str() {
+        "useful" | "not_useful" | "correction" | "memory_candidate" => Ok(value),
+        other => Err(format!("unsupported feedback_kind: {other}")),
+    }
+}
+
+fn normalize_feedback_source_refs(source_refs: Vec<String>) -> Vec<String> {
+    let mut refs = source_refs
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    refs.sort();
+    refs.dedup();
+    refs
+}
+
+fn memory_source_refs_from_artifacts(
+    experience_source_ref: &str,
+    store: &AgentMemoryStore<'_>,
+) -> Result<Vec<String>, String> {
+    let recent = store
+        .recent_experience_sources(20)
+        .map_err(|error| error.to_string())?;
+    let Some(source) = recent
+        .into_iter()
+        .find(|source| source.source_ref == experience_source_ref)
+    else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str(&source.artifact_refs_json).map_err(|error| error.to_string())
+}
+
+fn build_session_feedback_memory_body(
+    session_id: &str,
+    trace_id: Option<&str>,
+    feedback_kind: &str,
+    feedback_text: &str,
+    memory_candidate: bool,
+) -> String {
+    let action_text = match feedback_kind {
+        "useful" => "用户点击“有用”。",
+        "not_useful" => "用户点击“没用”。",
+        "correction" => "用户提交“修正”。",
+        "memory_candidate" => "用户点击“转为记忆候选”。",
+        _ => "用户提交会话反馈。",
+    };
+    let candidate_text = if memory_candidate {
+        " 这条反馈由用户显式转为记忆候选。"
+    } else {
+        ""
+    };
+    let feedback_text = if feedback_text.trim().is_empty() {
+        "无补充原文。".to_string()
+    } else {
+        format!("用户补充原文：{}", clip(feedback_text, 900))
+    };
+    format!(
+        "Session feedback fact. session_id={} trace_id={} {} {}{}",
+        session_id,
+        trace_id.unwrap_or(""),
+        action_text,
+        feedback_text,
+        candidate_text
+    )
+}
+
 fn stable_source_ref(
     trace_id: Option<&str>,
     session_id: Option<&str>,
@@ -525,6 +725,46 @@ mod tests {
 
         assert_eq!(result, None);
         assert!(store.recent_experience_sources(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_feedback_writes_sourced_memory_from_user_action() {
+        let db = Database {
+            conn: Mutex::new(Connection::open_in_memory().unwrap()),
+        };
+        run_migrations(&db).unwrap();
+        let store = AgentMemoryStore::new(&db);
+
+        let record = record_session_feedback_memory_candidate_with_store(
+            &store,
+            "session-live-proof-1",
+            Some("trace-live-proof-1"),
+            "not_useful",
+            Some("不要在只是查看 public/images 文件夹时建议启动执行端。"),
+            vec![
+                "episode:session-live-proof-1".to_string(),
+                "executor_event:event-live-proof-1".to_string(),
+                "trace:trace-live-proof-1".to_string(),
+            ],
+            false,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(record.memory_layer, "reflection");
+
+        let memory_id = record.memory_id.parse::<i64>().unwrap();
+        let memory = store.get(memory_id).unwrap().unwrap();
+        let source_refs: Vec<String> = serde_json::from_str(&memory.source_refs_json).unwrap();
+        assert_eq!(memory.lifecycle, "active");
+        assert_eq!(memory.producer, "session-feedback-user-click");
+        assert!(memory.body.contains("用户点击“没用”"));
+        assert!(memory.body.contains("public/images"));
+        assert!(source_refs.contains(&record.experience_source_ref));
+        assert!(source_refs.contains(&"session:session-live-proof-1".to_string()));
+        assert!(source_refs.contains(&"trace:trace-live-proof-1".to_string()));
+        assert!(source_refs.contains(&"episode:session-live-proof-1".to_string()));
+        assert!(source_refs.contains(&"executor_event:event-live-proof-1".to_string()));
     }
 
     #[test]

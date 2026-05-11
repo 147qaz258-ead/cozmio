@@ -120,6 +120,10 @@ pub fn run_migrations(db: &Database) -> Result<(), MemoryError> {
     )?;
     add_column_if_missing(&conn, "agent_memories", "rejected_reason", "TEXT")?;
     add_column_if_missing(&conn, "agent_memories", "expires_at", "TEXT")?;
+    add_column_if_missing(&conn, "agent_memories", "embedding", "BLOB")?;
+    add_column_if_missing(&conn, "agent_memories", "embedding_model", "TEXT")?;
+    add_column_if_missing(&conn, "agent_memories", "embedding_dimension", "INTEGER")?;
+    add_column_if_missing(&conn, "agent_memories", "embedding_generated_at", "TEXT")?;
 
     // memory_operations table
     conn.execute(

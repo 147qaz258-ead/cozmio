@@ -1,5 +1,7 @@
 use crate::db::Database;
+use crate::embed_provider::EmbeddingProvider;
 use crate::error::MemoryError;
+use crate::search::{cosine_similarity, decode_embedding_blob, encode_embedding_blob};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -84,6 +86,55 @@ pub struct MemoryWrite {
     pub supersedes_id: Option<i64>,
     pub producer: String,
     pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HybridRecallResult {
+    pub memory: AgentMemory,
+    pub score: f32,
+    pub source: String,
+    pub provider: String,
+    pub vector_available: bool,
+    pub fallback_reason: Option<String>,
+    pub text_score: usize,
+    pub vector_score: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HybridRecallBatch {
+    pub results: Vec<HybridRecallResult>,
+    pub provider: String,
+    pub vector_available: bool,
+    pub fallback_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMemoryEmbeddingRowResult {
+    pub memory_id: i64,
+    pub status: String,
+    pub reason: Option<String>,
+    pub dimension: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMemoryEmbeddingBackfillResult {
+    pub embedded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub provider: String,
+    pub model: String,
+    pub dimension: usize,
+    pub failure_reasons: Vec<String>,
+    pub rows: Vec<AgentMemoryEmbeddingRowResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingAgentMemoryEmbedding {
+    id: i64,
+    body: String,
+    embedding_model: Option<String>,
+    embedding_dimension: Option<i64>,
+    embedding_missing: bool,
 }
 
 pub struct AgentMemoryStore<'a>(&'a Database);
@@ -321,6 +372,263 @@ impl<'a> AgentMemoryStore<'a> {
         Ok(memories)
     }
 
+    pub fn recall_active_hybrid(
+        &self,
+        text: &str,
+        limit: usize,
+        embed_provider: Option<&dyn EmbeddingProvider>,
+    ) -> Result<Vec<HybridRecallResult>, MemoryError> {
+        Ok(self
+            .recall_active_hybrid_with_status(text, limit, embed_provider)?
+            .results)
+    }
+
+    pub fn recall_active_hybrid_with_status(
+        &self,
+        text: &str,
+        limit: usize,
+        embed_provider: Option<&dyn EmbeddingProvider>,
+    ) -> Result<HybridRecallBatch, MemoryError> {
+        if limit == 0 {
+            return Ok(HybridRecallBatch {
+                results: Vec::new(),
+                provider: "none".to_string(),
+                vector_available: false,
+                fallback_reason: None,
+            });
+        }
+
+        let text_fallback =
+            |reason: String, provider: String| -> Result<HybridRecallBatch, MemoryError> {
+                let results = self
+                    .recall_active_by_text(text, limit)?
+                    .into_iter()
+                    .map(|memory| {
+                        let text_score = recall_score(&memory.body, text);
+                        HybridRecallResult {
+                            memory,
+                            score: text_score as f32,
+                            source: "text_fallback".to_string(),
+                            provider: provider.clone(),
+                            vector_available: false,
+                            fallback_reason: Some(reason.clone()),
+                            text_score,
+                            vector_score: None,
+                        }
+                    })
+                    .collect();
+                Ok(HybridRecallBatch {
+                    results,
+                    provider,
+                    vector_available: false,
+                    fallback_reason: Some(reason),
+                })
+            };
+
+        let Some(provider) = embed_provider else {
+            return text_fallback(
+                "embedding_provider_not_configured".to_string(),
+                "none".to_string(),
+            );
+        };
+
+        let provider_label = format!(
+            "model:{};dimension:{}",
+            provider.model_name(),
+            provider.dimension()
+        );
+        if !provider.is_available() {
+            return text_fallback("embedding_provider_unavailable".to_string(), provider_label);
+        }
+
+        let query_vector = match provider.embed(text) {
+            Ok(vector) => vector,
+            Err(error) => {
+                return text_fallback(format!("query_embedding_failed:{error}"), provider_label);
+            }
+        };
+
+        let vector_rows =
+            self.vector_candidate_rows(provider.model_name(), provider.dimension())?;
+        if vector_rows.is_empty() {
+            return text_fallback(
+                format!(
+                    "no_active_agent_memory_embeddings_for_model:{}:dimension:{}",
+                    provider.model_name(),
+                    provider.dimension()
+                ),
+                provider_label,
+            );
+        }
+
+        let mut results = Vec::new();
+        for (memory, embedding) in vector_rows {
+            let Some(vector_score) = cosine_similarity(&query_vector, &embedding) else {
+                continue;
+            };
+            let text_score = recall_score(&memory.body, text);
+            results.push(HybridRecallResult {
+                memory,
+                score: vector_score + (text_score as f32 * 0.05),
+                source: "hybrid_vector".to_string(),
+                provider: provider_label.clone(),
+                vector_available: true,
+                fallback_reason: None,
+                text_score,
+                vector_score: Some(vector_score),
+            });
+        }
+
+        if results.is_empty() {
+            return text_fallback(
+                "active_agent_memory_embeddings_unusable".to_string(),
+                provider_label,
+            );
+        }
+
+        results.sort_by(|left, right| {
+            right
+                .score
+                .partial_cmp(&left.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| right.memory.used_count.cmp(&left.memory.used_count))
+                .then_with(|| left.memory.id.cmp(&right.memory.id))
+        });
+        results.truncate(limit);
+        Ok(HybridRecallBatch {
+            results,
+            provider: provider_label,
+            vector_available: true,
+            fallback_reason: None,
+        })
+    }
+
+    pub fn set_memory_embedding(
+        &self,
+        id: i64,
+        embedding: &[f32],
+        model: &str,
+    ) -> Result<(), MemoryError> {
+        validate_non_empty("embedding model", model)?;
+        let conn = self.0.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE agent_memories
+             SET embedding = ?2,
+                 embedding_model = ?3,
+                 embedding_dimension = ?4,
+                 embedding_generated_at = datetime('now'),
+                 updated_at = datetime('now')
+             WHERE id = ?1",
+            params![
+                id,
+                encode_embedding_blob(embedding),
+                model,
+                embedding.len() as i64
+            ],
+        )?;
+        ensure_rows_affected(rows, "agent memory", id)
+    }
+
+    pub fn embed_pending_active_memories(
+        &self,
+        limit: usize,
+        provider_name: &str,
+        model_name: &str,
+        embed_provider: &dyn EmbeddingProvider,
+    ) -> Result<AgentMemoryEmbeddingBackfillResult, MemoryError> {
+        validate_non_empty("embedding provider", provider_name)?;
+        validate_non_empty("embedding model", model_name)?;
+        let dimension = embed_provider.dimension();
+        let mut result = AgentMemoryEmbeddingBackfillResult {
+            embedded: 0,
+            skipped: 0,
+            failed: 0,
+            provider: provider_name.to_string(),
+            model: model_name.to_string(),
+            dimension,
+            failure_reasons: Vec::new(),
+            rows: Vec::new(),
+        };
+
+        if limit == 0 {
+            result.failure_reasons.push("limit_zero".to_string());
+            return Ok(result);
+        }
+
+        if !embed_provider.is_available() {
+            result
+                .failure_reasons
+                .push("embedding_provider_unavailable".to_string());
+            return Ok(result);
+        }
+
+        let pending = self.pending_active_embedding_rows(model_name, dimension, limit)?;
+        for row in pending {
+            let reason = pending_embedding_reason(&row, model_name, dimension);
+            if row.body.trim().is_empty() {
+                result.skipped += 1;
+                let skip_reason = "empty_body".to_string();
+                result
+                    .failure_reasons
+                    .push(format!("memory_id:{}:{}", row.id, skip_reason));
+                result.rows.push(AgentMemoryEmbeddingRowResult {
+                    memory_id: row.id,
+                    status: "skipped".to_string(),
+                    reason: Some(skip_reason),
+                    dimension: None,
+                });
+                continue;
+            }
+
+            match embed_provider.embed(&row.body) {
+                Ok(embedding) => {
+                    if embedding.len() != dimension {
+                        result.failed += 1;
+                        let failure_reason = format!(
+                            "provider_dimension_mismatch:expected={}:actual={}",
+                            dimension,
+                            embedding.len()
+                        );
+                        result
+                            .failure_reasons
+                            .push(format!("memory_id:{}:{}", row.id, failure_reason));
+                        result.rows.push(AgentMemoryEmbeddingRowResult {
+                            memory_id: row.id,
+                            status: "failed".to_string(),
+                            reason: Some(failure_reason),
+                            dimension: Some(embedding.len()),
+                        });
+                        continue;
+                    }
+
+                    self.set_memory_embedding(row.id, &embedding, model_name)?;
+                    result.embedded += 1;
+                    result.rows.push(AgentMemoryEmbeddingRowResult {
+                        memory_id: row.id,
+                        status: "embedded".to_string(),
+                        reason,
+                        dimension: Some(dimension),
+                    });
+                }
+                Err(error) => {
+                    result.failed += 1;
+                    let failure_reason = format!("embedding_failed:{error}");
+                    result
+                        .failure_reasons
+                        .push(format!("memory_id:{}:{}", row.id, failure_reason));
+                    result.rows.push(AgentMemoryEmbeddingRowResult {
+                        memory_id: row.id,
+                        status: "failed".to_string(),
+                        reason: Some(failure_reason),
+                        dimension: None,
+                    });
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
     pub fn operations(&self, memory_id: i64) -> Result<Vec<MemoryOperation>, MemoryError> {
         let conn = self.0.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -492,6 +800,117 @@ impl<'a> AgentMemoryStore<'a> {
         )?;
         Ok(())
     }
+
+    fn vector_candidate_rows(
+        &self,
+        model_name: &str,
+        dimension: usize,
+    ) -> Result<Vec<(AgentMemory, Vec<f32>)>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, body, layer, lifecycle, source_refs_json, supersedes_id, producer,
+                    used_count, last_used_at, created_at, updated_at, rejected_reason, expires_at,
+                    embedding
+             FROM agent_memories
+             WHERE lifecycle = 'active'
+               AND (expires_at IS NULL OR expires_at > datetime('now'))
+               AND embedding IS NOT NULL
+               AND embedding_model = ?1
+               AND embedding_dimension = ?2
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![model_name, dimension as i64], |row| {
+            let memory = AgentMemory {
+                id: Some(row.get(0)?),
+                body: row.get(1)?,
+                layer: row.get(2)?,
+                lifecycle: row.get(3)?,
+                source_refs_json: row.get(4)?,
+                supersedes_id: row.get(5)?,
+                producer: row.get(6)?,
+                used_count: row.get(7)?,
+                last_used_at: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+                rejected_reason: row.get(11)?,
+                expires_at: row.get(12)?,
+            };
+            let blob: Vec<u8> = row.get(13)?;
+            Ok((memory, blob))
+        })?;
+
+        let mut candidates = Vec::new();
+        for row in rows {
+            let (memory, blob) = row?;
+            if let Some(embedding) = decode_embedding_blob(&blob) {
+                if embedding.len() == dimension {
+                    candidates.push((memory, embedding));
+                }
+            }
+        }
+        Ok(candidates)
+    }
+
+    fn pending_active_embedding_rows(
+        &self,
+        model_name: &str,
+        dimension: usize,
+        limit: usize,
+    ) -> Result<Vec<PendingAgentMemoryEmbedding>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, body, embedding_model, embedding_dimension, embedding IS NULL
+             FROM agent_memories
+             WHERE lifecycle = 'active'
+               AND (expires_at IS NULL OR expires_at > datetime('now'))
+               AND (
+                    embedding IS NULL
+                    OR COALESCE(embedding_model, '') <> ?1
+                    OR embedding_dimension IS NULL
+                    OR embedding_dimension <> ?2
+               )
+             ORDER BY id DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![model_name, dimension as i64, limit as i64], |row| {
+            Ok(PendingAgentMemoryEmbedding {
+                id: row.get(0)?,
+                body: row.get(1)?,
+                embedding_model: row.get(2)?,
+                embedding_dimension: row.get(3)?,
+                embedding_missing: row.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(MemoryError::from)
+    }
+}
+
+fn pending_embedding_reason(
+    row: &PendingAgentMemoryEmbedding,
+    model_name: &str,
+    dimension: usize,
+) -> Option<String> {
+    if row.embedding_missing {
+        return Some("embedding_missing".to_string());
+    }
+    if row.embedding_model.as_deref() != Some(model_name) {
+        return Some(format!(
+            "embedding_model_mismatch:stored={}:provider={}",
+            row.embedding_model.as_deref().unwrap_or("none"),
+            model_name
+        ));
+    }
+    if row.embedding_dimension != Some(dimension as i64) {
+        return Some(format!(
+            "embedding_dimension_mismatch:stored={}:provider={}",
+            row.embedding_dimension
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "none".to_string()),
+            dimension
+        ));
+    }
+    None
 }
 
 fn insert_operation_row(
@@ -637,9 +1056,32 @@ fn recall_terms(text: &str) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embed_provider::EmbeddingProvider;
     use crate::schema::run_migrations;
     use rusqlite::Connection;
     use std::sync::Mutex;
+
+    struct StaticProvider {
+        vector: Vec<f32>,
+    }
+
+    impl EmbeddingProvider for StaticProvider {
+        fn embed(&self, _text: &str) -> Result<Vec<f32>, MemoryError> {
+            Ok(self.vector.clone())
+        }
+
+        fn dimension(&self) -> usize {
+            self.vector.len()
+        }
+
+        fn is_available(&self) -> bool {
+            true
+        }
+
+        fn model_name(&self) -> &str {
+            "test-provider"
+        }
+    }
 
     fn test_db() -> Database {
         let db = Database {
@@ -811,6 +1253,105 @@ mod tests {
     }
 
     #[test]
+    fn recall_active_hybrid_uses_vector_when_provider_and_embeddings_exist() {
+        let db = test_db();
+        let store = AgentMemoryStore::new(&db);
+        let vector_match = store
+            .insert(&memory(
+                "用户之前排查 Windows 文件资源管理器里的图片路径异常。",
+                "episode",
+            ))
+            .unwrap();
+        let other = store
+            .insert(&memory("A different browser note.", "episode"))
+            .unwrap();
+        store
+            .set_memory_embedding(vector_match, &[1.0, 0.0], "test-provider")
+            .unwrap();
+        store
+            .set_memory_embedding(other, &[0.0, 1.0], "test-provider")
+            .unwrap();
+        let provider = StaticProvider {
+            vector: vec![1.0, 0.0],
+        };
+
+        let recalled = store
+            .recall_active_hybrid("图片目录打不开", 2, Some(&provider))
+            .unwrap();
+
+        assert_eq!(recalled[0].memory.id, Some(vector_match));
+        assert_eq!(recalled[0].source, "hybrid_vector");
+        assert_eq!(recalled[0].vector_score, Some(1.0));
+        assert_eq!(recalled[0].fallback_reason, None);
+    }
+
+    #[test]
+    fn recall_active_hybrid_records_text_fallback_when_provider_missing() {
+        let db = test_db();
+        let store = AgentMemoryStore::new(&db);
+        let matched = store
+            .insert(&memory(
+                "Cozmio memory flywheel should enter popup context.",
+                "episode",
+            ))
+            .unwrap();
+
+        let recalled = store
+            .recall_active_hybrid("memory flywheel", 2, None)
+            .unwrap();
+
+        assert_eq!(recalled.len(), 1);
+        assert_eq!(recalled[0].memory.id, Some(matched));
+        assert_eq!(recalled[0].source, "text_fallback");
+        assert_eq!(
+            recalled[0].fallback_reason.as_deref(),
+            Some("embedding_provider_not_configured")
+        );
+        assert!(recalled[0].score > 0.0);
+    }
+
+    #[test]
+    fn embed_pending_active_memories_writes_embedding_metadata() {
+        let db = test_db();
+        let store = AgentMemoryStore::new(&db);
+        let memory_id = store
+            .remember_memory(write(
+                "Session feedback fact. 用户点击“没用”：不要重复建议执行端。",
+                "reflection",
+                "experience:trace-live-proof:session_feedback_not_useful",
+            ))
+            .unwrap();
+        let provider = StaticProvider {
+            vector: vec![0.25, 0.75],
+        };
+
+        let result = store
+            .embed_pending_active_memories(8, "test", provider.model_name(), &provider)
+            .unwrap();
+
+        assert_eq!(result.embedded, 1);
+        assert_eq!(result.failed, 0);
+        assert_eq!(result.model, "test-provider");
+        assert_eq!(result.dimension, 2);
+        assert_eq!(result.rows[0].memory_id, memory_id);
+        assert_eq!(result.rows[0].status, "embedded");
+
+        let conn = db.conn.lock().unwrap();
+        let (embedding_len, model, dimension, generated_at): (i64, String, i64, String) = conn
+            .query_row(
+                "SELECT length(embedding), embedding_model, embedding_dimension, embedding_generated_at
+                 FROM agent_memories WHERE id = ?1",
+                params![memory_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert!(embedding_len > 0);
+        assert_eq!(model, "test-provider");
+        assert_eq!(dimension, 2);
+        assert!(!generated_at.trim().is_empty());
+    }
+
+    #[test]
     fn schema_migration_adds_target_columns_and_tables_idempotently() {
         let db = test_db();
         run_migrations(&db).unwrap();
@@ -820,6 +1361,8 @@ mod tests {
             ("agent_memories", "supersedes_id"),
             ("memory_operations", "operation_type"),
             ("memory_operations", "resulting_memory_id"),
+            ("agent_memories", "embedding"),
+            ("agent_memories", "embedding_dimension"),
             ("consolidation_runs", "packet_json"),
             ("experience_sources", "factual_text"),
         ];

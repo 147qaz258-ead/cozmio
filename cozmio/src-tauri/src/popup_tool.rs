@@ -68,7 +68,9 @@ pub fn parse_request_user_attention(output: &str) -> Result<Option<PopupToolRequ
     match inspect_request_user_attention(output) {
         PopupToolInspection::NoMarker | PopupToolInspection::UnsupportedTool { .. } => Ok(None),
         PopupToolInspection::Malformed { reason } => Err(reason),
-        PopupToolInspection::EmptyMessage => Err("request_user_attention message is empty".to_string()),
+        PopupToolInspection::EmptyMessage => {
+            Err("request_user_attention message is empty".to_string())
+        }
         PopupToolInspection::Request(request) => Ok(Some(request)),
     }
 }

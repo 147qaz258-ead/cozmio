@@ -86,4 +86,8 @@ impl crate::embed_provider::EmbeddingProvider for FastEmbedProvider {
     fn is_available(&self) -> bool {
         self.available
     }
+
+    fn model_name(&self) -> &str {
+        "fastembed-default"
+    }
 }
