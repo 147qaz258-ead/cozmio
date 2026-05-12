@@ -19,22 +19,35 @@ pub struct ProjectProfile {
 }
 
 impl ProjectProfile {
-    pub fn cozmio_default() -> Self {
+    pub fn empty(workspace_root: PathBuf) -> Self {
         Self {
-            profile_id: String::from("cozmio"),
-            workspace_root: workspace_root(),
-            fact_sources: vec![
-                FactSource::file("claude-progress.txt", "claude-progress.txt", 6000),
-                FactSource::file("feature_list.json", "feature_list.json", 6000),
-                FactSource::file(
-                    "verification/last_result.json",
-                    "verification/last_result.json",
-                    5000,
-                ),
-                FactSource::git("git status --short", &["status", "--short"], 4000),
-                FactSource::git("git log --oneline -5", &["log", "--oneline", "-5"], 4000),
-            ],
+            profile_id: String::from("unprofiled"),
+            workspace_root,
+            fact_sources: Vec::new(),
         }
+    }
+
+    pub fn load_or_empty(workspace_root: PathBuf) -> Self {
+        let profile_path = workspace_root.join(".cozmio").join("project.toml");
+        Self::load_from_path(&profile_path, workspace_root.clone())
+            .unwrap_or_else(|| Self::empty(workspace_root))
+    }
+
+    fn load_from_path(path: &Path, workspace_root: PathBuf) -> Option<Self> {
+        let content = std::fs::read_to_string(path).ok()?;
+        let profile_id = parse_string_value(&content, "profile_id")
+            .unwrap_or_else(|| String::from("project-profile"));
+        let progress_files = parse_string_array(&content, "progress_files");
+        let fact_sources = progress_files
+            .iter()
+            .map(|relative_path| FactSource::file(relative_path, relative_path, 6000))
+            .collect();
+
+        Some(Self {
+            profile_id,
+            workspace_root,
+            fact_sources,
+        })
     }
 
     pub fn collect_facts(&self) -> Vec<SourceFact> {
@@ -170,7 +183,7 @@ pub struct PendingSessionProposal {
 }
 
 pub fn create_self_iteration_session(user_goal: String) -> PendingSessionProposal {
-    let profile = ProjectProfile::cozmio_default();
+    let profile = ProjectProfile::load_or_empty(workspace_root());
     let source_refs = profile.collect_facts();
 
     let created_at = chrono::Utc::now().timestamp();
@@ -234,7 +247,7 @@ pub fn create_evidence_triggered_self_iteration_proposal(
 
     let profile = input
         .project_profile
-        .unwrap_or_else(ProjectProfile::cozmio_default);
+        .unwrap_or_else(|| ProjectProfile::load_or_empty(workspace_root()));
     let source_refs = evidence_records_to_source_facts(&input.evidence_records);
     let trigger_fact_refs = input
         .evidence_records
@@ -406,10 +419,113 @@ fn external_or_neutral(value: Option<String>, neutral: &str) -> String {
         .unwrap_or_else(|| neutral.to_string())
 }
 
+fn parse_string_value(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || !trimmed.starts_with(key) {
+            continue;
+        }
+        let (_, value) = trimmed.split_once('=')?;
+        return parse_quoted_string(value.trim());
+    }
+    None
+}
+
+fn parse_string_array(content: &str, key: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut in_array = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+
+        if !in_array {
+            if !trimmed.starts_with(key) {
+                continue;
+            }
+            let Some((_, value)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            if value.starts_with('[') {
+                in_array = true;
+                collect_array_values(value, &mut values);
+                if value.contains(']') {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        collect_array_values(trimmed, &mut values);
+        if trimmed.contains(']') {
+            break;
+        }
+    }
+
+    values
+}
+
+fn collect_array_values(line: &str, values: &mut Vec<String>) {
+    let mut rest = line;
+    while let Some(start) = rest.find('"') {
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('"') else {
+            break;
+        };
+        values.push(after_start[..end].to_string());
+        rest = &after_start[end + 1..];
+    }
+}
+
+fn parse_quoted_string(value: &str) -> Option<String> {
+    let start = value.find('"')?;
+    let after_start = &value[start + 1..];
+    let end = after_start.find('"')?;
+    Some(after_start[..end].to_string())
+}
+
 fn clip(value: &str, max_chars: usize) -> String {
     let mut clipped = value.chars().take(max_chars).collect::<String>();
     if value.chars().count() > max_chars {
         clipped.push_str("\n...[truncated]");
     }
     clipped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_profile_reads_configured_progress_files() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join(".cozmio")).unwrap();
+        std::fs::write(temp.path().join("status.txt"), "factual status").unwrap();
+        std::fs::write(
+            temp.path().join(".cozmio").join("project.toml"),
+            "profile_id = \"demo\"\nprogress_files = [\n  \"status.txt\"\n]\n",
+        )
+        .unwrap();
+
+        let profile = ProjectProfile::load_or_empty(temp.path().to_path_buf());
+        let facts = profile.collect_facts();
+
+        assert_eq!(profile.profile_id, "demo");
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].source_ref, "status.txt");
+        assert_eq!(facts[0].content, "factual status");
+    }
+
+    #[test]
+    fn project_profile_without_config_has_no_project_specific_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = ProjectProfile::load_or_empty(temp.path().to_path_buf());
+        let facts = profile.collect_facts();
+
+        assert_eq!(profile.profile_id, "unprofiled");
+        assert!(facts.is_empty());
+    }
 }

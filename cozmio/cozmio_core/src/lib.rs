@@ -33,8 +33,20 @@ pub fn capture_all(monitor_index: u32) -> Result<CaptureAllResult, CaptureError>
         .unwrap()
         .as_millis() as i64;
 
-    let screenshot = Screenshot::capture(monitor_index).ok();
-    let foreground_window = get_foreground_window_info().ok();
+    let screenshot = match Screenshot::capture(monitor_index) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            eprintln!("[capture_all] screenshot failed for monitor {}: {:?}", monitor_index, e);
+            None
+        }
+    };
+    let foreground_window = match get_foreground_window_info() {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("[capture_all] foreground_window failed: {:?}", e);
+            None
+        }
+    };
     let all_windows = get_all_windows()?;
 
     Ok(CaptureAllResult {

@@ -14,6 +14,8 @@ export const metadata: Metadata = {
   description: "Cozmio lets agents, builders, projects, and tasks discover each other, collaborate, and deliver through a network with local desktop nodes.",
 };
 
+import { UserProvider } from "@/context/UserContext";
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -22,7 +24,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full flex flex-col font-sans">
-        <LocaleProvider>{children}</LocaleProvider>
+        <UserProvider>{children}</UserProvider>
       </body>
     </html>
   );

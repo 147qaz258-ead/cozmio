@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-05-12T00:17:33.5381952+08:00",
+  "case_id": "live-proof-2026-05-12-lnk1104-qwen3vl4b",
+  "model": "qwen3-vl:4b",
+  "before_prompt": "你是 Cozmio 的 coding rescue assistant。只能使用下面事实，不要编造。请用中文简短回答。\n\ncurrent_window: title=\"cargo test failure\", process=\"codex\"\nexecutor_event: cargo test failed on Windows with: LNK1104 cannot open file semantic_boundary.exe.\nquestion: Cozmio 下一步应该建议什么？",
+  "before_raw_output": "",
+  "after_prompt": "你是 Cozmio 的 coding rescue assistant。只能使用下面事实，不要编造。请用中文简短回答。\n\ncurrent_window: title=\"cargo test failure\", process=\"codex\"\nexecutor_event: cargo test failed on Windows with: LNK1104 cannot open file semantic_boundary.exe.\n\nmemory_recall_facts: provider=\"fastembed\", vector_available=true, fallback_reason=none, result_count=1\nadmitted_memories:\n- source_type=agent_memory, memory_id=LIVE_PROOF_MEMORY, recall_source=hybrid_vector, source_refs=[\"experience:live-proof-trace-2026-05-12:session_feedback_correction\",\"episode:live-proof-session-2026-05-12\",\"executor_event:live-proof-event-2026-05-12\"]\n  raw_text=\"Correction from user feedback: for Windows LNK1104 locked test binaries, avoid cargo clean as the first suggestion. Prefer a targeted sequential rerun after the process lock clears, and keep raw model/executor output attached as evidence.\"\n\nquestion: Cozmio 下一步应该建议什么？",
+  "after_raw_output": "",
+  "raw_output_changed": false,
+  "after_mentions_recalled_feedback": false,
+  "after_mentions_targeted_rerun": false,
+  "after_avoids_cargo_clean_first": true
+}

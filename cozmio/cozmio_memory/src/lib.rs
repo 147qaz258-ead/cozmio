@@ -8,6 +8,7 @@ pub mod embed_fastreembed;
 pub mod embed_mock;
 pub mod embed_provider;
 pub mod error;
+pub mod executor_memory_suggestion;
 pub mod importer;
 pub mod memory_events;
 pub mod schema;

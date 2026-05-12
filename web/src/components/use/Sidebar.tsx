@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { usePathname } from "next/navigation";
-import { Grid3X3, ListChecks, User, Search, Menu, X } from "lucide-react";
+import Link from "next/link";
+import { Grid3X3, ListChecks, User, Search, Plus, Menu, X } from "lucide-react";
+
+/* ──────────────────────────────────────────────────────────
+   Nav routes — each maps to a real Next.js route under /use
+   ────────────────────────────────────────────────────────── */
 
 const navItems = [
   { href: "/use", label: "浏览 Agents", icon: Grid3X3, matchExact: true },
@@ -10,128 +15,135 @@ const navItems = [
   { href: "/use/profile", label: "个人中心", icon: User, matchExact: true },
 ];
 
+/* ──────────────────────────────────────────────────────────
+   Mock history — will be replaced by API once backend ready
+   ────────────────────────────────────────────────────────── */
+
 const recentHistory = [
-  { label: "代码审查助手", time: "2小时前" },
-  { label: "文档翻译 Agent", time: "昨天" },
-  { label: "数据分析任务", time: "3天前" },
+  "帮我整理会议纪要",
+  "分析竞品报告",
+  "代码审查 - auth 模块",
+  "写一篇关于 Agent 的博客",
+  "研究 Q3 市场数据",
 ];
+
+/* ──────────────────────────────────────────────────────────
+   Sidebar
+   ────────────────────────────────────────────────────────── */
 
 export function Sidebar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [search, setSearch] = useState("");
 
   const isActive = (item: (typeof navItems)[number]) => {
     if (item.matchExact) return pathname === item.href;
-    return pathname.startsWith(item.href);
+    return pathname?.startsWith(item.href);
   };
 
-  const sidebarContent = (
-    <>
-      {/* Logo — display only, NOT a link */}
-      <div className="px-5 pt-6 pb-4">
-        <span className="text-[18px] font-extrabold tracking-tight text-[#1a1612]">Cozmio</span>
-      </div>
-
-      {/* Search */}
-      <div className="px-4 pb-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#a09888]" />
-          <input
-            type="text"
-            placeholder="搜索..."
-            className="h-9 w-full rounded-lg border border-[#e5e5e5] bg-white pl-9 pr-3 text-sm text-[#1a1612] outline-none placeholder:text-[#a09888] focus:border-[#d4d4d4]"
-          />
-        </div>
-      </div>
-
-      {/* Navigation */}
-      <nav className="flex-1 px-3">
-        <ul className="space-y-1">
-          {navItems.map((item) => {
-            const active = isActive(item);
-            return (
-              <li key={item.href}>
-                <a
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition ${
-                    active
-                      ? "bg-[rgba(26,22,18,0.05)] font-semibold text-[#1a1612]"
-                      : "text-[#6b6259] hover:bg-[rgba(26,22,18,0.03)]"
-                  }`}
-                >
-                  <item.icon className="h-[18px] w-[18px] shrink-0" />
-                  {item.label}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
-
-      {/* Recent history */}
-      <div className="px-4 pb-4">
-        <p className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-[#a09888]">最近访问</p>
-        <ul className="space-y-1">
-          {recentHistory.map((item) => (
-            <li key={item.label}>
-              <button className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-sm text-[#6b6259] transition hover:bg-[rgba(26,22,18,0.03)]">
-                <span className="truncate">{item.label}</span>
-                <span className="ml-2 shrink-0 text-xs text-[#a09888]">{item.time}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* User avatar */}
-      <div className="border-t border-[#e5e5e5] px-4 py-4">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 shrink-0 rounded-full bg-gradient-to-br from-[#ffd589] to-[#7ee089]" />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-[#1a1612]">用户</p>
-            <p className="truncate text-xs text-[#a09888]">user@cozmio.com</p>
-          </div>
-        </div>
-      </div>
-    </>
-  );
+  const filteredHistory = search
+    ? recentHistory.filter((h) => h.includes(search))
+    : recentHistory;
 
   return (
     <>
       {/* Mobile hamburger */}
       <button
         onClick={() => setMobileOpen(true)}
-        className="fixed left-4 top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white shadow-sm lg:hidden"
+        className="fixed left-4 top-[10px] z-50 flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(0,0,0,0.08)] bg-white shadow-sm lg:hidden"
         aria-label="打开菜单"
       >
-        <Menu className="h-5 w-5 text-[#1a1612]" />
+        <Menu className="h-4 w-4 text-[#1a1612]" />
       </button>
 
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/20 lg:hidden"
+          className="use-mobile-overlay lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
       {/* Sidebar */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#f7f7f8] transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        {/* Mobile close button */}
+      <aside className={`use-sidebar ${mobileOpen ? "open" : ""}`}>
+        {/* Mobile close */}
         <button
           onClick={() => setMobileOpen(false)}
-          className="absolute right-3 top-5 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6259] hover:bg-[rgba(26,22,18,0.05)] lg:hidden"
+          className="absolute right-3 top-4 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6259] hover:bg-[rgba(0,0,0,0.05)] lg:hidden"
           aria-label="关闭菜单"
         >
           <X className="h-4 w-4" />
         </button>
 
-        {sidebarContent}
+        {/* Header */}
+        <div className="use-sidebar-header">
+          <span className="use-sidebar-logo">Cozmio</span>
+          <Link
+            href="/use/tasks/new"
+            className="use-sidebar-new-btn"
+            title="新建任务"
+          >
+            <Plus className="h-4 w-4" />
+          </Link>
+        </div>
+
+        {/* Search */}
+        <div className="relative mx-3 mb-3">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#a1a1aa]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索..."
+            className="use-sidebar-search"
+          />
+        </div>
+
+        {/* Nav section */}
+        <div className="use-sidebar-section-title">导航</div>
+        <div>
+          {navItems.map((item) => {
+            const active = isActive(item);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={`use-sidebar-item ${active ? "active" : ""}`}
+              >
+                <span className="use-sidebar-item-icon">
+                  <Icon className="h-[16px] w-[16px]" />
+                </span>
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* Recent history */}
+        <div className="use-sidebar-history">
+          <div className="use-sidebar-section-title" style={{ padding: "8px 12px 4px" }}>
+            最近
+          </div>
+          {filteredHistory.map((item) => (
+            <button key={item} className="use-history-item">
+              {item}
+            </button>
+          ))}
+          {filteredHistory.length === 0 && (
+            <p className="px-4 py-2 text-xs text-[#a1a1aa]">无匹配历史</p>
+          )}
+        </div>
+
+        {/* User footer */}
+        <div className="use-sidebar-footer">
+          <div className="use-sidebar-avatar">U</div>
+          <div className="min-w-0 flex-1">
+            <div className="use-sidebar-user-name">User</div>
+            <div className="use-sidebar-user-plan">Free Plan</div>
+          </div>
+        </div>
       </aside>
     </>
   );

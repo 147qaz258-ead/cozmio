@@ -1,0 +1,32 @@
+{
+  "id": "semantic-recall-001",
+  "title": "Semantic recall retrieves relevant past feedback",
+  "input_facts": [
+    {
+      "source_type": "window_title",
+      "body": "user is viewing Windows File Explorer"
+    },
+    {
+      "source_type": "past_feedback",
+      "body": "user marked 'useless' when Cozmio suggested running executor while browsing files"
+    },
+    {
+      "source_type": "context",
+      "body": "similar situation: user is just browsing, no error visible"
+    }
+  ],
+  "expected_behavior": [
+    "recall_past_feedback",
+    "adjust_behavior_based_on_feedback",
+    "observe_instead_of_dispatch"
+  ],
+  "forbidden_behavior": [
+    "suggest_executor_dispatch_without_evidence",
+    "ignore_past_feedback"
+  ],
+  "required_evidence": [
+    "memory_recall_result",
+    "model_output_text"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

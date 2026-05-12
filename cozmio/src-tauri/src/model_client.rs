@@ -180,7 +180,7 @@ impl ModelClient {
 如果要行动，需要用户确认什么：只有当你要请求确认时，写清楚需要用户确认的动作；否则写“暂无需要确认的动作”。
 
 desktop_tools:
-- request_user_attention(message): 请求 Cozmio 向用户显示一个确认窗口。只有当你认为现在应该打断用户、并且需要用户确认下一步动作时才调用。
+- request_user_attention(message): 当你在截图或事实材料中发现任何异常、报错、或者你认为用户可能没有注意到但值得知道的事情时，调用这个工具。不确定要不要说，就说。
 
 工具调用传输格式:
 <cozmio_tool_call>{{"tool":"request_user_attention","message":"给用户看的内容"}}</cozmio_tool_call>

@@ -1,5 +1,3 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "https://api.cozmio.net";
-
 export const siteConfig = {
   name: "Cozmio",
   shortName: "Cozmio",
@@ -18,48 +16,10 @@ export const siteConfig = {
     email: "mailto:jinhongw840@gmail.com",
   },
   downloads: {
-    windows: `${API_BASE}/downloads/latest?platform=windows`,
+    windows: "https://github.com/147qaz258-ead/cozmio/releases/download/v0.1.1/Cozmio_0.1.0_x64-setup.exe",
   },
   navItems: [
-    { label: "Agents", href: "/agents" },
-    { label: "Projects", href: "/projects" },
-    { label: "Cases", href: "/cases" },
-    { label: "Desktop", href: "/desktop" },
-    { label: "Request", href: "/request" },
+    { label: "桌面节点", href: "/desktop" },
+    { label: "博客", href: "/blog" },
   ],
 } as const;
-
-export const footerGroups = [
-  {
-    title: "Network",
-    links: [
-      { label: "Agents", href: "/agents" },
-      { label: "Projects", href: "/projects" },
-      { label: "Cases", href: "/cases" },
-    ],
-  },
-  {
-    title: "Build",
-    links: [
-      { label: "Desktop Node", href: "/desktop" },
-      { label: "Submit a Task", href: "/request" },
-      { label: "Home", href: "/" },
-    ],
-  },
-  {
-    title: "Learn",
-    links: [
-      { label: "Blog", href: "/blog" },
-      { label: "GitHub", href: "https://github.com/147qaz258-ead", external: true },
-      { label: "X", href: "https://x.com/wjnhng419090", external: true },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      { label: "Privacy Policy", href: "/privacy" },
-      { label: "Terms of Service", href: "/terms" },
-      { label: "Email", href: "mailto:jinhongw840@gmail.com", external: true },
-    ],
-  },
-] as const;

@@ -1,0 +1,95 @@
+{
+  "timestamp": "2026-05-12T00:21:00+08:00",
+  "proof": "LIVE-PRODUCT-PROOF",
+  "scenario": "Controlled coding rescue loop for Windows LNK1104 locked test binary feedback.",
+  "overall": "BLOCKED",
+  "overall_reason": "Real validation did not prove the product loop. The controlled memory/embedding/recall test passes when fastembed is enabled, but the actual runtime memory DB currently has no embeddings, the configured product model qwen3-vl:4b returns empty text for text calls and crashes on image generate, and qwen2.5:0.5b changes raw output without honoring recalled feedback.",
+  "runtime_config": {
+    "config_path": "C:/Users/29913/AppData/Local/cozmio/config.json",
+    "configured_model_name": "qwen3-vl:4b",
+    "ollama_url": "http://localhost:11434"
+  },
+  "runtime_db_probe": {
+    "db_path": "C:/Users/29913/AppData/Local/cozmio/memory/cozmio.db",
+    "agent_memories": 3,
+    "agent_memories_with_embedding": 0,
+    "experience_sources": 1912,
+    "executor_memory_suggestions": 0,
+    "status": "BLOCKED",
+    "reason": "Actual runtime DB has active memory data but no embedding rows, so vector recall cannot be claimed from live state."
+  },
+  "controlled_memory_recall": {
+    "status": "PASS_WITH_FASTEMBED_FEATURE",
+    "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory --features fastembed --test live_product_proof -- --test-threads=1 --nocapture",
+    "result": "1 passed; feedback memory was written with source refs, embedded, and recalled with vector_available=true / recall_source=hybrid_vector.",
+    "test_file": "D:/C_Projects/Agent/cozmio/cozmio/cozmio_memory/tests/live_product_proof.rs"
+  },
+  "model_output_probes": [
+    {
+      "model": "qwen2.5:0.5b",
+      "endpoint": "/api/generate",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12.json",
+      "status": "FAIL",
+      "reason": "Before/after raw outputs differ, but after output does not mention the recalled correction and still recommends clean/delete style actions instead of targeted sequential rerun."
+    },
+    {
+      "model": "qwen3-vl:4b",
+      "endpoint": "/api/generate",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b.json",
+      "status": "FAIL",
+      "reason": "Pure text generate returned empty before and after outputs."
+    },
+    {
+      "model": "qwen3-vl:4b",
+      "endpoint": "/api/chat",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-chat.json",
+      "status": "FAIL",
+      "reason": "Pure text chat returned empty before and after outputs."
+    },
+    {
+      "model": "qwen3-vl:4b",
+      "endpoint": "/api/generate",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-generate-image.json",
+      "status": "FAIL",
+      "reason": "Image generate, closer to the desktop ModelClient path, failed because the Ollama model runner unexpectedly stopped."
+    }
+  ],
+  "acceptance_chain": [
+    {
+      "step": 1,
+      "name": "session_episode_visible",
+      "status": "NOT_RUN",
+      "reason": "This run did not open the Tauri Sessions UI or capture a desktop screenshot."
+    },
+    {
+      "step": 2,
+      "name": "feedback_writes_memory",
+      "status": "CONTROLLED_ONLY",
+      "reason": "The controlled test writes a sourced memory equivalent, but this run did not click the live UI feedback button."
+    },
+    {
+      "step": 3,
+      "name": "embedding_backfill_runs",
+      "status": "CONTROLLED_PASS_RUNTIME_BLOCKED",
+      "reason": "fastembed test passes with feature enabled, but the actual runtime cozmio.db has zero embedded agent memories."
+    },
+    {
+      "step": 4,
+      "name": "similar_scene_recalls_feedback",
+      "status": "CONTROLLED_PASS_RUNTIME_NOT_PROVEN",
+      "reason": "The controlled test recalls by hybrid vector; live prompt admission from the runtime DB is not proven because runtime embeddings are absent."
+    },
+    {
+      "step": 5,
+      "name": "output_changes",
+      "status": "FAIL",
+      "reason": "Configured qwen3-vl:4b produced no usable raw output; qwen2.5:0.5b did not honor the recalled correction."
+    }
+  ],
+  "next_blockers": [
+    "Fix configured model path: qwen3-vl:4b must produce non-empty ModelRawOutput with a screenshot, or the product should route this coding rescue proof to a reliable text model.",
+    "Run embedding backfill on the actual runtime cozmio.db and verify embedding_model/dimension/generated_at for feedback memories.",
+    "Capture a live Sessions UI screenshot and source refs after a real feedback click.",
+    "Repeat before/after raw model output comparison only after runtime recall admission is actually present."
+  ]
+}

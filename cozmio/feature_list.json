@@ -76,6 +76,102 @@
     "notes": "等待具体计划"
   },
   {
+    "id": "RP-EMS1-EMS2",
+    "category": "agent-memory",
+    "title": "Executor Memory Suggestion minimal backend slice",
+    "type": "traditional_software",
+    "description": "Executor may emit raw memory suggestion blocks (marker-detected). Store captures with source refs. User can accept (writes AgentMemory) or ignore. Accepted memories flow into existing embedding backfill.",
+    "verification_script": "cargo test -p cozmio executor_adapter; cargo test -p cozmio_memory executor_memory_suggestion; cargo test -p cozmio --test semantic_boundary; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "Production entry wired: list_executor_events/get_executor_session_detail now capture marker-bearing executor output into pending executor_memory_suggestions idempotently by event_id. cozmio_memory 33 tests, executor_adapter 28 tests, commands executor_event 3 tests, semantic_boundary, cargo check, and full cozmio tests pass."
+    },
+    "notes": "Marker detection only (no semantic parsing). Adapter preserves original marker-to-end raw text plus factual source refs. Pending suggestions are created from real executor event/session detail reads; accept writes AgentMemory via remember_memory with producer=executor-memory-suggestion-channel, layer=hot_context_proposal. Embedding triggered as best-effort post-accept."
+  },
+  {
+    "id": "RP-EMS3",
+    "category": "agent-memory",
+    "title": "Session UI memory suggestion review panel",
+    "type": "traditional_software",
+    "description": "Sessions.js renders a memory suggestions panel in session detail view. Shows pending suggestions with raw_text, source refs. User can accept, accept with correction, or ignore. Calls list/accept/ignore Tauri commands.",
+    "verification_script": "cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "Sessions.js: renderMemorySuggestionsPanel, loadMemorySuggestions, renderMemorySuggestionItem, acceptMemorySuggestion, acceptMemorySuggestionCorrected, ignoreMemorySuggestion. 138 lines added."
+    },
+    "notes": "Panel loads pending suggestions asynchronously after session detail renders. Accept triggers embedding backfill. Correction uses window.prompt for user input."
+  },
+  {
+    "id": "RP-CL1",
+    "category": "prompt-contract",
+    "title": "Prompt output contract: help candidate first",
+    "type": "traditional_software",
+    "description": "Model prompt guides natural-language output in 4 sections (看到什么/可能能帮什么/为什么现在不行动/如果要行动需要确认什么). no_tool_call_marker renamed to observation_recorded internally.",
+    "verification_script": "cargo test -p cozmio prompt_context; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "Prompt at model_client.rs:166-198 already has 4-section structure. main_loop.rs: no_tool_call_marker renamed to observation_recorded. StatusPanel.js shows observation sections as primary content."
+    },
+    "notes": "Model output contract: write helpful natural-language response from facts; request action only when confirmation needed. Raw tool marker hidden in collapsed debug section."
+  },
+  {
+    "id": "RP-CL2",
+    "category": "memory-recall",
+    "title": "Hybrid memory recall activation",
+    "type": "traditional_software",
+    "description": "prompt_context.rs uses recall_active_hybrid_with_status for vector+text retrieval with fallback. Memory recall facts include provider, vector_available, fallback_reason.",
+    "verification_script": "cargo test -p cozmio prompt_context; cargo test -p cozmio resonance; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "prompt_context.rs:312 uses recall_active_hybrid_with_status. live_product_proof_feedback_memory_changes_next_prompt_context test passes. resonance.rs:7 tests pass."
+    },
+    "notes": "Hybrid vector+text recall active. Fallback to text-only records mechanical reason. No semantic labels in recall path."
+  },
+  {
+    "id": "RP-CL6",
+    "category": "feedback-loop",
+    "title": "Feedback-to-memory-to-recall loop",
+    "type": "traditional_software",
+    "description": "Session feedback writes AgentMemory with source_refs. Memory is embedded and recalled via hybrid search. Prompt context includes recalled feedback for similar scenes.",
+    "verification_script": "cargo test -p cozmio prompt_context; cargo test -p cozmio experience_recorder; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "experience_recorder::session_feedback_writes_sourced_memory_from_user_action passes. prompt_context live_product_proof test confirms feedback memory changes next prompt context."
+    },
+    "notes": "Full loop: feedback click → memory write → embedding → hybrid recall → prompt context changes. Source refs include session/trace/event IDs."
+  },
+  {
+    "id": "RP-CL10",
+    "category": "ui-cleanup",
+    "title": "UI cleanup for dead/technical fields",
+    "type": "traditional_software",
+    "description": "Remove confidence_score display when 0. Hide no_tool_call_marker from primary UI. StatusPanel shows observation sections as primary content.",
+    "verification_script": "cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "HistoryList.js: confidence_score hidden when 0. main_loop.rs: no_tool_call_marker renamed to observation_recorded. StatusPanel.js: 4-section observation is primary view, raw marker in collapsed details."
+    },
+    "notes": "StatusPanel already had observation sections as primary view. Confidence score only shown when > 0. Raw debug markers in collapsed details section."
+  },
+  {
     "id": "MEMORY-FLYWHEEL-WIDE-STAGE",
     "category": "agent-memory",
     "title": "Agent self-maintained automatic memory flywheel",
@@ -86,5 +182,85 @@
     "passes": false,
     "last_verification": null,
     "notes": "Wide stage execution started from docs/superpowers/plans/2026-05-07-agent-self-maintained-memory-flywheel-wide-stage-plan.md. Current target: automatic experience capture -> consolidation -> recall/inspector/replay path."
+  },
+  {
+    "id": "RP-IR1",
+    "category": "intent-resonance",
+    "title": "ScenePacket factual input builder",
+    "type": "traditional_software",
+    "description": "ScenePacket contains only observable facts (timestamp, window_title, process_name, cwd, recent_event_summaries, run_guide_text, session_context, user_feedback_refs). No semantic labels (is_oscillating, stuck, task_stage, user_intent). Includes build_from_facts, to_prompt_lines, and forbidden term validation.",
+    "verification_script": "cargo test -p cozmio scene_packet; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "9 tests passed: build_from_facts, forbidden field detection, prompt line rendering, clipping, empty packet, recent event limiting."
+    },
+    "notes": "Part of Intent Resonance Layer design (docs/superpowers/specs/2026-05-11-intent-resonance-layer-design.md). Factual envelope only — semantic interpretation belongs to the model."
+  },
+  {
+    "id": "RP-IR2",
+    "category": "intent-resonance",
+    "title": "ResonanceHit retrieval from agent memory",
+    "type": "traditional_software",
+    "description": "query_resonance retrieves original memory texts and scores via AgentMemoryStore recall. Supports hybrid vector+text retrieval when embeddings available, falls back to text-only matching with fallback reason recorded.",
+    "verification_script": "cargo test -p cozmio resonance; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "7 tests passed: text fallback, vector retrieval, empty store, source refs preservation, layer preservation, fallback reason recording, limit enforcement."
+    },
+    "notes": "Part of Intent Resonance Layer design. Code owns the retrieval envelope (score, source_refs, layer). Body text is pass-through from memory."
+  },
+  {
+    "id": "RP-EMS5",
+    "category": "agent-memory",
+    "title": "Memory suggestion prompt instruction in context",
+    "type": "traditional_software",
+    "description": "append_memory_suggestion_instruction adds Chinese+English marker instruction to prompt context, so the model knows to emit Cozmio 记忆建议： blocks when reusable experience is produced.",
+    "verification_script": "cargo test -p cozmio prompt_context; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "append_memory_suggestion_instruction exists at prompt_context.rs:620, called at line 164 in build_prompt_context. Marker matches executor_adapter extraction constants."
+    },
+    "notes": "Prompt instruction uses Chinese marker 'Cozmio 记忆建议：' and English 'Cozmio Memory Suggestion:'. These match MEMORY_SUGGESTION_MARKERS in executor_adapter.rs."
+  },
+  {
+    "id": "RP-DD3",
+    "category": "agent-memory",
+    "title": "Daily dream review and accept/reject path",
+    "type": "traditional_software",
+    "description": "Tauri commands to list pending daily dream artifacts, accept (writes AgentMemory with producer=daily-dream-channel), or reject (updates lifecycle). Commands extracted to daily_dream_commands.rs.",
+    "verification_script": "cargo test -p cozmio daily_dream; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-11",
+      "summary": "daily_dream_commands.rs (176 lines) contains list_daily_dream_artifacts, accept_daily_dream_proposal, reject_daily_dream_proposal. Registered in main.rs invoke_handler. DailyDreamLifecycle::Rejected variant exists."
+    },
+    "notes": "Accept writes AgentMemory via remember_memory with producer=daily-dream-channel, layer=hot_context_proposal. Best-effort embedding post-accept. Commands registered in main.rs."
+  },
+  {
+    "id": "RP-LIVE1",
+    "category": "verification",
+    "title": "5-step live product proof chain",
+    "type": "model_output_validated",
+    "description": "Proves closed-loop works: session episode visible → feedback writes memory → embedding backfill → similar scene recalls feedback → output changes. Current real validation is blocked by runtime model output and live DB embedding state.",
+    "verification_script": "cargo test -p cozmio prompt_context; cargo test -p cozmio experience_recorder; cargo test -p cozmio resonance; cargo test -p cozmio scene_packet; cargo test -p cozmio --test semantic_boundary",
+    "status": "blocked",
+    "passes": false,
+    "last_verification": {
+      "status": "blocked",
+      "timestamp": "2026-05-12",
+      "summary": "Real validation failed to prove product behavior: controlled fastembed memory/vector recall passes, but actual runtime cozmio.db has zero embedded agent memories; configured qwen3-vl:4b returns empty raw output for text generate/chat and crashes on image generate; qwen2.5:0.5b ignores recalled correction."
+    },
+    "notes": "Code-structure tests are not enough. Full end-to-end proof requires desktop UI screenshot, real feedback click, runtime embedding backfill, recall admission from live DB, and before/after raw model output that honors recalled feedback."
   }
 ]

@@ -1,30 +1,52 @@
 "use client";
 
-import { useState } from "react";
-import { Send } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Send, Paperclip } from "lucide-react";
 
 export function InputBox() {
   const [value, setValue] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Auto-resize textarea
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.style.height = "24px";
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+    }
+  }, [value]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!value.trim()) return;
-    // Pure UI — no API call yet
-    setValue("");
+    
+    try {
+      const result = await createTask({
+        title: value.slice(0, 30) + (value.length > 30 ? "..." : ""),
+        prompt: value,
+      });
+      console.log("Task Created:", result);
+      setValue("");
+      // Redirect to tasks list or task detail if backend provides id
+      window.location.href = `/use/tasks`;
+    } catch (err) {
+      console.error("Failed to create task:", err);
+      alert("提交任务失败，请检查后端连接");
+    }
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="shrink-0 border-t border-[#f0ece6] bg-white px-6 py-4"
-    >
-      <div className="mx-auto flex max-w-3xl items-end gap-3">
+    <div className="use-input-area">
+      <form onSubmit={handleSubmit} className="use-input-wrapper">
+        <button type="button" className="p-1 text-[#a1a1aa] hover:text-[#1a1612] transition-colors">
+          <Paperclip className="h-5 w-5" />
+        </button>
         <textarea
+          ref={textareaRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="描述你的任务..."
+          placeholder="给 Agent 下达指令..."
           rows={1}
-          className="min-h-[40px] max-h-[120px] flex-1 resize-none rounded-lg border border-[#e5e5e5] bg-white px-4 py-2.5 text-sm text-[#1a1612] outline-none placeholder:text-[#a09888] focus:border-[#d4d4d4]"
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -32,14 +54,18 @@ export function InputBox() {
             }
           }}
         />
-        <button
-          type="submit"
-          disabled={!value.trim()}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#1a1612] text-white transition hover:bg-[#2a2521] disabled:cursor-not-allowed disabled:opacity-40"
+        <button 
+          type="submit" 
+          disabled={!value.trim()} 
+          className="use-input-send"
+          title="发送指令"
         >
           <Send className="h-4 w-4" />
         </button>
-      </div>
-    </form>
+      </form>
+      <p className="use-input-hint">
+        Cozmio 可以产生错误。请核查重要信息。
+      </p>
+    </div>
   );
 }

@@ -39,6 +39,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut consecutive_panics: u32 = 0;
     let mut last_evaluated_window_title = String::new();
     let mut last_evaluated_at: Option<i64> = None;
+    let mut last_process_context: Option<crate::window_monitor::ProcessContext> = None;
 
     loop {
         // Watchdog: detect long-running iterations by elapsed time.
@@ -55,7 +56,16 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         iteration_start = Some(std::time::Instant::now());
         let state = app_handle.state::<AppState>();
         let active_config = commands::current_config_snapshot(state.inner());
-        let poll_interval = Duration::from_secs(active_config.poll_interval_secs.max(1));
+
+        // Sensing Gain: adaptive poll interval based on previous iteration's window activity
+        let sensing_config = crate::window_monitor::SensingGainConfig::from_base(
+            active_config.poll_interval_secs.max(1),
+        );
+        let effective_interval_secs = last_process_context
+            .as_ref()
+            .map(|ctx| crate::window_monitor::compute_effective_poll_interval(&sensing_config, ctx))
+            .unwrap_or(sensing_config.base_interval_secs);
+        let poll_interval = Duration::from_secs(effective_interval_secs);
 
         // === Startup update check (once per startup) ===
         if !startup_update_check_done {
@@ -305,25 +315,26 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             Ok(output) => output,
             Err(e) => {
                 log::error!("Model call failed: {}", e);
-                // Recovery loop: classify failure and record recovery recommendation
-                let failure_type = crate::recovery::classify_failure(&e, "model_error");
-                let (recovery_action, explanation) =
-                    crate::recovery::recommend_recovery(&failure_type);
-                log::warn!(
-                    "[RECOVERY] failure={:?} action={:?} explanation={}",
-                    failure_type,
-                    recovery_action,
-                    explanation
-                );
+                // Recovery-to-decision bridge: classify failure, record recovery,
+                // and create a decision item for the user to resolve.
                 let recovery_trace_id =
                     format!("recovery-{}", chrono::Utc::now().timestamp_millis());
-                if let Err(rec_err) = crate::recovery::record_recovery(
+                match crate::recovery::create_recovery_decision_from_failure(
                     &recovery_trace_id,
-                    &failure_type,
-                    &recovery_action,
-                    &explanation,
+                    &e,
+                    "model_error",
                 ) {
-                    log::warn!("[RECOVERY] Failed to record recovery: {}", rec_err);
+                    Ok((record, decision)) => {
+                        log::warn!(
+                            "[RECOVERY] recovery_id={} failure_type={:?} decision_id={}",
+                            record.id,
+                            record.failure_type,
+                            decision.id
+                        );
+                    }
+                    Err(rec_err) => {
+                        log::warn!("[RECOVERY] Failed to create recovery decision: {}", rec_err);
+                    }
                 }
                 set_tray_state(&app_handle, TrayState::Idle);
                 // Clear stale pending confirmation when model is unreachable
@@ -393,7 +404,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 .map(|request| request.message.as_str()),
         );
         let no_popup_reason = match &popup_inspection {
-            crate::popup_tool::PopupToolInspection::NoMarker => "no_tool_call_marker",
+            crate::popup_tool::PopupToolInspection::NoMarker => "observation_recorded",
             crate::popup_tool::PopupToolInspection::Malformed { .. } => "malformed_tool_call",
             crate::popup_tool::PopupToolInspection::UnsupportedTool { .. } => {
                 "unsupported_tool_call"
@@ -643,6 +654,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             snapshot.window_info.process_name.clone(),
             snapshot.timestamp,
         );
+        last_process_context = Some(process_context.clone());
 
         log::debug!(
             "[MAIN_LOOP] Iteration complete, entering sleep for {:?}",

@@ -1,46 +1,81 @@
 {
-  "timestamp": "2026-05-11T20:05:00+08:00",
-  "task": "RP-DD1/RP-DD2 Daily Dream minimal backend slice",
-  "status": "DONE",
-  "product_type": "model_output_validated_backend_artifact",
-  "scope": "Daily Dream packet builder, natural-language prompt builder, raw Markdown artifact writer, pending_review metadata, and a minimal Tauri command wired to the existing text/consolidation model path.",
-  "semantic_boundary": {
-    "status": "preserved",
-    "summary": "Rust collects, sorts, counts, truncates, cites, and writes source facts only. The model is asked for raw Markdown. The artifact lifecycle is pending_review. No stable memory write, embedding trigger, run-guide mutation, Intent Resonance, or Executor Memory Suggestion path was added."
-  },
+  "timestamp": "2026-05-12T00:21:00+08:00",
+  "task": "Live Product Proof real validation",
+  "status": "BLOCKED",
+  "product_type": "desktop_ui_runtime",
+  "scope": "Started a real/controlled validation of the first Cozmio landing point: feedback memory -> embedding -> recall admission -> next raw model output change.",
+  "summary": "The proof is not pass. Controlled memory write/embed/vector recall passes with fastembed enabled, but actual runtime DB has zero embedded agent memories, and the configured qwen3-vl:4b model produced no usable raw output in text mode and crashed on image generate.",
   "commands": [
     {
-      "command": "cargo fmt --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "command": "ollama list",
       "status": "pass",
-      "output": ""
+      "output": "Available models: qwen2.5:0.5b, qwen3-vl:4b, qwen3-vl:8b"
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio daily_dream -- --test-threads=1",
-      "status": "pass",
-      "output": "Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 04s\nRunning unittests src\\main.rs\nrunning 3 tests\ntest daily_dream::tests::daily_dream_packet_sorts_counts_and_cites_fact_sources ... ok\ntest daily_dream::tests::daily_dream_prompt_asks_for_natural_markdown_not_backend_schema ... ok\ntest daily_dream::tests::daily_dream_writer_preserves_raw_text_as_pending_review ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 273 filtered out; finished in 0.01s\nRunning tests\\semantic_boundary.rs\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\nWarnings: existing crate warnings were emitted."
+      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen2.5:0.5b before/after recall prompt",
+      "status": "fail_behavior",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12.json",
+      "output": "Raw output changed, but the after output did not honor the recalled correction and still suggested clean/delete style actions."
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio --test semantic_boundary -- --test-threads=1",
-      "status": "pass",
-      "output": "Finished `test` profile [unoptimized + debuginfo] target(s) in 31.92s\nRunning tests\\semantic_boundary.rs\nrunning 3 tests\ntest runtime_popup_is_requested_by_agent_tool_call_not_text_presence ... ok\ntest runtime_prompt_does_not_hardcode_model_silence_or_popup_policy ... ok\ntest runtime_prompt_names_system_material_as_facts_not_conclusions ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s\nWarnings: existing crate warnings were emitted."
+      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen3-vl:4b text before/after recall prompt",
+      "status": "fail_model_output",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b.json",
+      "output": "before_raw_output and after_raw_output were empty."
     },
     {
-      "command": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/chat model=qwen3-vl:4b text before/after recall prompt",
+      "status": "fail_model_output",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-chat.json",
+      "output": "before_raw_output and after_raw_output were empty."
+    },
+    {
+      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen3-vl:4b with control PNG image",
+      "status": "fail_model_runner",
+      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-generate-image.json",
+      "output": "Ollama error: model runner has unexpectedly stopped."
+    },
+    {
+      "command": "python sqlite probe C:/Users/29913/AppData/Local/cozmio/memory/cozmio.db",
+      "status": "blocked_runtime_state",
+      "output": "agent_memories=3, agent_memories_with_embedding=0, experience_sources=1912, executor_memory_suggestions=0"
+    },
+    {
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory --features fastembed --test live_product_proof -- --test-threads=1 --nocapture",
+      "status": "pass_controlled_memory_recall",
+      "output": "1 passed; sourced feedback memory embedded and recalled by hybrid vector."
+    },
+    {
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory --test live_product_proof -- --test-threads=1 --nocapture",
       "status": "pass",
-      "output": "Checking cozmio v0.1.0 (D:\\C_Projects\\Agent\\cozmio\\cozmio\\src-tauri)\nFinished `dev` profile [unoptimized + debuginfo] target(s) in 17.99s\nWarnings: existing crate warnings were emitted."
+      "output": "0 tests under default features; live proof integration test is gated behind fastembed."
+    },
+    {
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory -- --test-threads=1",
+      "status": "pass",
+      "output": "33 passed; 0 failed"
     }
   ],
-  "changed_files_by_this_worker": [
-    "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/daily_dream.rs",
-    "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/main.rs",
-    "D:/C_Projects/Agent/cozmio/verification/last_result.json",
-    "D:/C_Projects/Agent/cozmio/feature_list.json",
-    "D:/C_Projects/Agent/cozmio/claude-progress.txt"
+  "evidence_files": [
+    "D:/C_Projects/Agent/cozmio/verification/live1_evidence.json",
+    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12.json",
+    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b.json",
+    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-chat.json",
+    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-generate-image.json",
+    "D:/C_Projects/Agent/cozmio/cozmio/cozmio_memory/tests/live_product_proof.rs"
   ],
-  "remaining_risks": [
-    "The generate_daily_dream command depends on the configured Ollama text/consolidation model at runtime; tests cover the builder/writer path with injected raw text.",
-    "The daily dream artifact is generated and stored as pending_review only. User review/promote and memory candidate acceptance remain later work.",
-    "The repository had many pre-existing uncommitted changes before this worker; unrelated dirty files were not reverted or normalized.",
-    "cargo check/test still emit existing warnings."
+  "semantic_boundary": {
+    "status": "preserved_in_validation",
+    "summary": "Validation stores and compares raw model outputs. It does not convert model output into intent labels; the failure is judged from observable raw text and mechanical facts: empty output, runner error, embedding count, source refs, vector recall status."
+  },
+  "blocking_findings": [
+    "Configured product model qwen3-vl:4b is not producing usable raw text through local Ollama for this proof. Text generate/chat returned empty; image generate crashed the runner.",
+    "Actual runtime memory DB has no embedded agent memories, so live vector recall from existing product state cannot be claimed.",
+    "qwen2.5:0.5b is a poor fallback for this behavior proof: after recall context, it still ignored the correction."
+  ],
+  "next_required_actions": [
+    "Fix model routing for coding rescue: either make qwen3-vl:4b return non-empty ModelRawOutput with screenshot input or use a reliable text model for local_context reasoning.",
+    "Run and verify embedding backfill against C:/Users/29913/AppData/Local/cozmio/memory/cozmio.db.",
+    "After model and embeddings are healthy, rerun the full live Sessions UI flow with screenshot evidence and before/after raw output artifacts."
   ]
 }

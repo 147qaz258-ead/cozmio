@@ -1,166 +1,137 @@
-import type { Metadata } from "next";
+"use client";
+
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { BlogHeader } from "@/components/blog/BlogHeader";
-import { BlogFooter } from "@/components/blog/BlogFooter";
-import { getAllVolumes, getBookStats } from "@/lib/book";
+import Image from "next/image";
+import { CozPageShell } from "@/components/cozmio/Shell";
+import { CozSection } from "@/components/cozmio/Primitives";
 
-export const metadata: Metadata = {
-  title: "Writing — Pulseclaw 产品思考与更新",
-  description:
-    "Pulseclaw 的产品思考：上下文捕获、证据驱动的 AI 帮助，以及桌面端工具的设计记录。",
-  alternates: { canonical: "/blog" },
-};
-
-export default function BlogIndexPage() {
-  const volumes = getAllVolumes();
-  const stats = getBookStats();
-
-  return (
-    <div className="flex min-h-screen flex-col bg-warm-white">
-      <BlogHeader currentPath="/blog" />
-
-      <main className="flex-1">
-        {/* Hero Section */}
-        <section className="relative overflow-hidden py-16 lg:py-24">
-          {/* Background Pattern */}
-          <div className="absolute inset-0 page-grid opacity-30" />
-
-          <div className="relative mx-auto max-w-6xl px-6">
-            <div className="max-w-3xl">
-              {/* Badge */}
-              <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-mist-blue/20 bg-mist-blue/5 px-4 py-2">
-                <span className="h-2 w-2 rounded-full bg-mist-blue animate-pulse" />
-                <span className="text-sm font-medium text-mist-blue">开源书籍 · 持续更新</span>
-              </div>
-
-              {/* Title */}
-              <h1 className="text-[clamp(2.4rem,5vw,3.6rem)] font-bold leading-tight text-primary-text">
-                从零开始，
-                <span className="text-mist-blue">掌握 AI Agent 框架。</span>
-              </h1>
-
-              {/* Description */}
-              <p className="mt-6 text-lg leading-relaxed text-secondary-text max-w-2xl">
-                这不是官方文档的翻译，也不是 API 参考手册。<br />
-                这是一本写给实践者的书——每章都有可运行的代码和可验证的步骤。
-              </p>
-
-              {/* Stats */}
-              <div className="mt-8 flex flex-wrap gap-6">
-                <Stat value={stats.volumes.toString()} label="卷" />
-                <Stat value={stats.totalChapters.toString()} label="章" />
-                <Stat value={stats.totalWords} label="" />
-              </div>
-
-              {/* CTA */}
-              <div className="mt-10">
-                <Link
-                  href="/book/vol1/ch-01"
-                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-mist-blue to-sage-green px-8 py-4 text-white font-semibold shadow-lg shadow-mist-blue/20 transition-transform hover:scale-105"
-                >
-                  开始阅读
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 8l4 4m0 0l-4 4m4-4H3" />
-                  </svg>
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Volumes Section */}
-        <section className="py-12 lg:py-16">
-          <div className="mx-auto max-w-6xl px-6">
-            {volumes.map((volume, index) => (
-              <div key={volume.id} className="mb-12 last:mb-0">
-                {/* Volume Header */}
-                <div className="mb-6 flex items-end justify-between border-b border-black/6 pb-4">
-                  <div>
-                    <div className="text-xs font-semibold uppercase tracking-widest text-secondary-text/50 mb-1">
-                      {volume.id}
-                    </div>
-                    <h2 className="text-2xl font-bold text-primary-text">
-                      {volume.title}
-                    </h2>
-                  </div>
-                  <div className="text-sm text-secondary-text">
-                    {volume.chapters.length} 章
-                  </div>
-                </div>
-
-                {/* Chapters Grid */}
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {volume.chapters.map((chapter) => (
-                    <Link
-                      key={chapter.slug}
-                      href={`/book/${volume.id}/${chapter.slug}`}
-                      className="group relative overflow-hidden rounded-2xl border border-black/6 bg-white p-5 transition-all hover:border-mist-blue/30 hover:shadow-lg hover:shadow-mist-blue/5"
-                    >
-                      {/* Chapter Number */}
-                      <div className="absolute -right-4 -top-4 text-[5rem] font-bold text-black/[0.03] transition-colors group-hover:text-mist-blue/[0.08]">
-                        {chapter.chapterIndex || index + 1}
-                      </div>
-
-                      {/* Content */}
-                      <div className="relative">
-                        <div className="text-xs font-medium text-mist-blue mb-2">
-                          第 {chapter.chapterIndex || '?'} 章
-                        </div>
-                        <h3 className="font-semibold text-primary-text line-clamp-2 group-hover:text-mist-blue transition-colors">
-                          {chapter.title}
-                        </h3>
-                        {chapter.status === "draft" && (
-                          <span className="mt-3 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-600">
-                            Draft
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Arrow */}
-                      <div className="mt-4 flex items-center text-sm font-medium text-secondary-text/50 transition-colors group-hover:text-mist-blue">
-                        阅读
-                        <svg className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                        </svg>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* About Section */}
-        <section className="py-16 bg-gradient-to-b from-transparent to-mist-blue/5">
-          <div className="mx-auto max-w-6xl px-6">
-            <div className="rounded-3xl border border-mist-blue/10 bg-white/60 p-8 lg:p-12">
-              <h2 className="text-2xl font-bold text-primary-text mb-4">
-                为什么写这本书？
-              </h2>
-              <div className="prose prose-lg max-w-none text-secondary-text">
-                <p>
-                  AI 正在从&quot;你问它答&quot;走向&quot;它替你做&quot;。OpenClaw 是这条路上的一个岔路口，不是最快的，但可能是最诚实的那个。
-                </p>
-                <p>
-                  这本书不教你&quot;5 分钟上手&quot;，而是带你理解底层原理。因为只有理解原理，才能在出问题时知道修哪里。
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      <BlogFooter />
-    </div>
-  );
+interface Volume {
+  id: string;
+  volNumber: string;
+  title: string;
+  description: string;
+  status: string;
+  createdAt: string;
+  slug?: string;
 }
 
-function Stat({ value, label }: { value: string; label: string }) {
+// FALLBACK MOCK DATA
+const MOCK_VOLUMES: Volume[] = [
+  {
+    id: "volume-1",
+    volNumber: "1",
+    title: "Cozmio 核心指南：从本地节点到 Agent 网络",
+    description: "本卷深入探讨了 Cozmio 的底层架构，包括 Desktop Node 如何处理本地执行、长期记忆的构建逻辑。",
+    status: "published",
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: "volume-2",
+    volNumber: "2",
+    title: "Agent 语义边界与执行环境安全",
+    description: "探讨在 Agent 自动化时代，如何定义事实与推断的边界，确保数据主权与隐私保护。",
+    status: "published",
+    createdAt: new Date().toISOString(),
+  }
+];
+
+export default function BlogPage() {
+  const [volumes, setVolumes] = useState<Volume[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    async function fetchVolumes() {
+      try {
+        const response = await fetch("http://localhost:3001/api/admin/cms/volumes", {
+          signal: AbortSignal.timeout(2000) // Don't hang forever
+        });
+        const data = await response.json();
+        if (data.ok && data.data && data.data.length > 0) {
+          setVolumes(data.data);
+        } else {
+          setVolumes(MOCK_VOLUMES);
+        }
+      } catch (err) {
+        console.error("Failed to fetch volumes, using mock fallback:", err);
+        setVolumes(MOCK_VOLUMES);
+      } finally {
+        setLoading(false);
+      }
+    }
+    fetchVolumes();
+  }, []);
+
   return (
-    <div className="flex items-baseline gap-1">
-      <span className="text-3xl font-bold text-primary-text">{value}</span>
-      {label && <span className="text-sm text-secondary-text">{label}</span>}
-    </div>
+    <CozPageShell>
+      {/* Header section inspired by Anthropic */}
+      <CozSection className="pt-20 pb-16 border-bottom border-[#e9ecef]">
+        <div className="flex flex-col md:flex-row items-center gap-12">
+          <div className="flex-1 order-2 md:order-1">
+            <h1 className="text-sm font-bold tracking-widest text-[#1a1612] uppercase mb-4">Engineering at Cozmio</h1>
+            <h2 className="text-5xl md:text-7xl font-black tracking-tighter leading-[0.95] text-[#1a1612]">
+              Inside the team building reliable AI systems
+            </h2>
+          </div>
+          <div className="w-full md:w-[400px] order-1 md:order-2 flex justify-center">
+            <Image 
+              src="/blog_abstract_hero_1778506763385.png" 
+              alt="Abstract Geometry" 
+              width={400} 
+              height={300} 
+              className="object-contain"
+            />
+          </div>
+        </div>
+      </CozSection>
+
+      {/* Main List */}
+      <CozSection className="mt-16 max-w-5xl">
+        <h3 className="text-xs font-bold tracking-widest text-[#6c757d] uppercase mb-10 border-bottom border-[#f1f3f5] pb-4">精选期刊</h3>
+        
+        {loading ? (
+          <div className="space-y-12">
+            {[1, 2].map(i => (
+              <div key={i} className="h-32 bg-gray-100 animate-pulse rounded-2xl" />
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-24">
+            {volumes.map((vol) => (
+              <article key={vol.id} className="group">
+                <Link href={`/blog/${vol.volNumber}`} className="block">
+                  <div className="flex flex-col md:flex-row gap-10">
+                    <div className="w-20 hidden md:block">
+                      <span className="text-5xl font-black text-[#e9ecef] group-hover:text-[#1a1612] transition-colors">
+                        {vol.volNumber.padStart(2, '0')}
+                      </span>
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-4 mb-4">
+                        <span className="text-xs font-bold text-[#6c757d]">
+                          {new Date(vol.createdAt).toLocaleDateString('zh-CN')}
+                        </span>
+                        <span className="h-1 w-1 bg-[#adb5bd] rounded-full" />
+                        <span className="text-xs font-bold text-[#6c757d]">Cozmio Labs</span>
+                      </div>
+                      <h2 className="text-4xl md:text-5xl font-black tracking-tight text-[#1a1612] leading-tight group-hover:underline decoration-4 underline-offset-8 transition-all">
+                        {vol.title}
+                      </h2>
+                      <p className="mt-6 text-xl leading-relaxed text-[#495057] max-w-3xl">
+                        {vol.description}
+                      </p>
+                    </div>
+                  </div>
+                </Link>
+              </article>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-32 pb-20 border-top border-[#f1f3f5] pt-10 text-center">
+          <p className="text-[#adb5bd] text-sm">关注我们的工程进展，探索 Agentic 时代的无限可能。</p>
+        </div>
+      </CozSection>
+    </CozPageShell>
   );
 }

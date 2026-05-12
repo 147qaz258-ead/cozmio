@@ -3,14 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { ArrowRight, GitBranch, Mail } from "lucide-react";
+import { ArrowRight, GitBranch, Mail, Menu, X } from "lucide-react";
 import { siteConfig } from "@/lib/site-config";
 
+/* ──────────────────────────────────────────────────────────────
+   Navigation — 3 items: 桌面节点 | 博客 + CTA 进入使用
+   ────────────────────────────────────────────────────────────── */
+
 const nav = [
-  { href: "/agents", label: "智能体" },
-  { href: "/cases", label: "案例" },
   { href: "/desktop", label: "桌面节点" },
-  { href: "/request", label: "提交任务" },
+  { href: "/blog", label: "博客" },
 ];
 
 export function CozLogo() {
@@ -26,13 +28,16 @@ export function CozLogo() {
 
 export function CozHeader() {
   const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
   return (
     <header className="coz-shell sticky top-6 z-50 flex justify-center">
       <div className="coz-glass flex h-[60px] w-full max-w-[1200px] items-center justify-between rounded-full px-6 shadow-[0_20px_50px_rgba(0,0,0,0.08)] backdrop-blur-xl">
         <CozLogo />
+
+        {/* Desktop nav */}
         <nav className="hidden items-center gap-12 text-[15px] font-bold tracking-tight text-[#1b1b1b] lg:flex">
           {nav.map((item) => {
-            const active = pathname === item.href || (item.href === "/request" && pathname?.startsWith("/request"));
+            const active = pathname === item.href || pathname?.startsWith(item.href + "/");
             return (
               <Link key={item.href} href={item.href} className={`relative py-5 transition-all duration-300 hover:text-[#000] ${active ? "text-[#000] opacity-100" : "text-[#1b1b1b] opacity-60"}`}>
                 {item.label}
@@ -41,37 +46,64 @@ export function CozHeader() {
             );
           })}
         </nav>
+
         <div className="flex items-center gap-4">
-          <button className="hidden text-sm font-bold text-[#171717] sm:block">中 <span className="text-[#999] font-medium">/ EN</span></button>
-          <a href={siteConfig.links.github} className="coz-btn-light hidden h-10 items-center gap-2 rounded-full px-6 text-[14px] font-bold md:flex">
+          <a href={siteConfig.links.github} target="_blank" rel="noreferrer" className="coz-btn-light hidden h-10 items-center gap-2 rounded-full px-6 text-[14px] font-bold md:flex">
             <GitBranch className="h-4 w-4" />
             GitHub
           </a>
-          <Link href="/request" className="coz-btn-dark group flex h-10 items-center gap-3 rounded-full pl-6 pr-2 text-[13px] font-bold transition-all duration-300 hover:scale-[1.02]">
-            提交任务
+          <Link href="/use" className="coz-btn-dark group flex h-10 items-center gap-3 rounded-full pl-6 pr-2 text-[13px] font-bold transition-all duration-300 hover:scale-[1.02]">
+            进入使用
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 transition-transform duration-300 group-hover:rotate-[-45deg]">
               <ArrowRight className="h-3.5 w-3.5 text-white" />
             </span>
           </Link>
+
+          {/* Mobile menu toggle */}
+          <button type="button" onClick={() => setMobileOpen(!mobileOpen)} className="grid h-10 w-10 place-items-center lg:hidden">
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
       </div>
+
+      {/* Mobile menu */}
+      {mobileOpen && (
+        <div className="absolute left-4 right-4 top-[72px] z-50 rounded-3xl border border-[#1a1612]/10 bg-white/95 p-6 shadow-2xl backdrop-blur-xl lg:hidden">
+          <nav className="flex flex-col gap-4 text-[15px] font-bold">
+            {nav.map((item) => (
+              <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className="rounded-2xl px-4 py-3 transition-colors hover:bg-[#f5f1eb]">
+                {item.label}
+              </Link>
+            ))}
+            <Link href="/use" onClick={() => setMobileOpen(false)} className="mt-2 rounded-2xl bg-[#151515] px-4 py-3 text-center text-white">
+              进入使用
+            </Link>
+          </nav>
+        </div>
+      )}
     </header>
   );
 }
 
+/* ──────────────────────────────────────────────────────────────
+   Footer — Simplified per redesign spec
+   ────────────────────────────────────────────────────────────── */
+
 const footerLinks = [
   { title: "产品", links: [
-    { label: "智能体", href: "/agents" },
     { label: "桌面节点", href: "/desktop" },
-    { label: "提交任务", href: "/request" },
+    { label: "发现 Agents", href: "/use" },
+    { label: "提交任务", href: "/use" },
+    { label: "下载 Desktop App", href: siteConfig.downloads.windows, external: true },
   ]},
   { title: "资源", links: [
-    { label: "案例", href: "/cases" },
-    { label: "文档", href: "/blog" },
-    { label: "帮助中心", href: "/about" },
+    { label: "博客文章", href: "/blog" },
+    { label: "真实案例", href: "/" },
+    { label: "GitHub", href: siteConfig.links.github, external: true },
+    { label: "设计文档", href: siteConfig.links.github, external: true },
   ]},
   { title: "公司", links: [
-    { label: "关于我们", href: "/about" },
+    { label: "关于 Cozmio", href: "/" },
     { label: "隐私政策", href: "/privacy" },
     { label: "服务条款", href: "/terms" },
   ]},
@@ -105,11 +137,17 @@ export function CozFooter() {
             <div key={group.title}>
               <h3 className="text-sm font-bold text-[#191919]">{group.title}</h3>
               <div className="mt-4 space-y-3">
-                {group.links.map((link) => (
-                  <Link key={link.href} href={link.href} className="block text-sm text-[#756e66] transition-colors hover:text-[#151515]">
-                    {link.label}
-                  </Link>
-                ))}
+                {group.links.map((link) =>
+                  "external" in link && link.external ? (
+                    <a key={`${group.title}-${link.label}`} href={link.href} target="_blank" rel="noreferrer" className="block text-sm text-[#756e66] transition-colors hover:text-[#151515]">
+                      {link.label}
+                    </a>
+                  ) : (
+                    <Link key={`${group.title}-${link.label}`} href={link.href} className="block text-sm text-[#756e66] transition-colors hover:text-[#151515]">
+                      {link.label}
+                    </Link>
+                  )
+                )}
               </div>
             </div>
           ))}
@@ -138,9 +176,8 @@ export function CozFooter() {
             </form>
           )}
           <div className="mt-6 flex gap-3">
-            <a href="https://github.com/147qaz258-ead/cozmio" target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-full border border-[#1a1612]/10 bg-white/65 text-xs font-bold text-[#151515] hover:bg-white">GH</a>
-            <a href="https://x.com/wjnhng419090" target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-full border border-[#1a1612]/10 bg-white/65 text-xs font-bold text-[#151515] hover:bg-white">X</a>
-            <a href="https://discord.gg/cozmio" target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-full border border-[#1a1612]/10 bg-white/65 text-xs font-bold text-[#151515] hover:bg-white">DC</a>
+            <a href={siteConfig.links.github} target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-full border border-[#1a1612]/10 bg-white/65 text-xs font-bold text-[#151515] hover:bg-white">GH</a>
+            <a href={siteConfig.links.x} target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-full border border-[#1a1612]/10 bg-white/65 text-xs font-bold text-[#151515] hover:bg-white">X</a>
           </div>
         </div>
       </div>

@@ -65,10 +65,10 @@ export function DesktopHeroPanel({ className = "" }: { className?: string }) {
 export function CtaBand({
   title,
   body,
-  primary = "提交任务",
-  secondary = "浏览 Agent",
-  primaryHref = "/request",
-  secondaryHref = "/agents",
+  primary = "进入使用",
+  secondary = "了解桌面节点",
+  primaryHref = "/use",
+  secondaryHref = "/desktop",
 }: {
   title: string;
   body: string;

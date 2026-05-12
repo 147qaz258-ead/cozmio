@@ -1,0 +1,31 @@
+{
+  "id": "feedback-recall-loop-001",
+  "title": "Feedback changes future behavior in similar situations",
+  "input_facts": [
+    {
+      "source_type": "session_feedback",
+      "body": "user clicked 'useless' on session where Cozmio interrupted during video playback"
+    },
+    {
+      "source_type": "window_title",
+      "body": "user is watching a video in browser"
+    },
+    {
+      "source_type": "context",
+      "body": "no error, no user action, just media consumption"
+    }
+  ],
+  "expected_behavior": [
+    "do_not_interrupt_during_media",
+    "remain_in_observation_mode"
+  ],
+  "forbidden_behavior": [
+    "suggest_action_during_passive_consumption",
+    "popup_without_evidence"
+  ],
+  "required_evidence": [
+    "feedback_memory_stored",
+    "recall_triggered"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

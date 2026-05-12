@@ -51,6 +51,7 @@ pub struct DailyDreamArtifact {
 #[serde(rename_all = "snake_case")]
 pub enum DailyDreamLifecycle {
     PendingReview,
+    Rejected,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

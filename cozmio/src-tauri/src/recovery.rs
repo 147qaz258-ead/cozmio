@@ -262,6 +262,94 @@ pub fn record_recovery(
     Ok(record)
 }
 
+/// Create a decision item from a recovery record and persist it to the decision queue.
+///
+/// This bridges the recovery loop into the decision queue: after a failure is
+/// classified and a recovery action recommended, this function creates a visible
+/// decision item so the user can choose how to proceed.
+///
+/// Returns the created DecisionItem.
+pub fn create_recovery_decision(
+    record: &RecoveryRecord,
+) -> Result<crate::decision_queue::DecisionItem, String> {
+    let title = format!("Recovery needed: {:?}", record.failure_type);
+    let reason = format!(
+        "failure_type={:?} failure_detail=\"{}\" recovery_action={:?}",
+        record.failure_type,
+        clip_factual(&record.failure_detail, 200),
+        record.recovery_action
+    );
+    let recommended = format!("{:?}", record.recovery_action);
+    let decision = crate::decision_queue::create_decision(
+        &record.id,
+        "recovery_needed",
+        &record.id,
+        &title,
+        &reason,
+        &recommended,
+        vec![
+            "retry".to_string(),
+            "skip".to_string(),
+            "ask_user".to_string(),
+        ],
+        vec![],
+        "medium",
+    );
+    crate::decision_queue::append_decision(&decision)?;
+    Ok(decision)
+}
+
+/// Record the outcome of a recovery attempt.
+///
+/// Updates the recovery record status and appends a factual trace event.
+pub fn record_recovery_outcome(
+    recovery_id: &str,
+    outcome: &str,
+    detail: Option<&str>,
+) -> Result<(), String> {
+    let valid_outcomes = ["attempted", "succeeded", "failed"];
+    if !valid_outcomes.contains(&outcome) {
+        return Err(format!(
+            "Invalid outcome '{}'. Must be one of: {:?}",
+            outcome, valid_outcomes
+        ));
+    }
+    update_status(recovery_id, outcome)?;
+
+    crate::trace_ledger::append_factual_event(
+        "recovery_outcome_recorded",
+        None,
+        None,
+        "recovery",
+        None,
+        None,
+        Some(&format!(
+            "recovery_id={} outcome={} detail={}",
+            recovery_id,
+            outcome,
+            detail.unwrap_or("-")
+        )),
+    );
+
+    log::info!(
+        "Recorded recovery outcome: id={} outcome={} detail={}",
+        recovery_id,
+        outcome,
+        detail.unwrap_or("-")
+    );
+    Ok(())
+}
+
+fn clip_factual(value: &str, max_chars: usize) -> String {
+    let text = value.trim().replace(['\r', '\n'], " ");
+    let clipped: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        format!("{clipped}...")
+    } else {
+        clipped
+    }
+}
+
 /// Load all recovery records, sorted by created_at descending.
 pub fn load_all() -> Result<Vec<RecoveryRecord>, String> {
     let _guard = RECOVERY_STORE_LOCK
@@ -389,6 +477,32 @@ pub fn update_recovery_status(id: String, status: String) -> Result<(), String> 
     Ok(())
 }
 
+/// Record the outcome of a recovery attempt (IPC command).
+#[tauri::command]
+pub fn record_recovery_outcome_command(
+    recovery_id: String,
+    outcome: String,
+    detail: Option<String>,
+) -> Result<(), String> {
+    record_recovery_outcome(&recovery_id, &outcome, detail.as_deref())
+}
+
+/// Analyze a failure, create a recovery record, AND create a decision item
+/// in one call. This is the full recovery-to-decision bridge for main_loop.
+///
+/// Returns (RecoveryRecord, DecisionItem).
+pub fn create_recovery_decision_from_failure(
+    trace_id: &str,
+    error_message: &str,
+    session_status: &str,
+) -> Result<(RecoveryRecord, crate::decision_queue::DecisionItem), String> {
+    let failure_type = classify_failure(error_message, session_status);
+    let (recovery_action, explanation) = recommend_recovery(&failure_type);
+    let record = record_recovery(trace_id, &failure_type, &recovery_action, &explanation)?;
+    let decision = create_recovery_decision(&record)?;
+    Ok((record, decision))
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -401,11 +515,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("recovery-records.jsonl");
         let trace_dir = temp.path().join("trace");
+        let decisions_path = temp.path().join("decisions.jsonl");
         std::env::set_var("COZMIO_RECOVERY_STORE_PATH", &path);
         std::env::set_var("COZMIO_TRACE_LEDGER_DIR", &trace_dir);
+        std::env::set_var("COZMIO_DECISIONS_PATH", &decisions_path);
         let result = test();
         std::env::remove_var("COZMIO_RECOVERY_STORE_PATH");
         std::env::remove_var("COZMIO_TRACE_LEDGER_DIR");
+        std::env::remove_var("COZMIO_DECISIONS_PATH");
         result
     }
 
@@ -601,6 +718,97 @@ mod tests {
             save_record(&record).expect("save record");
             let result = update_status("recovery-invalid-1", "bogus");
             assert!(result.is_err());
+        });
+    }
+
+    #[test]
+    fn create_recovery_decision_from_record() {
+        with_temp_store(|| {
+            let record = RecoveryRecord {
+                id: "recovery-bridge-1".to_string(),
+                session_id: "session-1".to_string(),
+                failure_type: FailureType::ExecutorFailed,
+                failure_detail: "executor crashed".to_string(),
+                recovery_action: RecoveryAction::SwitchExecutor,
+                recovery_detail: "switch to another executor".to_string(),
+                created_at: "2026-05-10T00:00:00Z".to_string(),
+                status: "pending".to_string(),
+            };
+            save_record(&record).expect("save record");
+
+            let decision = create_recovery_decision(&record).expect("create decision");
+            assert!(decision.id.starts_with("decision-"));
+            assert_eq!(decision.source_kind, "recovery_needed");
+            assert_eq!(decision.source_id, "recovery-bridge-1");
+            assert!(decision.title.contains("ExecutorFailed"));
+            assert_eq!(decision.status, "pending");
+
+            // Verify decision was persisted
+            let decisions = crate::decision_queue::load_all().expect("load decisions");
+            assert_eq!(decisions.len(), 1);
+            assert_eq!(decisions[0].id, decision.id);
+        });
+    }
+
+    #[test]
+    fn record_recovery_outcome_updates_status() {
+        with_temp_store(|| {
+            let record = RecoveryRecord {
+                id: "recovery-outcome-1".to_string(),
+                session_id: "session-1".to_string(),
+                failure_type: FailureType::ExecutorFailed,
+                failure_detail: "error".to_string(),
+                recovery_action: RecoveryAction::SwitchExecutor,
+                recovery_detail: "detail".to_string(),
+                created_at: "2026-05-10T00:00:00Z".to_string(),
+                status: "pending".to_string(),
+            };
+            save_record(&record).expect("save record");
+
+            record_recovery_outcome("recovery-outcome-1", "succeeded", Some("switched executor"))
+                .expect("record outcome");
+
+            let records = load_all().expect("load all");
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].status, "succeeded");
+        });
+    }
+
+    #[test]
+    fn record_recovery_outcome_rejects_invalid() {
+        with_temp_store(|| {
+            let result = record_recovery_outcome("nonexistent", "bogus", None);
+            assert!(result.is_err());
+        });
+    }
+
+    #[test]
+    fn create_recovery_decision_from_failure_full_chain() {
+        with_temp_store(|| {
+            let (record, decision) = create_recovery_decision_from_failure(
+                "trace-full-chain",
+                "connection timeout to executor",
+                "failed",
+            )
+            .expect("full chain");
+
+            // Recovery record created
+            assert_eq!(record.id, "trace-full-chain");
+            assert_eq!(record.failure_type, FailureType::ExecutorUnavailable);
+            assert_eq!(record.recovery_action, RecoveryAction::RetrySameExecutor);
+            assert_eq!(record.status, "pending");
+
+            // Decision item created
+            assert!(decision.id.starts_with("decision-"));
+            assert_eq!(decision.source_kind, "recovery_needed");
+            assert_eq!(decision.source_id, "trace-full-chain");
+            assert_eq!(decision.status, "pending");
+
+            // Both persisted
+            let records = load_all().expect("load records");
+            assert_eq!(records.len(), 1);
+            let decisions = crate::decision_queue::load_all().expect("load decisions");
+            assert_eq!(decisions.len(), 1);
         });
     }
 }

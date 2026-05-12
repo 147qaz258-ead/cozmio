@@ -1,0 +1,14 @@
+{
+  "timestamp": "2026-05-12T00:20:46.5708775+08:00",
+  "case_id": "live-proof-2026-05-12-lnk1104-qwen3vl4b-generate-with-image",
+  "model": "qwen3-vl:4b",
+  "endpoint": "/api/generate",
+  "image": "verification/live_proof_control_8x8.png",
+  "status": "FAIL",
+  "failure_step": "ollama_generate_with_image",
+  "error": "model runner has unexpectedly stopped, this may be due to resource limitations or an internal error",
+  "before_raw_output": null,
+  "after_raw_output": null,
+  "raw_output_changed": false,
+  "note": "This is the configured Cozmio model in %LOCALAPPDATA%/cozmio/config.json. Pure text generate/chat returned empty output; image generate crashed the runner."
+}

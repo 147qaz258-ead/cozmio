@@ -1,0 +1,7 @@
+profile_id = "cozmio"
+
+progress_files = [
+  "claude-progress.txt",
+  "feature_list.json",
+  "verification/last_result.json"
+]

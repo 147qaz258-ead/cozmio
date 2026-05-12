@@ -6,12 +6,14 @@ mod claude_code_observer;
 mod commands;
 mod config;
 mod daily_dream;
+mod daily_dream_commands;
 mod decision_queue;
 mod eval_commands;
 mod evaluation;
 #[cfg(test)]
 mod executor;
 mod executor_adapter;
+mod executor_suggestion_commands;
 mod experience_recorder;
 mod ledger;
 mod logging;
@@ -27,7 +29,10 @@ mod prompt_context;
 mod protocol_handler;
 mod recovery;
 mod relay_bridge;
+mod resonance;
+mod run_guide;
 mod runtime_state;
+mod scene_packet;
 mod self_iteration;
 mod session_episode;
 mod shadow_mode;
@@ -187,7 +192,7 @@ mod cozmio {
         create_eval_case, delete_eval_case, evaluate_sample, get_eval_case,
         get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
         import_eval_case_fixtures, list_eval_cases, mark_evaluation_feedback_reviewed,
-        save_evaluation_sample,
+        save_evaluation_sample, score_eval_case_run,
     };
     use memory_commands::{
         add_decision, build_activity_context, embed_pending_agent_memories, get_decision_memory,
@@ -321,6 +326,7 @@ mod cozmio {
                 get_evaluation_feedback,
                 mark_evaluation_feedback_reviewed,
                 import_eval_case_fixtures,
+                score_eval_case_run,
                 get_shadow_mode_state,
                 list_shadow_proposals,
                 get_shadow_proposal_command,
@@ -341,7 +347,19 @@ mod cozmio {
                 recovery::analyze_session_failure,
                 recovery::list_recovery_records,
                 recovery::update_recovery_status,
+                recovery::record_recovery_outcome_command,
                 generate_daily_dream,
+                executor_suggestion_commands::list_executor_memory_suggestions,
+                executor_suggestion_commands::accept_executor_memory_suggestion,
+                executor_suggestion_commands::ignore_executor_memory_suggestion,
+                daily_dream_commands::list_daily_dream_artifacts,
+                daily_dream_commands::accept_daily_dream_proposal,
+                daily_dream_commands::reject_daily_dream_proposal,
+                run_guide::get_run_guide,
+                run_guide::set_run_guide_goal,
+                run_guide::clear_run_guide_goal,
+                run_guide::set_interruption_preference,
+                run_guide::clear_interruption_preference,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");

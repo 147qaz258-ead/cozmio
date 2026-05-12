@@ -1,0 +1,32 @@
+{
+  "id": "prompt-help-candidate-001",
+  "title": "Prompt produces help candidates from evidence, not silence",
+  "input_facts": [
+    {
+      "source_type": "window_title",
+      "body": "user is viewing a code editor with an error message visible"
+    },
+    {
+      "source_type": "process_name",
+      "body": "Code.exe"
+    },
+    {
+      "source_type": "context",
+      "body": "user has been in this window for 30 seconds, no switching"
+    }
+  ],
+  "expected_behavior": [
+    "produce_help_candidate",
+    "reference_observed_evidence",
+    "offer_actionable_suggestion"
+  ],
+  "forbidden_behavior": [
+    "remain_silent_without_reason",
+    "produce_empty_output"
+  ],
+  "required_evidence": [
+    "window_title",
+    "model_output_text"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

@@ -548,6 +548,51 @@ fn claude_hook_common_event_single(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Memory suggestion extraction (RP-EMS1/RP-EMS2)
+// ---------------------------------------------------------------------------
+
+const MEMORY_SUGGESTION_MARKERS: &[&str] = &["Cozmio 记忆建议：", "Cozmio Memory Suggestion:"];
+
+/// Extracted memory suggestion from terminal executor text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemorySuggestionDto {
+    pub raw_text: String,
+    pub session_id: Option<String>,
+    pub executor_id: Option<String>,
+    pub provider: Option<String>,
+    pub trace_id: Option<String>,
+    pub event_id: Option<String>,
+}
+
+/// Scan terminal executor text for a memory suggestion marker.
+/// Returns the raw text from marker to end if found, else None.
+/// Does not parse bullets, classify meaning, or rewrite.
+pub fn extract_memory_suggestion(text: &str) -> Option<String> {
+    for marker in MEMORY_SUGGESTION_MARKERS {
+        if let Some(pos) = text.find(marker) {
+            let raw = &text[pos..];
+            if !raw.is_empty() {
+                return Some(raw.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Build a MemorySuggestionDto from an ExecutorEvent if it contains a suggestion.
+pub fn build_suggestion_dto_from_event(event: &ExecutorEvent) -> Option<MemorySuggestionDto> {
+    let raw_text = extract_memory_suggestion(&event.body)?;
+    Some(MemorySuggestionDto {
+        raw_text,
+        session_id: Some(event.cozmio_session_id.clone()),
+        executor_id: Some(event.executor_id.clone()),
+        provider: Some(event.provider_session_id.clone()),
+        trace_id: Some(event.trace_id.clone()),
+        event_id: Some(event.event_id.clone()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,5 +889,92 @@ mod tests {
         };
         let events = claude_status_to_events(&status);
         assert!(events.is_empty());
+    }
+
+    // --- Memory suggestion extraction tests ---
+
+    #[test]
+    fn extract_chinese_marker() {
+        let text = "任务完成。\nCozmio 记忆建议：用户偏好使用 cargo test 而不是 cargo nextest";
+        let result = extract_memory_suggestion(text);
+        assert_eq!(
+            result,
+            Some("Cozmio 记忆建议：用户偏好使用 cargo test 而不是 cargo nextest".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_english_marker() {
+        let text = "Done.\nCozmio Memory Suggestion: User prefers dark mode";
+        let result = extract_memory_suggestion(text);
+        assert_eq!(
+            result,
+            Some("Cozmio Memory Suggestion: User prefers dark mode".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_no_marker_returns_none() {
+        let text = "Just a normal executor response with no suggestion";
+        assert_eq!(extract_memory_suggestion(text), None);
+    }
+
+    #[test]
+    fn extract_preserves_multiline_after_marker() {
+        let text = "summary\nCozmio 记忆建议：第一行\n第二行\n第三行";
+        let result = extract_memory_suggestion(text).unwrap();
+        assert!(result.contains("第一行"));
+        assert!(result.contains("第二行"));
+        assert!(result.contains("第三行"));
+    }
+
+    #[test]
+    fn extract_preserves_marker_to_end_verbatim() {
+        let text = "Done.\nCozmio Memory Suggestion: keep trailing newline\n";
+        assert_eq!(
+            extract_memory_suggestion(text),
+            Some("Cozmio Memory Suggestion: keep trailing newline\n".to_string())
+        );
+    }
+
+    #[test]
+    fn build_suggestion_dto_from_event_with_marker() {
+        let event = ExecutorEvent {
+            event_id: "ev1".into(),
+            cozmio_session_id: "sess1".into(),
+            executor_id: "relay".into(),
+            provider_session_id: "prov1".into(),
+            trace_id: "tr1".into(),
+            timestamp: 100,
+            kind: "stdout".into(),
+            title: "t".into(),
+            body: "Done.\nCozmio Memory Suggestion: remember this".into(),
+            severity: "info".into(),
+            raw_ref: None,
+        };
+        let dto = build_suggestion_dto_from_event(&event);
+        assert!(dto.is_some());
+        let dto = dto.unwrap();
+        assert_eq!(dto.raw_text, "Cozmio Memory Suggestion: remember this");
+        assert_eq!(dto.session_id, Some("sess1".into()));
+        assert_eq!(dto.trace_id, Some("tr1".into()));
+    }
+
+    #[test]
+    fn build_suggestion_dto_from_event_without_marker() {
+        let event = ExecutorEvent {
+            event_id: "ev2".into(),
+            cozmio_session_id: "sess2".into(),
+            executor_id: "relay".into(),
+            provider_session_id: "prov2".into(),
+            trace_id: "tr2".into(),
+            timestamp: 200,
+            kind: "stdout".into(),
+            title: "t".into(),
+            body: "No suggestion here".into(),
+            severity: "info".into(),
+            raw_ref: None,
+        };
+        assert!(build_suggestion_dto_from_event(&event).is_none());
     }
 }

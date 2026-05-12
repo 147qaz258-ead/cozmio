@@ -102,6 +102,18 @@ export function createSessions() {
         if (action === 'session-feedback') {
             await recordSessionFeedback(panel, event.target.closest('[data-session-feedback]'));
         }
+        if (action === 'accept-memory-suggestion') {
+            await acceptMemorySuggestion(panel, event.target.closest('[data-suggestion-id]'));
+        }
+        if (action === 'accept-memory-suggestion-corrected') {
+            await acceptMemorySuggestionCorrected(panel, event.target.closest('[data-suggestion-id]'));
+        }
+        if (action === 'ignore-memory-suggestion') {
+            await ignoreMemorySuggestion(panel, event.target.closest('[data-suggestion-id]'));
+        }
+        if (action === 'session-to-eval') {
+            await convertSessionToEval(panel, event.target.closest('[data-session-id]'));
+        }
     });
 
     return panel;
@@ -273,8 +285,10 @@ async function showSessionDetail(panel, sessionId) {
             </div>
             ${renderProviderSummary(adapter, session)}
             ${renderSessionFeedbackPanel(session, events, episode)}
+            ${renderMemorySuggestionsPanel()}
             ${renderSessionWorkbench(workbench, eventResult)}
         `;
+        loadMemorySuggestions(panel);
     } catch (err) {
         detail.innerHTML = `<div class="empty-state">会话详情读取失败：${escapeHtml(String(err))}</div>`;
     }
@@ -421,6 +435,7 @@ function renderSessionFeedbackPanel(session, events, episode = null) {
                 <button class="btn btn-secondary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="not_useful" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">没用</button>
                 <button class="btn btn-secondary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="correction" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">修正</button>
                 <button class="btn btn-primary btn-small" data-action="session-feedback" data-session-feedback data-feedback-kind="memory_candidate" data-memory-candidate="true" data-session-id="${sessionId}" data-trace-id="${traceId}" data-source-refs="${sourceRefsJson}">转为记忆候选</button>
+                <button class="btn btn-secondary btn-small" data-action="session-to-eval" data-session-id="${sessionId}" data-task-summary="${escapeHtml(session.task_summary || '')}" data-source-refs="${sourceRefsJson}">转为评估样本</button>
             </div>
             <div class="technical-value">写入来源：episode source refs / session_id / trace_id / executor events / raw refs。</div>
         </div>
@@ -486,6 +501,192 @@ async function recordSessionFeedback(panel, button) {
         window.alert(`记录会话反馈失败：${String(err)}`);
     } finally {
         button.disabled = false;
+    }
+}
+
+const MAX_EVAL_SOURCE_REFS = 8;
+const SOURCE_TYPE_SESSION_ID = 'session_id';
+const SOURCE_TYPE_TASK_SUMMARY = 'task_summary';
+const SOURCE_TYPE_SOURCE_REF = 'source_ref';
+
+async function convertSessionToEval(panel, element) {
+    if (!element) return;
+    const sessionId = element.dataset.sessionId || '';
+    const taskSummary = element.dataset.taskSummary || '';
+
+    const expectedBehavior = window.prompt('期望行为（逗号分隔）：', '');
+    if (expectedBehavior === null) return;
+
+    const forbiddenBehavior = window.prompt('禁止行为（逗号分隔，可留空）：', '');
+
+    let sourceRefs = [];
+    try {
+        sourceRefs = JSON.parse(element.dataset.sourceRefs || '[]');
+    } catch (parseErr) {
+        console.warn('[Sessions] Failed to parse sourceRefs for eval conversion:', parseErr);
+        sourceRefs = [];
+    }
+
+    const inputFacts = [
+        { source_type: SOURCE_TYPE_SESSION_ID, body: sessionId },
+        { source_type: SOURCE_TYPE_TASK_SUMMARY, body: taskSummary || '未知任务' },
+    ];
+    sourceRefs.slice(0, MAX_EVAL_SOURCE_REFS).forEach((ref) => {
+        inputFacts.push({ source_type: SOURCE_TYPE_SOURCE_REF, body: ref });
+    });
+
+    const expected = expectedBehavior.split(',').map((s) => s.trim()).filter(Boolean);
+    const forbidden = forbiddenBehavior ? forbiddenBehavior.split(',').map((s) => s.trim()).filter(Boolean) : [];
+
+    if (expected.length === 0) {
+        window.alert('至少需要一条期望行为。');
+        return;
+    }
+
+    try {
+        const evalCase = await invoke('create_eval_case', {
+            title: `会话评估: ${taskSummary || sessionId}`,
+            inputFacts,
+            expectedBehavior: expected,
+            forbiddenBehavior: forbidden,
+            requiredEvidence: [],
+        });
+        window.alert(`已创建评估用例: ${evalCase.id}`);
+    } catch (err) {
+        console.error('[Sessions] Failed to create eval case:', err);
+        window.alert(`创建评估用例失败：${String(err)}`);
+    }
+}
+
+function renderMemorySuggestionsPanel() {
+    return `
+        <div class="module-card memory-suggestions-panel" id="memory-suggestions-panel">
+            <div class="module-header">
+                <span class="module-name">记忆建议</span>
+                <span class="module-tag">Memory Suggestions</span>
+            </div>
+            <div class="empty-state">正在加载记忆建议...</div>
+        </div>
+    `;
+}
+
+async function loadMemorySuggestions(panel) {
+    const target = panel.querySelector('#memory-suggestions-panel');
+    if (!target) return;
+
+    try {
+        const suggestions = await invoke('list_executor_memory_suggestions', { lifecycle: 'pending' });
+        if (!suggestions || suggestions.length === 0) {
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">记忆建议</span>
+                    <span class="module-tag">Memory Suggestions</span>
+                </div>
+                <div class="empty-state">暂无待处理的记忆建议。</div>
+            `;
+            return;
+        }
+
+        target.innerHTML = `
+            <div class="module-header">
+                <span class="module-name">记忆建议</span>
+                <span class="module-tag">${escapeHtml(String(suggestions.length))} 条待处理</span>
+            </div>
+            <div class="memory-suggestions-list">
+                ${suggestions.map((s) => renderMemorySuggestionItem(s)).join('')}
+            </div>
+        `;
+    } catch (err) {
+        target.innerHTML = `
+            <div class="module-header">
+                <span class="module-name">记忆建议</span>
+                <span class="module-tag">不可用</span>
+            </div>
+            <div class="empty-state">记忆建议读取失败：${escapeHtml(String(err))}</div>
+        `;
+    }
+}
+
+function renderMemorySuggestionItem(s) {
+    const sourceRefs = buildSuggestionSourceRefs(s);
+    const sourceRefHtml = sourceRefs.length > 0
+        ? `<details class="suggestion-source-refs"><summary>来源 · ${escapeHtml(String(sourceRefs.length))} 条</summary><div class="raw-evidence-list">${sourceRefs.map((ref) => `<div class="raw-evidence-row monitor-break">${escapeHtml(ref)}</div>`).join('')}</div></details>`
+        : '';
+    return `
+        <div class="memory-suggestion-item" data-suggestion-id="${escapeHtml(String(s.id))}">
+            <div class="memory-suggestion-text">${escapeHtml(s.raw_text)}</div>
+            ${sourceRefHtml}
+            <div class="module-actions memory-suggestion-actions">
+                <button class="btn btn-primary btn-small" data-action="accept-memory-suggestion" data-suggestion-id="${escapeHtml(String(s.id))}">接受</button>
+                <button class="btn btn-secondary btn-small" data-action="accept-memory-suggestion-corrected" data-suggestion-id="${escapeHtml(String(s.id))}">修改后接受</button>
+                <button class="btn btn-secondary btn-small" data-action="ignore-memory-suggestion" data-suggestion-id="${escapeHtml(String(s.id))}">忽略</button>
+            </div>
+        </div>
+    `;
+}
+
+function buildSuggestionSourceRefs(s) {
+    const refs = [];
+    if (s.session_id) refs.push(`session:${s.session_id}`);
+    if (s.executor_id) refs.push(`executor:${s.executor_id}`);
+    if (s.provider) refs.push(`provider:${s.provider}`);
+    if (s.trace_id) refs.push(`trace:${s.trace_id}`);
+    if (s.event_id) refs.push(`event:${s.event_id}`);
+    return refs;
+}
+
+async function acceptMemorySuggestion(panel, element) {
+    const suggestionId = element?.dataset?.suggestionId;
+    if (!suggestionId) return;
+
+    element.disabled = true;
+    try {
+        const memoryId = await invoke('accept_executor_memory_suggestion', {
+            suggestionId: Number(suggestionId),
+            correctedText: null
+        });
+        window.alert(`已接受记忆建议，memory_id=${memoryId}`);
+        await loadMemorySuggestions(panel);
+    } catch (err) {
+        window.alert(`接受记忆建议失败：${String(err)}`);
+        element.disabled = false;
+    }
+}
+
+async function acceptMemorySuggestionCorrected(panel, element) {
+    const suggestionId = element?.dataset?.suggestionId;
+    if (!suggestionId) return;
+
+    const correctedText = window.prompt('修改后的记忆文本：', '');
+    if (correctedText === null || correctedText.trim() === '') return;
+
+    element.disabled = true;
+    try {
+        const memoryId = await invoke('accept_executor_memory_suggestion', {
+            suggestionId: Number(suggestionId),
+            correctedText: correctedText.trim()
+        });
+        window.alert(`已接受修正后的记忆建议，memory_id=${memoryId}`);
+        await loadMemorySuggestions(panel);
+    } catch (err) {
+        window.alert(`接受记忆建议失败：${String(err)}`);
+        element.disabled = false;
+    }
+}
+
+async function ignoreMemorySuggestion(panel, element) {
+    const suggestionId = element?.dataset?.suggestionId;
+    if (!suggestionId) return;
+
+    element.disabled = true;
+    try {
+        await invoke('ignore_executor_memory_suggestion', {
+            suggestionId: Number(suggestionId)
+        });
+        await loadMemorySuggestions(panel);
+    } catch (err) {
+        window.alert(`忽略记忆建议失败：${String(err)}`);
+        element.disabled = false;
     }
 }
 

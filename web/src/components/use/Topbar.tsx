@@ -1,17 +1,29 @@
 "use client";
 
 import { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 
-interface Props {
+interface TopbarProps {
   title: string;
+  breadcrumb?: string;
   actions?: ReactNode;
 }
 
-export function Topbar({ title, actions }: Props) {
+export function Topbar({ title, breadcrumb, actions }: TopbarProps) {
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#f0ece6] bg-white px-6 pl-16 lg:pl-6">
-      <h1 className="text-sm font-semibold text-[#1a1612]">{title}</h1>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+    <header className="use-topbar">
+      <div className="use-topbar-breadcrumb">
+        {breadcrumb && (
+          <>
+            <span>{breadcrumb}</span>
+            <ChevronRight className="h-3 w-3" />
+          </>
+        )}
+        <span className="current">{title}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        {actions}
+      </div>
     </header>
   );
 }

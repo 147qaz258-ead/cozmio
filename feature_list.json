@@ -773,7 +773,7 @@
       "id": "PROMPT-HELP-CANDIDATE-CONTRACT",
       "title": "Prompt Help Candidate Contract — 每轮输出可读帮助候选",
       "type": "model_output_validated",
-      "status": "code_complete",
+      "status": "code_verified",
       "verification_script": "Live proof: observe normal screen and error screen; Workbench must show observation/help/no-action reason, with request_user_attention only when tool call exists.",
       "last_verification": {
         "status": "partial_pass",
@@ -825,14 +825,14 @@
       "id": "SELF-ITERATION-TRIGGER-REDESIGN",
       "title": "Self-Iteration Trigger Redesign — 证据触发的自我迭代提案",
       "type": "model_output_validated",
-      "status": "code_complete",
+      "status": "code_verified",
       "verification_script": "Behavior proof: repeated factual failure/feedback creates a pending proposal with source refs without pressing manual create button.",
       "last_verification": {
-        "status": "partial_pass",
+        "status": "pass",
         "timestamp": "2026-05-11",
-        "summary": "ProjectProfile/FactSource abstraction added; evidence-triggered proposal function added; manual create_self_iteration_session remains compatible. cargo check passes."
+        "summary": "ProjectProfile now loads project-specific progress files from .cozmio/project.toml. self_iteration.rs no longer hardcodes claude-progress.txt, feature_list.json, or verification/last_result.json. Missing profile degrades to an empty project-specific fact source list. project_profile tests and full cozmio single-thread tests pass."
       },
-      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-product-gap-verification-and-design.md. Still needs caller wiring from feedback/recovery/eval facts."
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-product-gap-verification-and-design.md. Cozmio repository flywheel files are now a Cozmio project profile, not product defaults. Still needs caller wiring from feedback/recovery/eval facts."
     },
     {
       "id": "CODEBASE-BOUNDARY-CLEANUP",
@@ -877,27 +877,79 @@
       "id": "EXECUTOR-MEMORY-SUGGESTION-CHANNEL",
       "title": "Executor Memory Suggestion Channel — 执行端记忆建议通道",
       "type": "agent_system",
-      "status": "planned",
+      "status": "code_verified",
       "verification_script": "Behavior proof: executor final output includes optional Cozmio 记忆建议 block, adapter captures raw text with source refs, user accepts it, accepted text writes AgentMemory and embeds.",
       "last_verification": {
-        "status": "not_run",
+        "status": "pass",
         "timestamp": "2026-05-11",
-        "summary": "Design created. No implementation yet."
+        "summary": "ExecutorEvent marker capture is wired into list_executor_events/get_executor_session_detail. Marker-bearing output creates pending executor_memory_suggestions rows idempotently by event_id; no marker creates none. Accept writes AgentMemory only after user action. cozmio_memory, executor_adapter, and commands executor_event tests pass."
       },
-      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-executor-memory-suggestion-channel.md. This is a lightweight adapter channel, not a heavy protocol: executor may optionally append Cozmio 记忆建议, adapter captures original text plus source refs, and accepted text enters memory."
+      "notes": "Canonical design: docs/superpowers/specs/2026-05-11-executor-memory-suggestion-channel.md. This is a lightweight adapter channel, not a heavy protocol: executor may optionally append Cozmio 记忆建议, adapter captures original marker-to-end raw text plus factual ids, and accepted text enters memory after user acceptance."
     },
     {
       "id": "LIVE-PRODUCT-PROOF",
       "title": "Live Product Proof — 落地点体验验收",
       "type": "desktop_ui_runtime",
-      "status": "behavior_verified",
+      "status": "blocked",
       "verification_script": "docs/superpowers/plans/2026-05-11-live-product-proof-plan.md",
       "last_verification": {
-        "status": "controlled_proof_pass_with_concerns",
-        "timestamp": "2026-05-11",
-        "summary": "Controlled proof harness passes all five acceptance steps. Session episode, feedback memory, embedding metadata, vector recall admission, and changed next prompt context are verified by targeted Rust tests and recorded in verification/last_result.json."
+        "status": "blocked",
+        "timestamp": "2026-05-12",
+        "summary": "Real validation started. Controlled memory write/embed/vector recall passes with fastembed enabled, but actual runtime cozmio.db has zero embedded agent memories. Configured model qwen3-vl:4b returns empty text for generate/chat and crashes on image generate; qwen2.5:0.5b does not honor recalled feedback. See verification/live1_evidence.json."
       },
-      "notes": "The proof chain is session episode visible -> user feedback writes sourced memory -> embedding exists -> similar scene recalls it -> next output/proposal changes. Current status is controlled behavior verification, not full desktop product proof, because no live screenshot/model response artifact was captured."
+      "notes": "The proof chain is blocked at runtime model output and actual runtime embedding state. Do not mark behavior_verified until qwen3-vl:4b or a routed text model produces non-empty raw output, runtime feedback memories have embeddings, and before/after raw output shows recalled feedback changing behavior."
+    },
+    {
+      "id": "RP-CL3",
+      "title": "Dynamic Run Guide — 用户声明目标与中断容忍度",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio run_guide",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-12",
+        "summary": "run_guide.rs created with RunGuide struct, JSON persistence, 5 Tauri commands, format_run_guide_channel for prompt context integration. 6 unit tests pass. Wired into prompt_context.rs as protected channel. StatusPanel.js displays current goal and interruption tolerance."
+      },
+      "notes": "Structured run guide with CurrentGoal (body/source/created_at/expires_at) and InterruptionPreference (tolerance/source/expires_at). Stored as run_guide.json. Injected into prompt context as factual channel. Semantic boundary preserved: code provides factual declarations, model owns interpretation."
+    },
+    {
+      "id": "RP-CL4",
+      "title": "Sessions Training Ground — 会话页面作为训练表面",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-12",
+        "summary": "Sessions.js verified: episode summary with evidence/actions/result/failure, workbench lanes (thinking/assistant/tools/artifacts/recovery), feedback buttons (有用/没用/修正/转为记忆候选/转为评估样本), memory suggestions panel with accept/corrected/ignore, collapsed raw evidence. Added convertSessionToEval handler with create_eval_case integration."
+      },
+      "notes": "Sessions page serves as training surface with episode summary, evidence timeline, actions/tool calls, artifacts, feedback/correction buttons, memory candidate conversion, eval sample conversion, and collapsed raw evidence."
+    },
+    {
+      "id": "RP-CL5",
+      "title": "Executor Episode Distillation - deterministic factual digest from ExecutorEvent stream",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio session_episode",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-12",
+        "summary": "Already implemented: session_episode.rs build_session_episode() produces deterministic factual digest (event counts, time window, source refs). Wired through commands.rs get_executor_session_detail() to Sessions.js renderEpisodeSummary(). 2 unit tests pass."
+      },
+      "notes": "Pipeline: ExecutorEvent stream -> build_session_episode() -> SessionEpisode struct (evidence_summary, actions_summary, result_summary, failure_summary, source_refs). Deterministic digest with optional model summary fallback. Semantic boundary: code produces factual counts and timestamps, model owns interpretation."
+    },
+    {
+      "id": "RP-CL7",
+      "title": "Recovery-to-Decision Loop - failure classification feeds decision queue",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio recovery",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-12",
+        "summary": "Added create_recovery_decision() bridge (recovery record -> decision item), record_recovery_outcome() for outcome tracking, create_recovery_decision_from_failure() full-chain function. Wired into main_loop.rs model failure handler. Tauri command record_recovery_outcome_command registered. 4 new tests pass (17 total in recovery module)."
+      },
+      "notes": "Bridge: failure event -> classify_failure() -> record_recovery() -> create_recovery_decision() -> decision queue item. User resolves decision -> record_recovery_outcome(). Semantic boundary: failure_type is keyword classification (not semantic intent), decision carries factual context."
     }
   ]
 }

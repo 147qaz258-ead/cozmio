@@ -248,10 +248,12 @@ function showHistoryDetail(panel, record) {
                 <span class="judgment-key">状态</span>
                 <span class="level-tag ${levelClass}">${levelDisplay}</span>
             </div>
+            ${confidenceScore > 0 ? `
             <div class="judgment-line">
                 <span class="judgment-key">置信度</span>
                 <span class="judgment-val">${Number(confidenceScore).toFixed(2)}</span>
             </div>
+            ` : ''}
             <div class="judgment-line">
                 <span class="judgment-key">依据</span>
                 <span class="judgment-val">${escapeHtml(record.grounds || '-')}</span>

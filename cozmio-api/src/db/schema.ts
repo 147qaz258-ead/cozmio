@@ -10,6 +10,7 @@ export const taskStatusEnum = pgEnum("task_status", ["submitted", "queued", "pro
 export const taskEventTypeEnum = pgEnum("task_event_type", ["created", "status_change", "note_added", "email_sent", "result_added"]);
 export const platformEnum = pgEnum("platform", ["windows", "macos", "linux"]);
 export const accessLevelEnum = pgEnum("access_level", ["public", "beta", "desktop", "hardware"]);
+export const publishStatusEnum = pgEnum("publish_status", ["draft", "published"]);
 
 // Tables
 export const users = pgTable("users", {
@@ -103,4 +104,27 @@ export const adminSessions = pgTable("admin_sessions", {
   token: text("token").unique().notNull(),
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const volumes = pgTable("volumes", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  volNumber: text("vol_number").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  coverImage: text("cover_image"),
+  status: publishStatusEnum("status").default("draft").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const articles = pgTable("articles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  volId: uuid("vol_id").references(() => volumes.id, { onDelete: "cascade" }).notNull(),
+  order: text("order").default("0").notNull(),
+  title: text("title").notNull(),
+  slug: text("slug").unique().notNull(),
+  content: text("content").notNull(),
+  videoUrl: text("video_url"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

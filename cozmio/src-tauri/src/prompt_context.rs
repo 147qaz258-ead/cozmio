@@ -17,6 +17,7 @@ const MAX_HOT_CONTEXT_CHARS: usize = 360;
 const MAX_COMPACT_RUN_GUIDE_CHARS: usize = 520;
 const MAX_FEEDBACK_ADMISSION_BLOCK_CHARS: usize = 520;
 const MAX_MEMORY_ADMISSION_BLOCK_CHARS: usize = 720;
+const MAX_RUN_GUIDE_CHARS: usize = 400;
 
 #[derive(Debug, Clone, PartialEq)]
 struct RecallAdmissionResult {
@@ -95,6 +96,7 @@ pub fn build_popup_context(
         });
     let hot_context = load_hot_stable_context();
     let compact_run_guide = load_compact_run_guide();
+    let run_guide = crate::run_guide::load_run_guide();
     let db = crate::memory_consolidation::open_memory_db().ok();
     let store = db.as_ref().map(AgentMemoryStore::new);
     let embedding_provider = create_provider(ProviderType::FastEmbed).ok();
@@ -106,6 +108,7 @@ pub fn build_popup_context(
         process_context,
         &hot_context,
         compact_run_guide.as_deref(),
+        &run_guide,
         store.as_ref(),
         embedding_provider.as_deref(),
     )
@@ -118,6 +121,7 @@ fn build_popup_context_with_recent_and_store(
     process_context: &ProcessContext,
     hot_context: &str,
     compact_run_guide: Option<&str>,
+    run_guide: &crate::run_guide::RunGuide,
     store: Option<&AgentMemoryStore<'_>>,
     embedding_provider: Option<&dyn EmbeddingProvider>,
 ) -> String {
@@ -145,6 +149,9 @@ fn build_popup_context_with_recent_and_store(
     if let Some(channel) = format_compact_run_guide_channel(compact_run_guide) {
         protected_lines.push(channel);
     }
+    if let Some(channel) = format_run_guide_channel(run_guide) {
+        protected_lines.push(channel);
+    }
     if let Some(block) = format_recall_admission_block(&admission) {
         protected_lines.push(block);
     }
@@ -160,6 +167,8 @@ fn build_popup_context_with_recent_and_store(
         }
         context.push_str(&tail);
     }
+
+    append_memory_suggestion_instruction(&mut context);
 
     clip(&context, MAX_CONTEXT_CHARS)
 }
@@ -596,6 +605,15 @@ fn format_compact_run_guide_channel(run_guide: Option<&str>) -> Option<String> {
     ))
 }
 
+fn format_run_guide_channel(guide: &crate::run_guide::RunGuide) -> Option<String> {
+    let channel = crate::run_guide::format_run_guide_channel(guide)?;
+    Some(format!(
+        "run_guide:\n- source_type=run_guide_json, budget_chars={}, mechanical_reason=user_declared_goal_and_tolerance, body=\"{}\"",
+        MAX_RUN_GUIDE_CHARS,
+        clip(&channel, MAX_RUN_GUIDE_CHARS)
+    ))
+}
+
 fn format_source_refs(source_refs: &[String]) -> String {
     if source_refs.is_empty() {
         return "[]".to_string();
@@ -613,6 +631,13 @@ fn load_hot_stable_context() -> String {
 
 fn load_compact_run_guide() -> Option<String> {
     crate::memory_compaction::read_existing_compact_run_guide()
+}
+
+fn append_memory_suggestion_instruction(context: &mut String) {
+    if context.is_empty() {
+        return;
+    }
+    context.push_str("\n\nmemory_suggestion_instruction: 如果这次任务产生了下次值得复用的经验，请在最终回复末尾追加：\nCozmio 记忆建议：\n- ...\n只写你能从本次会话证据支持的内容。如果没有值得记住的内容，可以不写这一段。");
 }
 
 fn clip(value: &str, max_chars: usize) -> String {
@@ -779,6 +804,7 @@ mod tests {
             },
             "用户长期偏好：不要让代码硬编码语义，记忆必须可追溯。",
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             None,
         );
@@ -844,6 +870,7 @@ mod tests {
             },
             "",
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             None,
         );
@@ -870,6 +897,7 @@ mod tests {
             },
             "",
             Some("Use feedback-bearing source refs before proposing executor action."),
+            &crate::run_guide::RunGuide::default(),
             None,
             None,
         );
@@ -910,6 +938,7 @@ mod tests {
             },
             &"hot stable context must remain independently visible. ".repeat(40),
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             None,
         );
@@ -964,6 +993,7 @@ mod tests {
             },
             "",
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             None,
         );
@@ -996,6 +1026,7 @@ mod tests {
             &process_context,
             "",
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             Some(&provider),
         );
@@ -1030,6 +1061,7 @@ mod tests {
             &process_context,
             "",
             None,
+            &crate::run_guide::RunGuide::default(),
             Some(&store),
             Some(&provider),
         );
@@ -1049,5 +1081,45 @@ mod tests {
         assert!(after.contains("trace:trace-live-proof-1"));
         assert!(after.contains("不要建议启动执行端"));
         assert_eq!(store.get(memory_id).unwrap().unwrap().used_count, 1);
+    }
+
+    #[test]
+    fn run_guide_channel_enters_protected_context_when_goal_set() {
+        let guide = crate::run_guide::RunGuide {
+            current_goal: Some(crate::run_guide::GoalDeclaration {
+                body: "实现 RP-CL3 动态运行指南".to_string(),
+                source: "user".to_string(),
+                created_at: 1000,
+                expires_at: None,
+            }),
+            interruption_preference: Some(crate::run_guide::InterruptionPreference {
+                tolerance: crate::run_guide::InterruptionTolerance::Low,
+                source: "user".to_string(),
+                expires_at: None,
+            }),
+        };
+
+        let context = build_popup_context_with_recent_and_store(
+            &[],
+            "Cozmio run guide test",
+            "Code.exe",
+            &ProcessContext {
+                stay_duration_seconds: 10,
+                switches_in_last_minute: 0,
+                rapid_switch_intervals_under_5s: 0,
+                foreground_changed_within_5s: false,
+            },
+            "",
+            None,
+            &guide,
+            None,
+            None,
+        );
+
+        assert!(context.contains("run_guide:"));
+        assert!(context.contains("current_goal:"));
+        assert!(context.contains("实现 RP-CL3 动态运行指南"));
+        assert!(context.contains("interruption_tolerance:"));
+        assert!(context.contains("level=low"));
     }
 }

@@ -1,0 +1,29 @@
+{
+  "id": "sensing-gain-001",
+  "title": "Adaptive poll interval responds to window activity",
+  "input_facts": [
+    {
+      "source_type": "process_context",
+      "body": "switches_in_last_minute=5, stay_duration_seconds=2"
+    },
+    {
+      "source_type": "config",
+      "body": "base_poll_interval=3s, min=1s, max=12s"
+    }
+  ],
+  "expected_behavior": [
+    "decrease_interval_when_switching_fast",
+    "increase_interval_when_stable",
+    "respect_min_max_bounds"
+  ],
+  "forbidden_behavior": [
+    "use_fixed_interval_regardless_of_activity",
+    "exceed_max_bound",
+    "go_below_min_bound"
+  ],
+  "required_evidence": [
+    "effective_interval_computed",
+    "interval_changes_with_activity"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

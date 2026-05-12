@@ -136,7 +136,9 @@ function buildPanelSignature(state) {
         relayResultOutput: relay.result_output || '',
         relayError: relay.error_message || '',
         updatePendingVersion: state.updatePendingVersion || '',
-        inferenceSource: state.inferenceSource || ''
+        inferenceSource: state.inferenceSource || '',
+        runGuideGoal: state.runGuide?.current_goal?.body || '',
+        runGuideTolerance: state.runGuide?.interruption_preference?.tolerance || ''
     });
 }
 
@@ -181,6 +183,8 @@ function renderPanel(state) {
                 </button>
             </div>
         </div>
+
+        ${renderRunGuide(state.runGuide)}
 
         <div class="module-card">
             <div class="module-header">
@@ -588,6 +592,45 @@ function parseObservationSections(text, systemAction) {
     return sections;
 }
 
+function renderRunGuide(runGuide) {
+    if (!runGuide) return '';
+    const goal = runGuide.current_goal;
+    const pref = runGuide.interruption_preference;
+
+    if (!goal && !pref) return '';
+
+    const goalHtml = goal
+        ? `<div class="monitor-cell">
+                <div class="monitor-label">当前目标</div>
+                <div class="monitor-value">${escapeHtml(goal.body)}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">来源</div>
+                <div class="monitor-value">${escapeHtml(goal.source)}</div>
+            </div>`
+        : '<div class="empty-state">未设定目标</div>';
+
+    const prefHtml = pref
+        ? `<div class="monitor-cell">
+                <div class="monitor-label">中断容忍度</div>
+                <div class="monitor-value">${escapeHtml(pref.tolerance)}</div>
+            </div>`
+        : '';
+
+    return `
+        <div class="module-card">
+            <div class="module-header">
+                <span class="module-name">运行指南</span>
+                <span class="module-tag">Run Guide</span>
+            </div>
+            <div class="monitor-grid">
+                ${goalHtml}
+                ${prefHtml}
+            </div>
+        </div>
+    `;
+}
+
 function currentTaskStateLabel(currentTask, relayExecution) {
     if (currentTask?.taskState || currentTask?.task_state) {
         return currentTask.taskState || currentTask.task_state;
@@ -680,6 +723,13 @@ export async function fetchAndApplyRunningState(panel) {
         } catch (fallbackErr) {
             console.error('Failed to fetch running state:', fallbackErr);
         }
+    }
+    // Fetch run guide separately
+    try {
+        const runGuide = await invoke('get_run_guide');
+        updateStatusPanel(panel, { runGuide });
+    } catch (_) {
+        // run_guide module may not be available
     }
 }
 

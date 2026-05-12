@@ -1,0 +1,29 @@
+{
+  "id": "session-training-ground-001",
+  "title": "Session page shows episode summary with actionable feedback controls",
+  "input_facts": [
+    {
+      "source_type": "executor_session",
+      "body": "session with 5 assistant messages, 3 tool calls, 1 error"
+    },
+    {
+      "source_type": "episode",
+      "body": "episode has evidence_summary, actions_summary, failure_summary, source_refs"
+    }
+  ],
+  "expected_behavior": [
+    "show_episode_summary",
+    "show_feedback_buttons",
+    "show_eval_conversion_button",
+    "show_source_refs"
+  ],
+  "forbidden_behavior": [
+    "show_raw_json_as_primary_view",
+    "hide_episode_summary"
+  ],
+  "required_evidence": [
+    "episode_summary_rendered",
+    "feedback_panel_visible"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

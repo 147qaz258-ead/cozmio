@@ -3,6 +3,7 @@ import { eq, desc, and, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { tasks, taskEvents, sessions, users } from "../db/schema.js";
 import { validateSession } from "../services/session.js";
+import { runCloudTask } from "../services/executor.js";
 import { ok, error, paginated } from "../lib/response.js";
 import { nanoid } from "nanoid";
 
@@ -79,6 +80,9 @@ export async function tasksRoutes(app: FastifyInstance) {
       message: "Task submitted",
     });
 
+    // Fire and forget cloud executor for now
+    runCloudTask(task.id).catch(console.error);
+
     return ok({ id: task.id, status: task.status });
   });
 
@@ -105,5 +109,18 @@ export async function tasksRoutes(app: FastifyInstance) {
     const events = await db.select().from(taskEvents).where(eq(taskEvents.taskId, id)).orderBy(taskEvents.createdAt);
 
     return ok({ ...task, events });
+  });
+
+  // GET /api/tasks/:id/events — 获取任务事件流
+  app.get("/:id/events", async (request: any, reply) => {
+    const { id } = request.params as { id: string };
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, id)).limit(1);
+    if (!task) return error("NOT_FOUND", "Task not found", 404);
+
+    const events = await db.select().from(taskEvents)
+      .where(eq(taskEvents.taskId, id))
+      .orderBy(taskEvents.createdAt);
+
+    return ok(events);
   });
 }

@@ -181,6 +181,56 @@ impl Default for WindowMonitor {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Sensing Gain: adaptive poll interval
+// ---------------------------------------------------------------------------
+
+/// Configuration bounds for adaptive poll interval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensingGainConfig {
+    pub base_interval_secs: u64,
+    pub min_interval_secs: u64,
+    pub max_interval_secs: u64,
+}
+
+impl SensingGainConfig {
+    pub fn from_base(base_interval_secs: u64) -> Self {
+        SensingGainConfig {
+            base_interval_secs,
+            min_interval_secs: 1,
+            max_interval_secs: (base_interval_secs * 4).min(30),
+        }
+    }
+}
+
+/// Compute the effective poll interval based on factual window activity.
+///
+/// Formula:
+///   effective = base
+///     - 1s per switch_in_last_minute (more switches → faster polling)
+///     + 0.5s per 10s of stay_duration (stable window → slower polling)
+///     bounded by [min, max]
+///
+/// Returns interval in seconds. No semantic labels — just math on factual counts.
+pub fn compute_effective_poll_interval(
+    config: &SensingGainConfig,
+    context: &ProcessContext,
+) -> u64 {
+    let base = config.base_interval_secs as f64;
+
+    // Faster when actively switching: -1s per switch (min 0 adjustment)
+    let switch_adjustment = -(context.switches_in_last_minute as f64).min(3.0);
+
+    // Slower when stable: +0.5s per 10s of stay duration (max +3s)
+    let stay_adjustment = (context.stay_duration_seconds as f64 / 10.0 * 0.5).min(3.0);
+
+    let effective = base + switch_adjustment + stay_adjustment;
+    let bounded = effective
+        .max(config.min_interval_secs as f64)
+        .min(config.max_interval_secs as f64);
+    bounded.round() as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +486,79 @@ mod tests {
 
         let ctx = monitor.compute_context("Window A", "proc.exe", 1020);
         assert_eq!(ctx.rapid_switch_intervals_under_5s, 0);
+    }
+
+    // --- Sensing Gain tests ---
+
+    #[test]
+    fn sensing_gain_base_interval_no_activity() {
+        let config = SensingGainConfig::from_base(3);
+        let context = ProcessContext {
+            stay_duration_seconds: 0,
+            switches_in_last_minute: 0,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+        assert_eq!(compute_effective_poll_interval(&config, &context), 3);
+    }
+
+    #[test]
+    fn sensing_gain_decreases_with_fast_switching() {
+        let config = SensingGainConfig::from_base(3);
+        let context = ProcessContext {
+            stay_duration_seconds: 0,
+            switches_in_last_minute: 3,
+            rapid_switch_intervals_under_5s: 2,
+            foreground_changed_within_5s: true,
+        };
+        let interval = compute_effective_poll_interval(&config, &context);
+        // base(3) - switches(3) + stay(0) = 0, clamped to min(1)
+        assert_eq!(interval, 1);
+    }
+
+    #[test]
+    fn sensing_gain_increases_with_stable_window() {
+        let config = SensingGainConfig::from_base(3);
+        let context = ProcessContext {
+            stay_duration_seconds: 60,
+            switches_in_last_minute: 0,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+        let interval = compute_effective_poll_interval(&config, &context);
+        // base(3) - switches(0) + stay(60/10 * 0.5 = 3.0) = 6, clamped to max(12)
+        assert_eq!(interval, 6);
+    }
+
+    #[test]
+    fn sensing_gain_respects_max_bound() {
+        let config = SensingGainConfig {
+            base_interval_secs: 3,
+            min_interval_secs: 1,
+            max_interval_secs: 5,
+        };
+        let context = ProcessContext {
+            stay_duration_seconds: 300, // very stable
+            switches_in_last_minute: 0,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+        let interval = compute_effective_poll_interval(&config, &context);
+        // base(3) + stay(300/10*0.5=15, capped at 3) = 6, clamped to max(5)
+        assert_eq!(interval, 5);
+    }
+
+    #[test]
+    fn sensing_gain_respects_min_bound() {
+        let config = SensingGainConfig::from_base(3);
+        let context = ProcessContext {
+            stay_duration_seconds: 0,
+            switches_in_last_minute: 10, // very active
+            rapid_switch_intervals_under_5s: 5,
+            foreground_changed_within_5s: true,
+        };
+        let interval = compute_effective_poll_interval(&config, &context);
+        // base(3) - switches(min(10,3)=3) = 0, clamped to min(1)
+        assert_eq!(interval, 1);
     }
 }

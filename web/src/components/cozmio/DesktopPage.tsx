@@ -2,7 +2,7 @@ import Image from "next/image";
 import { CheckCircle2, Download, Lock, Monitor, Shield, Sparkles, Zap } from "lucide-react";
 import { siteConfig } from "@/lib/site-config";
 import { CozBadge, CozButton, CozCard, CozIconOrb, CozSection } from "./Primitives";
-import { CtaBand, DesktopHeroPanel, DesktopPanel, ExecutorStrip, FlowRail } from "./VisualPanels";
+import { CtaBand, ExecutorStrip, FlowRail } from "./VisualPanels";
 import { CozPageShell } from "./Shell";
 import { StageHero } from "./StageHero";
 
@@ -32,22 +32,30 @@ export function DesktopPage() {
         actions={(
           <>
             <CozButton href={siteConfig.downloads.windows} className="h-16 px-10 text-lg shadow-[0_20px_40px_rgba(0,0,0,0.1)]">下载 Desktop App<Download className="ml-3 h-6 w-6" /></CozButton>
-            <CozButton href="/request" variant="light" className="h-16 px-10 text-lg border-white/80 bg-white/20">申请内测</CozButton>
+            <CozButton href="/use" variant="light" className="h-16 px-10 text-lg border-white/80 bg-white/20">进入使用</CozButton>
           </>
         )}
       />
 
       <CozSection className="mt-12 grid gap-6 md:grid-cols-3">
         {[
-          ["本地执行", "在你的电脑上运行任务，访问本地文件、工具与环境，低延迟、更可靠。", Monitor, "gold"],
-          ["长期记忆", "沉淀你的项目、偏好与决策脉络，时间越长，Agent 越懂你。", Sparkles, "violet"],
-          ["连接执行端", "连接 Claude Code、Codex、Gemini 或自定义 CLI，让 Agent 调度真实的执行能力。", Zap, "orange"],
-        ].map(([title, body, Icon, tone]) => (
-          <CozCard key={title as string} className="overflow-hidden p-8">
-            <CozIconOrb icon={Icon as typeof Monitor} tone={tone as "gold"} />
-            <h2 className="mt-7 text-3xl font-bold">{title as string}</h2>
-            <p className="mt-4 text-base leading-8 text-[#6d665f]">{body as string}</p>
-            <div className="mt-8 h-32 rounded-3xl bg-[radial-gradient(circle_at_50%_55%,rgba(245,181,68,.34),transparent_44%),linear-gradient(135deg,rgba(255,255,255,.7),rgba(244,235,222,.62))]" />
+          { title: "本地执行", body: "在你的电脑上运行任务，访问本地文件、工具与环境，低延迟、更可靠。", icon: Monitor, tone: "gold", image: "/local_execution_feature_1778506341771.png" },
+          { title: "长期记忆", body: "沉淀你的项目、偏好与决策脉络，时间越长，Agent 越懂你。", icon: Sparkles, tone: "violet", image: "/memory_feature_1778506359688.png" },
+          { title: "连接执行端", body: "连接 Claude Code、Codex、Gemini 或自定义 CLI，让 Agent 调度真实的执行能力。", icon: Zap, tone: "orange", image: "/connect_feature_1778506374850.png" },
+        ].map((item) => (
+          <CozCard key={item.title} className="overflow-hidden p-8 flex flex-col">
+            <CozIconOrb icon={item.icon as any} tone={item.tone as any} />
+            <h2 className="mt-7 text-3xl font-bold">{item.title}</h2>
+            <p className="mt-4 text-base leading-8 text-[#6d665f] flex-1">{item.body}</p>
+            <div className="mt-8 relative h-40 w-full overflow-hidden rounded-2xl">
+              <Image 
+                src={item.image} 
+                alt={item.title} 
+                fill 
+                className="object-cover transition-transform duration-500 hover:scale-110"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-white/20 to-transparent" />
+            </div>
           </CozCard>
         ))}
       </CozSection>
@@ -91,7 +99,16 @@ export function DesktopPage() {
         </div>
       </CozSection>
 
-      <CozSection><CtaBand title="立即启用 Desktop Node，让 Cozmio 真正理解并协同你的工作。" body="从你的真实项目、执行工具和长期记忆开始，让 Agent 进入可以交付的工作现场。" primary="下载 Desktop App" secondary="申请内测" primaryHref={siteConfig.downloads.windows} secondaryHref="/request" /></CozSection>
+      <CozSection>
+        <CtaBand
+          title="立即启用 Desktop Node，让 Cozmio 真正理解并协同你的工作。"
+          body="从你的真实项目、执行工具和长期记忆开始，让 Agent 进入可以交付的工作现场。"
+          primary="下载 Desktop App"
+          secondary="进入使用"
+          primaryHref={siteConfig.downloads.windows}
+          secondaryHref="/use"
+        />
+      </CozSection>
     </CozPageShell>
   );
 }

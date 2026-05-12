@@ -4,6 +4,7 @@ import { adminApplicationsRoutes } from "./applications.js";
 import { adminTasksRoutes } from "./tasks.js";
 import { adminUsersRoutes } from "./users.js";
 import { adminDownloadsRoutes } from "./downloads.js";
+import { cmsRoutes } from "./cms.js";
 
 export async function registerAdminRoutes(app: FastifyInstance) {
   app.register(adminAuthRoutes, { prefix: "/auth" });
@@ -11,4 +12,5 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.register(adminTasksRoutes);
   app.register(adminUsersRoutes);
   app.register(adminDownloadsRoutes);
+  app.register(cmsRoutes, { prefix: "/cms" });
 }

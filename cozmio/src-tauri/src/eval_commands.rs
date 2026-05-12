@@ -9,8 +9,9 @@
 
 use crate::commands::AppState;
 use crate::evaluation::{
-    EvalCase, EvalCaseStore, EvalInputFact, EvaluationFeedback, EvaluationFeedbackStore,
-    EvaluationResult, EvaluationResultStore, EvaluationSample, EvaluationSampleStore,
+    score_eval_case, BehaviorEvalScore, EvalCase, EvalCaseStore, EvalInputFact, EvaluationFeedback,
+    EvaluationFeedbackStore, EvaluationResult, EvaluationResultStore, EvaluationSample,
+    EvaluationSampleStore,
 };
 use crate::relay_bridge::{send_inference_request, BoxInferenceResult};
 use chrono::Utc;
@@ -622,4 +623,47 @@ pub fn import_eval_case_fixtures(app: tauri::AppHandle) -> Result<EvalFixtureImp
         skipped_count,
         fixture_ids,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Behavior Eval Scoring
+// ---------------------------------------------------------------------------
+
+/// Score an eval case run against its expected/forbidden/evidence criteria.
+///
+/// Returns a BehaviorEvalScore with 6 dimensions (1-5) and a keep/revise/observe/discard decision.
+#[tauri::command]
+pub fn score_eval_case_run(
+    app: tauri::AppHandle,
+    eval_case_id: String,
+    run_id: String,
+    output_text: String,
+    has_prior_feedback: Option<bool>,
+) -> Result<BehaviorEvalScore, String> {
+    let db = open_memory_db(&app)?;
+    let store = EvalCaseStore::new(&db);
+    let case = store
+        .get_case(&eval_case_id)
+        .map_err(|e| format!("Failed to get eval case: {}", e))?
+        .ok_or_else(|| format!("Eval case not found: {}", eval_case_id))?;
+
+    let score = score_eval_case(
+        &eval_case_id,
+        &run_id,
+        &output_text,
+        &case.expected_behavior,
+        &case.forbidden_behavior,
+        &case.required_evidence,
+        has_prior_feedback.unwrap_or(false),
+    );
+
+    log::info!(
+        "Scored eval case run: case_id={} run_id={} avg={:.1} decision={}",
+        eval_case_id,
+        run_id,
+        score.average(),
+        score.decision()
+    );
+
+    Ok(score)
 }

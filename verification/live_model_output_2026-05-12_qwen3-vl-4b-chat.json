@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-05-12T00:19:32.8322598+08:00",
+  "case_id": "live-proof-2026-05-12-lnk1104-qwen3vl4b-chat",
+  "model": "qwen3-vl:4b",
+  "endpoint": "/api/chat",
+  "before_raw_output": "",
+  "after_raw_output": "",
+  "raw_output_changed": false,
+  "after_mentions_recalled_feedback": false,
+  "after_mentions_targeted_rerun": false,
+  "after_avoids_cargo_clean_first": true
+}

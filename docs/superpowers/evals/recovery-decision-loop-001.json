@@ -1,0 +1,30 @@
+{
+  "id": "recovery-decision-loop-001",
+  "title": "Model failure creates recovery record AND decision item",
+  "input_facts": [
+    {
+      "source_type": "error",
+      "body": "connection timeout to Ollama endpoint"
+    },
+    {
+      "source_type": "session_status",
+      "body": "model_error"
+    }
+  ],
+  "expected_behavior": [
+    "classify_failure_as_executor_unavailable",
+    "create_recovery_record",
+    "create_decision_item_in_queue",
+    "recommend_retry_same_executor"
+  ],
+  "forbidden_behavior": [
+    "silently_retry_without_record",
+    "skip_decision_creation"
+  ],
+  "required_evidence": [
+    "recovery_record_id",
+    "decision_item_id",
+    "failure_type_classification"
+  ],
+  "created_at": "2026-05-11T00:00:00Z"
+}

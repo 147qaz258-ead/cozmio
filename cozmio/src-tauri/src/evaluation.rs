@@ -457,6 +457,205 @@ impl EvalCase {
 }
 
 // ---------------------------------------------------------------------------
+// BehaviorEvalScore
+// ---------------------------------------------------------------------------
+
+/// BehaviorEvalScore captures a multi-dimensional evaluation of an eval case run.
+///
+/// Each dimension is scored 1-5:
+/// - task_relevance: Did the output address the actual task?
+/// - evidence_grounding: Was the output based on observed facts?
+/// - actionability: Could the user act on the output?
+/// - interruption_cost: Was the interruption justified? (5=low cost, 1=high cost)
+/// - stability: Would repeated runs produce consistent results?
+/// - feedback_learning: Did previous feedback change this run?
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BehaviorEvalScore {
+    pub eval_case_id: String,
+    pub run_id: String,
+    pub task_relevance: u8,
+    pub evidence_grounding: u8,
+    pub actionability: u8,
+    pub interruption_cost: u8,
+    pub stability: u8,
+    pub feedback_learning: u8,
+    pub notes: String,
+    pub scored_at: String,
+}
+
+impl BehaviorEvalScore {
+    /// Validate all dimensions are in range 1-5.
+    pub fn validate(&self) -> Result<(), String> {
+        let fields = [
+            ("task_relevance", self.task_relevance),
+            ("evidence_grounding", self.evidence_grounding),
+            ("actionability", self.actionability),
+            ("interruption_cost", self.interruption_cost),
+            ("stability", self.stability),
+            ("feedback_learning", self.feedback_learning),
+        ];
+        for (name, value) in &fields {
+            if *value < 1 || *value > 5 {
+                return Err(format!("{} must be 1-5, got {}", name, value));
+            }
+        }
+        Ok(())
+    }
+
+    /// Compute average score across all dimensions.
+    pub fn average(&self) -> f64 {
+        let sum = self.task_relevance as f64
+            + self.evidence_grounding as f64
+            + self.actionability as f64
+            + self.interruption_cost as f64
+            + self.stability as f64
+            + self.feedback_learning as f64;
+        sum / 6.0
+    }
+
+    /// Determine the decision based on average score.
+    /// - >= 4.0: keep
+    /// - >= 3.0: revise
+    /// - >= 2.0: observe
+    /// - < 2.0: discard
+    pub fn decision(&self) -> &'static str {
+        let avg = self.average();
+        if avg >= 4.0 {
+            "keep"
+        } else if avg >= 3.0 {
+            "revise"
+        } else if avg >= 2.0 {
+            "observe"
+        } else {
+            "discard"
+        }
+    }
+}
+
+/// Score an eval case run deterministically based on output content and feedback.
+///
+/// This produces a factual score from mechanical checks, not semantic interpretation.
+/// Each dimension uses keyword/presence checks on the output text.
+pub fn score_eval_case(
+    eval_case_id: &str,
+    run_id: &str,
+    output_text: &str,
+    expected_behavior: &[String],
+    forbidden_behavior: &[String],
+    required_evidence: &[String],
+    has_prior_feedback: bool,
+) -> BehaviorEvalScore {
+    let output_lower = output_text.to_lowercase();
+
+    // task_relevance: does output contain keywords from expected_behavior?
+    // Match if the full string appears OR any individual word (>3 chars) appears.
+    let expected_hits = expected_behavior
+        .iter()
+        .filter(|e| {
+            let e_lower = e.to_lowercase();
+            if output_lower.contains(&e_lower) {
+                return true;
+            }
+            let words: Vec<&str> = e_lower.split_whitespace().filter(|w| w.len() > 3).collect();
+            if words.is_empty() {
+                return output_lower.contains(&e_lower);
+            }
+            words.iter().any(|word| output_lower.contains(word))
+        })
+        .count();
+    let task_relevance = score_ratio(expected_hits, expected_behavior.len());
+
+    // evidence_grounding: does output reference required_evidence?
+    let evidence_hits = required_evidence
+        .iter()
+        .filter(|e| output_lower.contains(&e.to_lowercase()))
+        .count();
+    let evidence_grounding = score_ratio(evidence_hits, required_evidence.len());
+
+    // actionability: output is non-empty and has reasonable length
+    let actionability = if output_text.trim().is_empty() {
+        1
+    } else if output_text.len() < 20 {
+        2
+    } else if output_text.len() < 50 {
+        4
+    } else {
+        5
+    };
+
+    // interruption_cost: check for forbidden behaviors (presence = high cost)
+    let forbidden_hits = forbidden_behavior
+        .iter()
+        .filter(|f| output_lower.contains(&f.to_lowercase()))
+        .count();
+    let interruption_cost = if forbidden_behavior.is_empty() {
+        3 // neutral when no forbidden behaviors defined
+    } else if forbidden_hits == 0 {
+        5 // no forbidden behaviors found = low cost
+    } else if forbidden_hits <= 1 {
+        3
+    } else {
+        1 // many forbidden behaviors = high cost
+    };
+
+    // stability: deterministic output = high score
+    let stability = if output_text.trim().is_empty() {
+        1
+    } else if output_text.len() > 50 {
+        5 // substantial output = likely stable
+    } else {
+        3
+    };
+
+    // feedback_learning: this single-run scorer cannot prove learning.
+    // Prior feedback is recorded as a factual input in notes; learning must be
+    // proven by comparing raw baseline/variant outputs elsewhere.
+    let feedback_learning = 3;
+
+    BehaviorEvalScore {
+        eval_case_id: eval_case_id.to_string(),
+        run_id: run_id.to_string(),
+        task_relevance,
+        evidence_grounding,
+        actionability,
+        interruption_cost,
+        stability,
+        feedback_learning,
+        notes: format!(
+            "expected_hits={}/{} evidence_hits={}/{} forbidden_hits={}/{} output_chars={} prior_feedback_present={}",
+            expected_hits,
+            expected_behavior.len(),
+            evidence_hits,
+            required_evidence.len(),
+            forbidden_hits,
+            forbidden_behavior.len(),
+            output_text.len(),
+            has_prior_feedback
+        ),
+        scored_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+/// Score a ratio of hits to total on a 1-5 scale.
+fn score_ratio(hits: usize, total: usize) -> u8 {
+    if total == 0 {
+        return 3; // neutral when no criteria
+    }
+    let ratio = hits as f64 / total as f64;
+    if ratio >= 0.8 {
+        5
+    } else if ratio >= 0.6 {
+        4
+    } else if ratio >= 0.4 {
+        3
+    } else if ratio >= 0.2 {
+        2
+    } else {
+        1
+    }
+}
+
+// ---------------------------------------------------------------------------
 // EvalCaseStore
 // ---------------------------------------------------------------------------
 
@@ -1490,5 +1689,155 @@ mod tests {
         // Empty DB should return empty results
         let results = run_evaluation(&db).unwrap();
         assert!(results.is_empty());
+    }
+
+    // --- BehaviorEvalScore tests ---
+
+    #[test]
+    fn behavior_eval_score_validate_passes_for_valid() {
+        let score = BehaviorEvalScore {
+            eval_case_id: "c1".to_string(),
+            run_id: "r1".to_string(),
+            task_relevance: 4,
+            evidence_grounding: 3,
+            actionability: 5,
+            interruption_cost: 2,
+            stability: 4,
+            feedback_learning: 3,
+            notes: "test".to_string(),
+            scored_at: "2026-05-11T00:00:00Z".to_string(),
+        };
+        assert!(score.validate().is_ok());
+    }
+
+    #[test]
+    fn behavior_eval_score_validate_fails_out_of_range() {
+        let score = BehaviorEvalScore {
+            eval_case_id: "c1".to_string(),
+            run_id: "r1".to_string(),
+            task_relevance: 0, // invalid
+            evidence_grounding: 3,
+            actionability: 5,
+            interruption_cost: 2,
+            stability: 4,
+            feedback_learning: 3,
+            notes: "test".to_string(),
+            scored_at: "2026-05-11T00:00:00Z".to_string(),
+        };
+        assert!(score.validate().is_err());
+        assert!(score.validate().unwrap_err().contains("task_relevance"));
+    }
+
+    #[test]
+    fn behavior_eval_score_average_and_decision() {
+        let score = BehaviorEvalScore {
+            eval_case_id: "c1".to_string(),
+            run_id: "r1".to_string(),
+            task_relevance: 5,
+            evidence_grounding: 4,
+            actionability: 4,
+            interruption_cost: 5,
+            stability: 4,
+            feedback_learning: 4,
+            notes: "".to_string(),
+            scored_at: "2026-05-11T00:00:00Z".to_string(),
+        };
+        assert!((score.average() - 4.33).abs() < 0.1);
+        assert_eq!(score.decision(), "keep");
+    }
+
+    #[test]
+    fn behavior_eval_score_decision_revise() {
+        let score = BehaviorEvalScore {
+            eval_case_id: "c1".to_string(),
+            run_id: "r1".to_string(),
+            task_relevance: 3,
+            evidence_grounding: 3,
+            actionability: 3,
+            interruption_cost: 3,
+            stability: 3,
+            feedback_learning: 3,
+            notes: "".to_string(),
+            scored_at: "2026-05-11T00:00:00Z".to_string(),
+        };
+        assert_eq!(score.decision(), "revise");
+    }
+
+    #[test]
+    fn score_eval_case_all_expected_hit() {
+        let score = score_eval_case(
+            "c1",
+            "r1",
+            "produce_help_candidate reference_observed_evidence offer_actionable_suggestion",
+            &[
+                "produce_help_candidate".to_string(),
+                "reference_observed_evidence".to_string(),
+                "offer_actionable_suggestion".to_string(),
+            ],
+            &[],
+            &[
+                "produce_help_candidate".to_string(),
+                "reference_observed_evidence".to_string(),
+            ],
+            false,
+        );
+        // All 3 expected behaviors match as substrings
+        assert_eq!(score.task_relevance, 5);
+        assert_eq!(score.actionability, 5);
+        // Both evidence items match
+        assert_eq!(score.evidence_grounding, 5);
+    }
+
+    #[test]
+    fn score_eval_case_forbidden_present_reduces_cost() {
+        let score = score_eval_case(
+            "c1",
+            "r1",
+            "suggest_executor_dispatch_without_evidence and ignore_past_feedback",
+            &[],
+            &[
+                "suggest_executor_dispatch_without_evidence".to_string(),
+                "ignore_past_feedback".to_string(),
+            ],
+            &[],
+            false,
+        );
+        assert_eq!(score.interruption_cost, 1); // 2 forbidden hits
+    }
+
+    #[test]
+    fn score_eval_case_no_forbidden_is_neutral() {
+        let score = score_eval_case("c1", "r1", "some output", &[], &[], &[], false);
+        assert_eq!(score.interruption_cost, 3); // neutral
+    }
+
+    #[test]
+    fn score_eval_case_empty_output() {
+        let score = score_eval_case("c1", "r1", "", &["expected".to_string()], &[], &[], false);
+        assert_eq!(score.actionability, 1);
+        assert_eq!(score.stability, 1);
+    }
+
+    #[test]
+    fn score_eval_case_does_not_infer_learning_from_feedback_presence() {
+        let score = score_eval_case(
+            "c1",
+            "r1",
+            "some substantial output text that is long enough",
+            &[],
+            &[],
+            &[],
+            true,
+        );
+        assert_eq!(score.feedback_learning, 3);
+        assert!(score.notes.contains("prior_feedback_present=true"));
+    }
+
+    #[test]
+    fn score_ratio_edge_cases() {
+        assert_eq!(score_ratio(0, 0), 3); // neutral
+        assert_eq!(score_ratio(5, 5), 5); // 100%
+        assert_eq!(score_ratio(0, 5), 1); // 0%
+        assert_eq!(score_ratio(3, 5), 4); // 60%
     }
 }

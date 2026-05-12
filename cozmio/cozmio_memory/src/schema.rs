@@ -331,6 +331,25 @@ pub fn run_migrations(db: &Database) -> Result<(), MemoryError> {
         [],
     )?;
 
+    // executor_memory_suggestions table (RP-EMS1/RP-EMS2)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS executor_memory_suggestions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            raw_text TEXT NOT NULL,
+            corrected_text TEXT,
+            lifecycle TEXT NOT NULL DEFAULT 'pending',
+            session_id TEXT,
+            executor_id TEXT,
+            provider TEXT,
+            trace_id TEXT,
+            event_id TEXT,
+            accepted_memory_id INTEGER REFERENCES agent_memories(id),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        [],
+    )?;
+
     Ok(())
 }
 
