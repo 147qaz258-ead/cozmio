@@ -10,9 +10,111 @@ use crate::tray::TrayState;
 use crate::ui_state::{JudgmentInfo, PendingConfirmationInfo, WindowInfo};
 use crate::updater::{load_update_state, save_update_state, UpdateChecker, UpdateState};
 use crate::window_monitor::WindowMonitor;
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+
+/// Tracks model health for automatic degradation
+struct ModelHealth {
+    consecutive_errors: u32,
+    degraded: bool,
+    original_model: String,
+    fallback_model: String,
+}
+
+impl ModelHealth {
+    fn new(original_model: String) -> Self {
+        ModelHealth {
+            consecutive_errors: 0,
+            degraded: false,
+            original_model,
+            fallback_model: "qwen2.5:0.5b".to_string(),
+        }
+    }
+
+    fn record_success(&mut self) {
+        if self.degraded && self.consecutive_errors > 0 {
+            // Switch back to original model
+            log::info!(
+                "[MODEL_HEALTH] Model recovered, switching back to {}",
+                self.original_model
+            );
+            self.degraded = false;
+        }
+        self.consecutive_errors = 0;
+    }
+
+    fn record_error(&mut self) {
+        self.consecutive_errors += 1;
+        if self.consecutive_errors >= 3 && !self.degraded {
+            log::warn!(
+                "[MODEL_HEALTH] {} consecutive errors, switching to fallback {}",
+                self.consecutive_errors,
+                self.fallback_model
+            );
+            self.degraded = true;
+        }
+    }
+
+    fn current_model(&self) -> &str {
+        if self.degraded {
+            &self.fallback_model
+        } else {
+            &self.original_model
+        }
+    }
+}
+
+/// Queued popup output waiting for display/confirmation
+struct QueuedOutput {
+    task_text: String,
+    trace_id: String,
+    source_window: String,
+    source_process: String,
+    created_at: i64,
+}
+
+/// Inbox that queues model outputs to prevent loss during rapid consecutive calls
+struct OutputInbox {
+    pending: Mutex<VecDeque<QueuedOutput>>,
+}
+
+impl OutputInbox {
+    fn new() -> Self {
+        OutputInbox {
+            pending: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn enqueue(&self, output: QueuedOutput) {
+        if let Ok(mut queue) = self.pending.lock() {
+            log::info!(
+                "[OUTPUT_INBOX] Enqueued output trace_id={}, queue_len={}",
+                output.trace_id,
+                queue.len() + 1
+            );
+            queue.push_back(output);
+        }
+    }
+
+    fn dequeue(&self) -> Option<QueuedOutput> {
+        let result = self.pending.lock().ok()?.pop_front();
+        if result.is_some() {
+            log::info!(
+                "[OUTPUT_INBOX] Dequeued output, remaining={}",
+                self.pending.lock().map(|q| q.len()).unwrap_or(0)
+            );
+        }
+        result
+    }
+
+    #[allow(dead_code)]
+    fn len(&self) -> usize {
+        self.pending.lock().map(|q| q.len()).unwrap_or(0)
+    }
+}
 
 /// Start the main monitoring loop
 ///
@@ -21,6 +123,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     log::info!("Starting main monitoring loop");
 
     let mut monitor = WindowMonitor::new();
+    let initial_model_name = config.model_name.clone();
     let startup_config = config.clone();
     {
         let state = app_handle.state::<AppState>();
@@ -40,6 +143,8 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut last_evaluated_window_title = String::new();
     let mut last_evaluated_at: Option<i64> = None;
     let mut last_process_context: Option<crate::window_monitor::ProcessContext> = None;
+    let mut model_health = ModelHealth::new(initial_model_name);
+    let inbox = OutputInbox::new();
 
     loop {
         // Watchdog: detect long-running iterations by elapsed time.
@@ -56,6 +161,11 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         iteration_start = Some(std::time::Instant::now());
         let state = app_handle.state::<AppState>();
         let active_config = commands::current_config_snapshot(state.inner());
+
+        // Reset model health if user changed the model in settings
+        if active_config.model_name != model_health.original_model {
+            model_health = ModelHealth::new(active_config.model_name.clone());
+        }
 
         // Sensing Gain: adaptive poll interval based on previous iteration's window activity
         let sensing_config = crate::window_monitor::SensingGainConfig::from_base(
@@ -124,6 +234,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         if !is_waiting {
             crate::memory_consolidation::schedule_idle_consolidation_if_due();
             crate::memory_compaction::schedule_runtime_compaction_if_due();
+            crate::memory_commands::schedule_embedding_backfill_if_due();
         }
 
         if is_waiting {
@@ -197,6 +308,57 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             drop(state);
             log::info!("Main loop waiting for pending confirmation or active relay task");
             set_tray_state(&app_handle, TrayState::Idle);
+            commands::emit_state_update(&app_handle);
+            thread::sleep(poll_interval);
+            continue;
+        }
+
+        // OutputInbox: process queued output when system is idle
+        if let Some(queued) = inbox.dequeue() {
+            log::info!(
+                "[OUTPUT_INBOX] Processing queued output trace_id={} from inbox",
+                queued.trace_id
+            );
+            // Record the dequeued output as a popup displayed
+            crate::runtime_state::record_popup();
+            crate::experience_recorder::record_popup_displayed(
+                &queued.trace_id,
+                &queued.source_window,
+                &queued.source_process,
+                &queued.task_text,
+            );
+            // Store as pending confirmation for the UI
+            let pending_confirmation = Some(PendingConfirmationInfo {
+                trace_id: queued.trace_id.clone(),
+                task_text: queued.task_text.clone(),
+                user_how: None,
+                source_window: queued.source_window.clone(),
+                source_process: queued.source_process.clone(),
+                created_at: queued.created_at,
+                process_context: None,
+                runtime_context: None,
+            });
+            let _ = commands::store_current_task_safe(&app_handle, None);
+            let _ = commands::store_relay_execution_safe(&app_handle, None);
+            let _ = commands::store_pending_confirmation_safe(&app_handle, pending_confirmation);
+            let notification_pending = crate::types::NotificationPending::new(
+                queued.trace_id.clone(),
+                queued.task_text.clone(),
+                None,
+            );
+            if active_config.request_use_native_dialog {
+                crate::notification_manager::show_confirmation_dialog(
+                    app_handle.clone(),
+                    &notification_pending,
+                );
+            } else if let Err(e) =
+                crate::notification_manager::send_confirmation_notification(&notification_pending)
+            {
+                log::error!(
+                    "[OUTPUT_INBOX] Failed to send queued notification: {}",
+                    e
+                );
+            }
             commands::emit_state_update(&app_handle);
             thread::sleep(poll_interval);
             continue;
@@ -306,15 +468,21 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             popup_context_preview
         );
 
-        let model_client = ModelClient::new(active_config.clone());
+        let mut call_config = active_config.clone();
+        call_config.model_name = model_health.current_model().to_string();
+        let model_client = ModelClient::new(call_config);
         let raw_output = match model_client.call_raw_with_context_from(
             &snapshot,
             &process_context,
             Some(&popup_context),
             "main_loop",
         ) {
-            Ok(output) => output,
+            Ok(output) => {
+                model_health.record_success();
+                output
+            }
             Err(e) => {
+                model_health.record_error();
                 log::error!("Model call failed: {}", e);
                 // Recovery-to-decision bridge: classify failure, record recovery,
                 // and create a decision item for the user to resolve.
@@ -511,6 +679,56 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 system_action = "budget-exhausted".to_string();
                 display_status_label = "自治预算已用尽".to_string();
             } else {
+                // OutputInbox: if a pending confirmation already exists, enqueue instead of overwriting
+                {
+                    let state_check = app_handle.state::<AppState>();
+                    let has_existing = match state_check.pending_confirmation.read() {
+                        Ok(guard) => guard.is_some(),
+                        Err(poisoned) => poisoned.into_inner().is_some(),
+                    };
+                    drop(state_check);
+                    if has_existing {
+                        inbox.enqueue(QueuedOutput {
+                            task_text: tool_request.message.clone(),
+                            trace_id: raw_output.trace_id.clone(),
+                            source_window: window_title.clone(),
+                            source_process: snapshot.window_info.process_name.clone(),
+                            created_at: chrono::Utc::now().timestamp(),
+                        });
+                        log::info!(
+                            "[OUTPUT_INBOX] Pending confirmation already exists, enqueued trace_id={}",
+                            raw_output.trace_id
+                        );
+                        system_action = "enqueued".to_string();
+                        display_status_label = "已排队等待确认".to_string();
+                        // Skip the rest of the dispatch — will be processed when current popup is handled
+                        // Fall through to the state update section
+                        set_tray_state(&app_handle, TrayState::Idle);
+                        let last_judgment = JudgmentInfo {
+                            judgment: "desktop_tool_call=request_user_attention".to_string(),
+                            model_text: model_output_for_workbench(
+                                &raw_output.raw_text,
+                                Some(tool_request.message.as_str()),
+                            ),
+                            status_label: display_status_label,
+                            confidence_score: 0.0,
+                            grounds: raw_output.raw_text.clone(),
+                            system_action,
+                            process_context: Some(process_context.clone()),
+                        };
+                        commands::store_last_judgment(&app_handle, Some(last_judgment));
+                        commands::emit_state_update(&app_handle);
+                        monitor.push_snapshot(
+                            snapshot.window_info.title.clone(),
+                            snapshot.window_info.process_name.clone(),
+                            snapshot.timestamp,
+                        );
+                        last_process_context = Some(process_context.clone());
+                        thread::sleep(poll_interval);
+                        continue;
+                    }
+                }
+
                 // Create pending confirmation with the agent-provided tool message as task content.
                 let trace_id = raw_output.trace_id.clone();
                 let content_text = tool_request.message.clone();
@@ -836,6 +1054,7 @@ fn store_error_judgment(
 #[cfg(test)]
 mod tests {
     use super::should_skip_unchanged_window;
+    use super::{OutputInbox, QueuedOutput};
     use crate::config::Config;
 
     #[test]
@@ -862,6 +1081,41 @@ mod tests {
             Some(100),
             false,
         ));
+    }
+
+    #[test]
+    fn output_inbox_enqueue_dequeue_fifo() {
+        let inbox = OutputInbox::new();
+        assert_eq!(inbox.len(), 0);
+        assert!(inbox.dequeue().is_none());
+
+        inbox.enqueue(QueuedOutput {
+            task_text: "first".to_string(),
+            trace_id: "t1".to_string(),
+            source_window: "window1".to_string(),
+            source_process: "proc1".to_string(),
+            created_at: 1000,
+        });
+        inbox.enqueue(QueuedOutput {
+            task_text: "second".to_string(),
+            trace_id: "t2".to_string(),
+            source_window: "window2".to_string(),
+            source_process: "proc2".to_string(),
+            created_at: 2000,
+        });
+        assert_eq!(inbox.len(), 2);
+
+        let first = inbox.dequeue().unwrap();
+        assert_eq!(first.trace_id, "t1");
+        assert_eq!(first.task_text, "first");
+        assert_eq!(inbox.len(), 1);
+
+        let second = inbox.dequeue().unwrap();
+        assert_eq!(second.trace_id, "t2");
+        assert_eq!(second.task_text, "second");
+        assert_eq!(inbox.len(), 0);
+
+        assert!(inbox.dequeue().is_none());
     }
 }
 

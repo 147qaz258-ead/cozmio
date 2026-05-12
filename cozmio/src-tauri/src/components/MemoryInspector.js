@@ -50,6 +50,11 @@ export function createMemoryInspector() {
             });
             await loadMemoryInspector(panel);
         }
+        if (action === 'archive-memory') {
+            const memoryId = button.dataset.memoryId;
+            await invoke('archive_memory', { memoryId: Number(memoryId) });
+            await loadMemoryInspector(panel);
+        }
         if (action === 'supersede-memory') {
             const memoryId = button.dataset.memoryId;
             const newBody = window.prompt('输入新的记忆正文以替换这条记忆：', '');
@@ -289,8 +294,9 @@ function renderMemories(memories) {
             <div class="memory-body">${escapeHtml(memory.body || '')}</div>
             <div class="memory-meta">source_refs=${escapeHtml((memory.source_refs || []).join(', ') || '-')}</div>
             <div class="memory-meta">supersedes=${escapeHtml(memory.supersedes || '-')} last_used_at=${formatTime(memory.last_used_at)}</div>
-            ${memory.lifecycle === 'active' ? `
+            ${memory.lifecycle === 'active' || memory.lifecycle === 'draft' ? `
                 <button class="btn btn-danger btn-small" data-action="reject-memory" data-memory-id="${escapeHtml(memory.memory_id)}">拒绝</button>
+                <button class="btn btn-secondary btn-small" data-action="archive-memory" data-memory-id="${escapeHtml(memory.memory_id)}">归档</button>
                 <button class="btn btn-secondary btn-small" data-action="supersede-memory" data-memory-id="${escapeHtml(memory.memory_id)}">替换</button>
             ` : ''}
             ${memory.layer === 'hot_context_proposal' ? `

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -495,6 +496,102 @@ fn clip(value: &str, max_chars: usize) -> String {
     clipped
 }
 
+// ---------------------------------------------------------------------------
+// Self-iteration auto-trigger (mechanical threshold check)
+// ---------------------------------------------------------------------------
+
+/// Thresholds for auto-triggering self-iteration proposals.
+/// All counts are mechanical facts, not semantic judgments.
+pub struct SelfIterationTrigger {
+    pub failed_evals: AtomicU32,
+    pub repeated_recoveries: AtomicU32,
+    pub unfavorable_feedback: AtomicU32,
+}
+
+const FAILED_EVAL_THRESHOLD: u32 = 3;
+const REPEATED_RECOVERY_THRESHOLD: u32 = 5;
+const UNFAVORABLE_FEEDBACK_THRESHOLD: u32 = 3;
+
+impl SelfIterationTrigger {
+    pub const fn new() -> Self {
+        SelfIterationTrigger {
+            failed_evals: AtomicU32::new(0),
+            repeated_recoveries: AtomicU32::new(0),
+            unfavorable_feedback: AtomicU32::new(0),
+        }
+    }
+
+    pub fn record_failed_eval(&self) {
+        self.failed_evals.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_recovery(&self) {
+        self.repeated_recoveries.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_unfavorable_feedback(&self) {
+        self.unfavorable_feedback.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Check if any threshold is reached. Returns the reason if triggered.
+    pub fn should_propose(&self) -> Option<String> {
+        let failed = self.failed_evals.load(Ordering::Relaxed);
+        let recoveries = self.repeated_recoveries.load(Ordering::Relaxed);
+        let negative = self.unfavorable_feedback.load(Ordering::Relaxed);
+
+        if failed >= FAILED_EVAL_THRESHOLD {
+            return Some(format!(
+                "failed_evals={} >= threshold={}",
+                failed, FAILED_EVAL_THRESHOLD
+            ));
+        }
+        if recoveries >= REPEATED_RECOVERY_THRESHOLD {
+            return Some(format!(
+                "repeated_recoveries={} >= threshold={}",
+                recoveries, REPEATED_RECOVERY_THRESHOLD
+            ));
+        }
+        if negative >= UNFAVORABLE_FEEDBACK_THRESHOLD {
+            return Some(format!(
+                "unfavorable_feedback={} >= threshold={}",
+                negative, UNFAVORABLE_FEEDBACK_THRESHOLD
+            ));
+        }
+        None
+    }
+
+    /// Reset all counters (called after proposal is created)
+    pub fn reset(&self) {
+        self.failed_evals.store(0, Ordering::Relaxed);
+        self.repeated_recoveries.store(0, Ordering::Relaxed);
+        self.unfavorable_feedback.store(0, Ordering::Relaxed);
+    }
+}
+
+static SELF_ITERATION_TRIGGER: SelfIterationTrigger = SelfIterationTrigger::new();
+
+/// Get a reference to the global self-iteration trigger
+pub fn self_iteration_trigger() -> &'static SelfIterationTrigger {
+    &SELF_ITERATION_TRIGGER
+}
+
+/// Check if self-iteration should be proposed. Returns proposal text if threshold reached.
+/// This is a MECHANICAL check (count thresholds), not semantic judgment.
+pub fn check_self_iteration_proposal() -> Option<String> {
+    let trigger = self_iteration_trigger();
+    let reason = trigger.should_propose()?;
+
+    log::info!("[SELF_ITERATION] Threshold reached: {}", reason);
+
+    // Reset counters after proposing
+    trigger.reset();
+
+    Some(format!(
+        "系统检测到需要自我改进：{}。建议运行 self-iteration session 来优化记忆和行为。",
+        reason
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,5 +624,92 @@ mod tests {
 
         assert_eq!(profile.profile_id, "unprofiled");
         assert!(facts.is_empty());
+    }
+
+    #[test]
+    fn trigger_no_proposal_below_thresholds() {
+        let trigger = SelfIterationTrigger::new();
+        assert!(trigger.should_propose().is_none());
+
+        trigger.record_failed_eval();
+        trigger.record_failed_eval();
+        assert!(trigger.should_propose().is_none());
+
+        trigger.record_recovery();
+        trigger.record_recovery();
+        trigger.record_recovery();
+        trigger.record_recovery();
+        assert!(trigger.should_propose().is_none());
+
+        trigger.record_unfavorable_feedback();
+        trigger.record_unfavorable_feedback();
+        assert!(trigger.should_propose().is_none());
+    }
+
+    #[test]
+    fn trigger_proposes_on_failed_eval_threshold() {
+        let trigger = SelfIterationTrigger::new();
+        for _ in 0..3 {
+            trigger.record_failed_eval();
+        }
+        let reason = trigger.should_propose();
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("failed_evals=3"));
+    }
+
+    #[test]
+    fn trigger_proposes_on_recovery_threshold() {
+        let trigger = SelfIterationTrigger::new();
+        for _ in 0..5 {
+            trigger.record_recovery();
+        }
+        let reason = trigger.should_propose();
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("repeated_recoveries=5"));
+    }
+
+    #[test]
+    fn trigger_proposes_on_unfavorable_feedback_threshold() {
+        let trigger = SelfIterationTrigger::new();
+        for _ in 0..3 {
+            trigger.record_unfavorable_feedback();
+        }
+        let reason = trigger.should_propose();
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("unfavorable_feedback=3"));
+    }
+
+    #[test]
+    fn trigger_reset_clears_all_counters() {
+        let trigger = SelfIterationTrigger::new();
+        trigger.record_failed_eval();
+        trigger.record_recovery();
+        trigger.record_unfavorable_feedback();
+        trigger.reset();
+
+        assert!(trigger.should_propose().is_none());
+        assert_eq!(trigger.failed_evals.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            trigger.repeated_recoveries.load(Ordering::Relaxed),
+            0
+        );
+        assert_eq!(trigger.unfavorable_feedback.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn check_self_iteration_proposal_returns_text_when_threshold_met() {
+        let trigger = self_iteration_trigger();
+        // Reset to known state
+        trigger.reset();
+
+        for _ in 0..3 {
+            trigger.record_failed_eval();
+        }
+        let proposal = check_self_iteration_proposal();
+        assert!(proposal.is_some());
+        assert!(proposal.unwrap().contains("自我改进"));
+
+        // After proposal, counters should be reset
+        assert!(trigger.should_propose().is_none());
     }
 }

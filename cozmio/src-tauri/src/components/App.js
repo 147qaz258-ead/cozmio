@@ -21,6 +21,7 @@ import { createStatusPanel, updateStatusPanel, initStateUpdateListener, fetchAnd
 import { createSettings, loadSettings } from './Settings.js';
 import { createMemoryInspector, loadMemoryInspector } from './MemoryInspector.js';
 import { createSessions, loadSessions } from './Sessions.js';
+import { createChat } from './Chat.js';
 import { buildExecutionPresence, presenceStatusLabel } from './PresenceModel.js';
 
 function icon(name) {
@@ -29,6 +30,7 @@ function icon(name) {
         sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12v4H6z"/><path d="M6 15h12v4H6z"/><path d="M8 9v6"/><path d="M16 9v6"/></svg>',
         memory: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M9 9h6"/><path d="M9 12h6"/><path d="M9 15h4"/></svg>',
         settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/><path d="M19 12h2"/><path d="M3 12h2"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="m17 7 1.4-1.4"/><path d="M5.6 18.4 7 17"/><path d="M17 17l1.4 1.4"/><path d="M5.6 5.6 7 7"/></svg>',
+        chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
         minimize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
         maximize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>',
         close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10"/><path d="m17 7-10 10"/></svg>'
@@ -71,6 +73,10 @@ export function mount(el) {
                         <span class="nav-icon">${icon('sessions')}</span>
                         <span class="nav-text">会话</span>
                     </li>
+                    <li class="nav-item" data-panel="chat">
+                        <span class="nav-icon">${icon('chat')}</span>
+                        <span class="nav-text">聊天</span>
+                    </li>
                     <li class="nav-item" data-panel="memory">
                         <span class="nav-icon">${icon('memory')}</span>
                         <span class="nav-text">记忆</span>
@@ -105,10 +111,12 @@ async function initApp(el) {
     const historyPanel = createSessions();
     const memoryPanel = createMemoryInspector();
     const settingsPanel = createSettings();
+    const chatPanel = createChat();
 
     // 2. Add panels to container (status panel is first/active by default)
     panelContainer.appendChild(statusPanel);
     panelContainer.appendChild(historyPanel);
+    panelContainer.appendChild(chatPanel);
     panelContainer.appendChild(memoryPanel);
     panelContainer.appendChild(settingsPanel);
     showPanel(panelContainer, 'status');

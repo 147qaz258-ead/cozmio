@@ -246,6 +246,23 @@ impl<'a> AgentMemoryStore<'a> {
             .map_err(MemoryError::from)
     }
 
+    /// List memories that are active or draft (not rejected, archived, or expired).
+    /// Used for deduplication checks before creating new memories.
+    pub fn list_non_rejected(&self) -> Result<Vec<AgentMemory>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, body, layer, lifecycle, source_refs_json, supersedes_id, producer,
+                    used_count, last_used_at, created_at, updated_at, rejected_reason, expires_at
+             FROM agent_memories
+             WHERE lifecycle IN ('active', 'draft')
+               AND (expires_at IS NULL OR expires_at > datetime('now'))
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], read_agent_memory)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(MemoryError::from)
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<AgentMemory>, MemoryError> {
         let conn = self.0.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -278,6 +295,17 @@ impl<'a> AgentMemoryStore<'a> {
         )?;
         ensure_rows_affected(rows, "agent memory", id)?;
         self.log_current_with_type(&conn, id, "rejected", producer)
+    }
+
+    /// Promote a draft memory to active status
+    pub fn promote_to_active(&self, memory_id: i64) -> Result<(), MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE agent_memories SET lifecycle = 'active', updated_at = datetime('now') WHERE id = ?1 AND lifecycle = 'draft'",
+            params![memory_id],
+        )?;
+        ensure_rows_affected(rows, "agent memory", memory_id)?;
+        Ok(())
     }
 
     pub fn supersede_memory(&self, old_id: i64, write: MemoryWrite) -> Result<i64, MemoryError> {

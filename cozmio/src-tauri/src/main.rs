@@ -2,6 +2,7 @@
 
 mod app_running;
 mod autonomy;
+mod chat_commands;
 mod claude_code_observer;
 mod commands;
 mod config;
@@ -195,9 +196,10 @@ mod cozmio {
         save_evaluation_sample, score_eval_case_run,
     };
     use memory_commands::{
-        add_decision, build_activity_context, embed_pending_agent_memories, get_decision_memory,
-        get_memory_stats, get_skill_memory, get_task_threads, import_existing_logs,
-        run_suggestion_replay, search_memory, update_task_thread,
+        add_decision, archive_memory, build_activity_context, embed_pending_agent_memories,
+        get_decision_memory, get_memory_stats, get_skill_memory, get_task_threads,
+        import_existing_logs, reject_memory, run_suggestion_replay, search_memory,
+        update_task_thread,
     };
     use memory_consolidation::{
         apply_memory_operation, build_memory_consolidation_prompt, build_replay_comparison_report,
@@ -304,6 +306,8 @@ mod cozmio {
                 get_memory_inspector_snapshot,
                 get_privacy_routing_status,
                 reject_agent_memory,
+                reject_memory,
+                archive_memory,
                 replay_traces,
                 build_replay_comparison_report,
                 get_hot_context,
@@ -360,6 +364,7 @@ mod cozmio {
                 run_guide::clear_run_guide_goal,
                 run_guide::set_interruption_preference,
                 run_guide::clear_interruption_preference,
+                chat_commands::chat_with_memory,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");

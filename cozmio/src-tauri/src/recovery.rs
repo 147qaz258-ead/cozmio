@@ -259,6 +259,10 @@ pub fn record_recovery(
         status: "pending".to_string(),
     };
     save_record(&record)?;
+
+    // Mechanical trigger: count recovery events for self-iteration proposal
+    crate::self_iteration::self_iteration_trigger().record_recovery();
+
     Ok(record)
 }
 

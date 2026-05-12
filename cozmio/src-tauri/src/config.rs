@@ -65,7 +65,7 @@ impl Default for Config {
             window_change_detection: true,
             same_window_recheck_secs: 15,
             execute_auto: true,
-            request_use_native_dialog: true,
+            request_use_native_dialog: false,
             execute_delay_secs: 1,
             model_timeout_secs: 120,
             text_model_timeout_secs: 30,
@@ -163,7 +163,7 @@ mod tests {
         assert!(config.window_change_detection);
         assert_eq!(config.same_window_recheck_secs, 15);
         assert!(config.execute_auto);
-        assert!(config.request_use_native_dialog);
+        assert!(!config.request_use_native_dialog);
         assert_eq!(config.execute_delay_secs, 1);
         assert_eq!(config.model_timeout_secs, 120);
         assert_eq!(config.text_model_timeout_secs, 30);

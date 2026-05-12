@@ -8,6 +8,7 @@ use crate::ui_state::{
     CurrentTaskInfo, JudgmentInfo, PendingConfirmationInfo, RelayExecutionInfo, StateUpdate,
     WindowInfo,
 };
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 use tauri::{Emitter, Manager, State};
 
@@ -35,6 +36,9 @@ pub struct ProgressEvent {
 }
 
 static STATE_UPDATE_SIGNATURE_CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+static ENDED_SESSIONS_SINCE_LAST_CONSOLIDATION: AtomicU32 = AtomicU32::new(0);
+const POST_EXECUTOR_CONSOLIDATION_THRESHOLD: u32 = 3;
 
 /// Application global state managed by Tauri
 pub struct AppState {
@@ -94,6 +98,20 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Call this after an executor session ends. Triggers consolidation after N sessions.
+/// Trigger condition is mechanical (count), not semantic.
+pub fn notify_executor_session_ended() {
+    let count = ENDED_SESSIONS_SINCE_LAST_CONSOLIDATION.fetch_add(1, Ordering::Relaxed) + 1;
+    if count >= POST_EXECUTOR_CONSOLIDATION_THRESHOLD {
+        ENDED_SESSIONS_SINCE_LAST_CONSOLIDATION.store(0, Ordering::Relaxed);
+        log::info!(
+            "[POST_EXECUTOR] {} sessions ended since last consolidation, triggering",
+            count
+        );
+        crate::memory_consolidation::schedule_consolidation_after_event("post_executor_sessions");
     }
 }
 
@@ -1941,6 +1959,10 @@ pub fn record_session_feedback(
         source_refs.unwrap_or_default(),
         memory_candidate.unwrap_or(false) || feedback_kind == "memory_candidate",
     )?;
+    // Mechanical trigger: count unfavorable feedback for self-iteration proposal
+    if feedback_kind == "not_useful" {
+        crate::self_iteration::self_iteration_trigger().record_unfavorable_feedback();
+    }
     crate::memory_consolidation::schedule_consolidation_after_event("session_feedback_user_click");
     if recorded.is_some() {
         std::thread::spawn(|| {
@@ -2138,7 +2160,7 @@ mod tests {
         let state = AppState::new();
         assert_eq!(
             state.config.read().unwrap().ollama_url,
-            "http://localhost:11434"
+            "http://127.0.0.1:11434"
         );
         assert_eq!(*state.tray_state.read().unwrap(), TrayState::Idle);
     }

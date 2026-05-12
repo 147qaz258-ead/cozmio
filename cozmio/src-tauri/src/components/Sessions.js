@@ -102,6 +102,9 @@ export function createSessions() {
         if (action === 'session-feedback') {
             await recordSessionFeedback(panel, event.target.closest('[data-session-feedback]'));
         }
+        if (action === 'episode-feedback') {
+            await recordEpisodeFeedback(panel, event.target.closest('[data-action="episode-feedback"]'));
+        }
         if (action === 'accept-memory-suggestion') {
             await acceptMemorySuggestion(panel, event.target.closest('[data-suggestion-id]'));
         }
@@ -415,6 +418,11 @@ function renderEpisodeSummary(episode) {
                     `).join('')}
                 </div>
             </details>
+            <div class="module-actions episode-feedback-actions">
+                <button class="btn btn-secondary btn-small" data-action="episode-feedback" data-feedback-kind="useful" data-episode-id="${escapeHtml(episode.session_id || '')}">有用</button>
+                <button class="btn btn-secondary btn-small" data-action="episode-feedback" data-feedback-kind="not_useful" data-episode-id="${escapeHtml(episode.session_id || '')}">没用</button>
+                <button class="btn btn-primary btn-small" data-action="episode-feedback" data-feedback-kind="memory_candidate" data-memory-candidate="true" data-episode-id="${escapeHtml(episode.session_id || '')}">转为记忆候选</button>
+            </div>
         </div>
     `;
 }
@@ -499,6 +507,43 @@ async function recordSessionFeedback(panel, button) {
         window.alert(`已记录会话反馈：${suffix}`);
     } catch (err) {
         window.alert(`记录会话反馈失败：${String(err)}`);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function recordEpisodeFeedback(panel, button) {
+    if (!button) return;
+    const feedbackKind = button.dataset.feedbackKind || '';
+    const sessionId = button.dataset.episodeId || '';
+    const memoryCandidate = button.dataset.memoryCandidate === 'true' || feedbackKind === 'memory_candidate';
+    let feedbackText = '';
+    if (feedbackKind === 'not_useful') {
+        const value = window.prompt('可选：为什么没用？', '');
+        if (value === null) return;
+        feedbackText = value;
+    } else if (memoryCandidate) {
+        const value = window.prompt('写下要进入记忆候选的原文：', '');
+        if (value === null) return;
+        feedbackText = value;
+    }
+
+    button.disabled = true;
+    try {
+        const result = await invoke('record_session_feedback', {
+            sessionId,
+            traceId: null,
+            feedbackKind,
+            feedbackText: feedbackText || null,
+            sourceRefs: [`episode:${sessionId}`],
+            memoryCandidate
+        });
+        const suffix = result?.recorded
+            ? `memory_id=${result.memory_id || 'none'}`
+            : 'memory flywheel disabled';
+        window.alert(`已记录 episode 反馈：${suffix}`);
+    } catch (err) {
+        window.alert(`记录 episode 反馈失败：${String(err)}`);
     } finally {
         button.disabled = false;
     }

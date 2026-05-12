@@ -10,9 +10,13 @@ use cozmio_memory::{
     MemoryEventsStore, ProviderType, SearchQuery, SkillMemoryStore, TaskThreadUpdate,
     TaskThreadsStore,
 };
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 const AGENT_MEMORY_EMBEDDING_PROVIDER: &str = "fastembed";
+
+const EMBED_BACKFILL_COOLDOWN_SECS: i64 = 120;
+static LAST_EMBED_BACKFILL_AT: AtomicI64 = AtomicI64::new(0);
 
 // ---------------------------------------------------------------------------
 // DTO types for IPC boundary (must implement serde::Serialize)
@@ -131,7 +135,13 @@ fn open_memory_db() -> Result<cozmio_memory::Database, String> {
 }
 
 fn create_memory_embedding_provider() -> Option<Arc<dyn EmbeddingProvider>> {
-    create_provider(ProviderType::FastEmbed).ok()
+    match create_provider(ProviderType::FastEmbed) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            log::warn!("[embedding] failed to create FastEmbed provider: {}", e);
+            None
+        }
+    }
 }
 
 pub(crate) fn embed_pending_agent_memories_impl(
@@ -148,6 +158,35 @@ pub(crate) fn embed_pending_agent_memories_impl(
             provider.as_ref(),
         )
         .map_err(|e| e.to_string())
+}
+
+pub fn schedule_embedding_backfill_if_due() {
+    let now = Utc::now().timestamp();
+    let previous = LAST_EMBED_BACKFILL_AT.load(Ordering::Relaxed);
+    if now - previous < EMBED_BACKFILL_COOLDOWN_SECS {
+        return;
+    }
+    if LAST_EMBED_BACKFILL_AT
+        .compare_exchange(previous, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(|| {
+        match embed_pending_agent_memories_impl(32) {
+            Ok(result) => {
+                if result.embedded > 0 {
+                    log::info!(
+                        "[embedding] periodic backfill: embedded={} skipped={} failed={}",
+                        result.embedded, result.skipped, result.failed
+                    );
+                }
+            }
+            Err(e) => {
+                log::warn!("[embedding] periodic backfill failed: {}", e);
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -602,6 +641,33 @@ pub async fn get_skill_memory() -> Result<Vec<SkillDto>, String> {
             evidence_source: s.evidence_source,
         })
         .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Memory lifecycle IPC commands
+// ---------------------------------------------------------------------------
+
+/// Reject a memory (mark as rejected)
+#[tauri::command]
+pub async fn reject_memory(memory_id: i64, reason: Option<String>) -> Result<(), String> {
+    let db = open_memory_db()?;
+    let store = AgentMemoryStore::new(&db);
+    store
+        .reject_with_reason(memory_id, reason.as_deref(), "user")
+        .map_err(|e| e.to_string())
+}
+
+/// Archive a memory (mark as archived, excluded from recall)
+#[tauri::command]
+pub async fn archive_memory(memory_id: i64) -> Result<(), String> {
+    let db = open_memory_db()?;
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE agent_memories SET lifecycle = 'archived', updated_at = datetime('now') WHERE id = ?1",
+        [memory_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

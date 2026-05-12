@@ -18,6 +18,21 @@ const MAX_COMPACT_RUN_GUIDE_CHARS: usize = 520;
 const MAX_FEEDBACK_ADMISSION_BLOCK_CHARS: usize = 520;
 const MAX_MEMORY_ADMISSION_BLOCK_CHARS: usize = 720;
 const MAX_RUN_GUIDE_CHARS: usize = 400;
+const MAX_EXPERIENCE_CANDIDATES: usize = 10;
+const MAX_RECOVERY_CANDIDATES: usize = 10;
+
+/// Unified recall candidate from any source.
+/// source_table is a FACT ("this record came from agent_memories"),
+/// not a semantic classification ("this is procedure memory").
+#[derive(Debug, Clone)]
+struct RecallCandidate {
+    id: String,
+    body: String,
+    source_table: String,     // fact: which table/file it came from
+    source_refs: Vec<String>, // fact: source references
+    created_at: i64,          // fact: creation time (unix timestamp)
+    lifecycle: String,        // fact: lifecycle status
+}
 
 #[derive(Debug, Clone, PartialEq)]
 struct RecallAdmissionResult {
@@ -97,9 +112,21 @@ pub fn build_popup_context(
     let hot_context = load_hot_stable_context();
     let compact_run_guide = load_compact_run_guide();
     let run_guide = crate::run_guide::load_run_guide();
-    let db = crate::memory_consolidation::open_memory_db().ok();
+    let db = match crate::memory_consolidation::open_memory_db() {
+        Ok(db) => Some(db),
+        Err(e) => {
+            log::warn!("[recall] failed to open memory DB: {}", e);
+            None
+        }
+    };
     let store = db.as_ref().map(AgentMemoryStore::new);
-    let embedding_provider = create_provider(ProviderType::FastEmbed).ok();
+    let embedding_provider = match create_provider(ProviderType::FastEmbed) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            log::warn!("[recall] failed to create embedding provider: {}", e);
+            None
+        }
+    };
 
     build_popup_context_with_recent_and_store(
         &recent,
@@ -134,25 +161,36 @@ fn build_popup_context_with_recent_and_store(
         embedding_provider,
     );
 
-    let mut protected_lines = vec![
-        format_process_context(process_context),
-        format!(
-            "current_window: title=\"{}\", process=\"{}\"",
-            clip(window_title, 120),
-            clip(process_name, 80)
-        ),
-    ];
+    let mut protected_lines = Vec::new();
 
+    // 【当前屏幕】 section
+    protected_lines.push("【当前屏幕】".to_string());
+    protected_lines.push(format_process_context(process_context));
+    protected_lines.push(format!(
+        "窗口标题: {}\n进程名: {}",
+        clip(window_title, 120),
+        clip(process_name, 80)
+    ));
+
+    // 【长期记忆】 section
+    let mut memory_section = Vec::new();
     if let Some(channel) = format_hot_stable_context_channel(&admission.hot_context) {
-        protected_lines.push(channel);
+        memory_section.push(channel);
     }
     if let Some(channel) = format_compact_run_guide_channel(compact_run_guide) {
-        protected_lines.push(channel);
+        memory_section.push(channel);
     }
     if let Some(channel) = format_run_guide_channel(run_guide) {
-        protected_lines.push(channel);
+        memory_section.push(channel);
     }
+    if !memory_section.is_empty() {
+        protected_lines.push("【长期记忆】".to_string());
+        protected_lines.extend(memory_section);
+    }
+
+    // 【记忆召回】 section
     if let Some(block) = format_recall_admission_block(&admission) {
+        protected_lines.push("【记忆召回】".to_string());
         protected_lines.push(block);
     }
 
@@ -161,10 +199,9 @@ fn build_popup_context_with_recent_and_store(
         .saturating_sub(context.chars().count())
         .saturating_sub(1);
 
+    // 【系统日志】 section
     if let Some(tail) = format_action_log_tail(recent, remaining_chars) {
-        if !context.is_empty() {
-            context.push('\n');
-        }
+        context.push_str("\n\n【系统日志】\n");
         context.push_str(&tail);
     }
 
@@ -224,6 +261,9 @@ fn format_action_log_tail(recent: &[ActionRecord], max_chars: usize) -> Option<S
 
     let mut lines = vec![String::from("action_log_tail:")];
     for record in recent.iter().take(MAX_INCLUDED_RECORDS) {
+        if record.status_label == "DIAG_ERROR" {
+            continue;
+        }
         lines.push(format!("- {}", compact_record(record)));
     }
 
@@ -316,6 +356,7 @@ fn admitted_memories(
     limit: usize,
     embedding_provider: Option<&dyn EmbeddingProvider>,
 ) -> MemoryRecallAdmission {
+    // Source 1: agent_memories via existing hybrid recall (preserves exact behavior)
     let batch = match store.recall_active_hybrid_with_status(query, limit, embedding_provider) {
         Ok(batch) => batch,
         Err(error) => {
@@ -335,12 +376,65 @@ fn admitted_memories(
         fallback_reason: batch.fallback_reason.clone(),
         result_count: batch.results.len(),
     };
-    let memories = batch
+    let mut memories: Vec<MemoryAdmission> = batch
         .results
         .into_iter()
         .filter_map(|memory| memory_admission(store, memory))
         .collect();
+
+    // Sources 2+3: experience_sources and recovery_records via RecallCandidate
+    let agent_memory_ids: std::collections::HashSet<String> = memories
+        .iter()
+        .map(|m| m.memory_id.to_string())
+        .collect();
+    let additional = collect_recall_candidates(
+        query,
+        Some(store),
+        embedding_provider,
+        limit + MAX_EXPERIENCE_CANDIDATES + MAX_RECOVERY_CANDIDATES,
+    );
+    for candidate in additional {
+        if agent_memory_ids.contains(&candidate.id) {
+            continue;
+        }
+        if candidate.source_table == "agent_memories" {
+            continue;
+        }
+        memories.push(candidate_to_memory_admission(candidate));
+    }
+
     MemoryRecallAdmission { facts, memories }
+}
+
+/// Convert a RecallCandidate from a non-agent_memories source into a
+/// MemoryAdmission for inclusion in the recall admission block.
+fn candidate_to_memory_admission(candidate: RecallCandidate) -> MemoryAdmission {
+    MemoryAdmission {
+        source_type: source_table_label(&candidate.source_table),
+        memory_id: 0,
+        layer: String::new(),
+        last_used_at: None,
+        source_refs: candidate.source_refs,
+        score: 0.0,
+        retrieval_source: "multi_source_recall".to_string(),
+        provider: "none".to_string(),
+        vector_available: false,
+        fallback_reason: None,
+        text_score: 0,
+        vector_score: None,
+        mechanical_reason: format!("source_table={}", candidate.source_table),
+        body: clip(&candidate.body, MAX_MEMORY_CHARS),
+    }
+}
+
+/// Map a source_table name to a static label for MemoryAdmission.
+fn source_table_label(source_table: &str) -> &'static str {
+    match source_table {
+        "agent_memories" => "agent_memory",
+        "experience_sources" => "experience_source",
+        "recovery_records" => "recovery_record",
+        _ => "unknown_source",
+    }
 }
 
 fn provider_label(embedding_provider: Option<&dyn EmbeddingProvider>) -> String {
@@ -410,6 +504,141 @@ fn memory_admission(
         mechanical_reason,
         body: clip(&memory.body, MAX_MEMORY_CHARS),
     })
+}
+
+/// Collect recall candidates from multiple sources: agent_memories,
+/// experience_sources, and recovery_records. Returns a unified list
+/// sorted by created_at descending, trimmed to budget.
+fn collect_recall_candidates(
+    query: &str,
+    store: Option<&AgentMemoryStore<'_>>,
+    embedding_provider: Option<&dyn EmbeddingProvider>,
+    budget: usize,
+) -> Vec<RecallCandidate> {
+    let mut candidates = Vec::new();
+
+    // Source 1: agent_memories (existing hybrid recall)
+    if let Some(store) = store {
+        let batch =
+            store.recall_active_hybrid_with_status(query, budget, embedding_provider);
+        if let Ok(batch) = batch {
+            for result in batch.results {
+                let source_refs: Vec<String> =
+                    serde_json::from_str(&result.memory.source_refs_json)
+                        .unwrap_or_default();
+                candidates.push(RecallCandidate {
+                    id: result
+                        .memory
+                        .id
+                        .map(|i| i.to_string())
+                        .unwrap_or_default(),
+                    body: result.memory.body,
+                    source_table: "agent_memories".to_string(),
+                    source_refs,
+                    created_at: parse_timestamp_to_epoch(
+                        result.memory.created_at.as_deref(),
+                    ),
+                    lifecycle: result.memory.lifecycle,
+                });
+            }
+        }
+    }
+
+    // Source 2: experience_sources (recent feedback events)
+    if let Some(store) = store {
+        if let Ok(sources) = store.recent_experience_sources(MAX_EXPERIENCE_CANDIDATES) {
+            for source in sources {
+                if !matches_text_query(&source.factual_text, query) {
+                    continue;
+                }
+                let source_refs: Vec<String> =
+                    serde_json::from_str(&source.artifact_refs_json).unwrap_or_default();
+                candidates.push(RecallCandidate {
+                    id: source.source_ref.clone(),
+                    body: source.factual_text,
+                    source_table: "experience_sources".to_string(),
+                    source_refs,
+                    created_at: parse_timestamp_to_epoch(source.timestamp.as_deref()),
+                    lifecycle: "active".to_string(),
+                });
+            }
+        }
+    }
+
+    // Source 3: recovery_records (failure/recovery history)
+    match crate::recovery::list_recovery_records(None) {
+        Ok(records) => {
+            for record in records {
+                let body = format!(
+                    "{}: {} -> {}",
+                    format!("{:?}", record.failure_type),
+                    record.failure_detail,
+                    record.recovery_detail
+                );
+                if !matches_text_query(&body, query) {
+                    continue;
+                }
+                candidates.push(RecallCandidate {
+                    id: record.id,
+                    body,
+                    source_table: "recovery_records".to_string(),
+                    source_refs: vec![format!("session:{}", record.session_id)],
+                    created_at: parse_rfc3339_to_epoch(&record.created_at),
+                    lifecycle: record.status,
+                });
+            }
+        }
+        Err(e) => {
+            log::warn!("[recall] failed to load recovery records: {}", e);
+        }
+    }
+
+    // Budget trimming: sort by created_at descending, keep newest
+    candidates.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    candidates.truncate(budget);
+
+    candidates
+}
+
+/// Simple text matching: returns true if the body contains at least one
+/// significant term (>=2 chars) from the query. Case-insensitive.
+fn matches_text_query(body: &str, query: &str) -> bool {
+    let body_lower = body.to_lowercase();
+    query
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch as u32 > 0x7f))
+        .map(str::trim)
+        .filter(|term| term.chars().count() >= 2)
+        .any(|term| body_lower.contains(&term.to_lowercase()))
+}
+
+/// Parse a SQLite datetime string ("YYYY-MM-DD HH:MM:SS") to unix epoch.
+/// Returns 0 on parse failure.
+fn parse_timestamp_to_epoch(ts: Option<&str>) -> i64 {
+    let ts = match ts {
+        Some(t) => t,
+        None => return 0,
+    };
+    // Try SQLite format first: "2026-05-12 10:30:00"
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    // Try RFC 3339: "2026-05-12T10:30:00+00:00"
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        return dt.timestamp();
+    }
+    0
+}
+
+/// Parse an RFC 3339 timestamp to unix epoch. Returns 0 on parse failure.
+fn parse_rfc3339_to_epoch(ts: &str) -> i64 {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        return dt.timestamp();
+    }
+    // Fallback: try SQLite format
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    0
 }
 
 fn recent_feedback_facts(recent: &[ActionRecord], limit: usize) -> Vec<FeedbackFactAdmission> {
@@ -579,16 +808,7 @@ fn format_hot_stable_context_channel(admission: &HotStableContextAdmission) -> O
     if admission.body.trim().is_empty() {
         return None;
     }
-
-    Some(format!(
-        "hot_stable_context:\n- source_type={}, source_ref={}, budget_chars={}, chars={}, mechanical_reason={}, body=\"{}\"",
-        admission.source_type,
-        admission.source_ref,
-        MAX_HOT_CONTEXT_CHARS,
-        admission.chars,
-        admission.mechanical_reason,
-        clip(&admission.body, MAX_HOT_CONTEXT_CHARS)
-    ))
+    Some(format!("用户偏好: {}", clip(&admission.body, MAX_HOT_CONTEXT_CHARS)))
 }
 
 fn format_compact_run_guide_channel(run_guide: Option<&str>) -> Option<String> {
@@ -596,22 +816,12 @@ fn format_compact_run_guide_channel(run_guide: Option<&str>) -> Option<String> {
     if run_guide.is_empty() {
         return None;
     }
-
-    Some(format!(
-        "compact_run_guide:\n- source_type=memory_compaction_run_guide, source_ref={}, budget_chars={}, mechanical_reason=existing_compact_run_guide_file, body=\"{}\"",
-        crate::memory_compaction::compact_run_guide_path().display(),
-        MAX_COMPACT_RUN_GUIDE_CHARS,
-        clip(run_guide, MAX_COMPACT_RUN_GUIDE_CHARS)
-    ))
+    Some(format!("操作指南: {}", clip(run_guide, MAX_COMPACT_RUN_GUIDE_CHARS)))
 }
 
 fn format_run_guide_channel(guide: &crate::run_guide::RunGuide) -> Option<String> {
     let channel = crate::run_guide::format_run_guide_channel(guide)?;
-    Some(format!(
-        "run_guide:\n- source_type=run_guide_json, budget_chars={}, mechanical_reason=user_declared_goal_and_tolerance, body=\"{}\"",
-        MAX_RUN_GUIDE_CHARS,
-        clip(&channel, MAX_RUN_GUIDE_CHARS)
-    ))
+    Some(format!("当前目标: {}", clip(&channel, MAX_RUN_GUIDE_CHARS)))
 }
 
 fn format_source_refs(source_refs: &[String]) -> String {
@@ -815,8 +1025,7 @@ mod tests {
 
         assert!(context.contains("recall_admission:"));
         assert!(context.contains("budget: max_memories="));
-        assert!(context.contains("source_type=hot_stable_context"));
-        assert!(context.contains("human_context.md"));
+        assert!(context.contains("用户偏好:"));
         assert!(context.contains("用户长期偏好"));
         assert!(context.contains("source_type=recent_feedback_fact"));
         assert!(context.contains(
@@ -906,8 +1115,7 @@ mod tests {
             None,
         );
 
-        assert!(context.contains("compact_run_guide:"));
-        assert!(context.contains("source_type=memory_compaction_run_guide"));
+        assert!(context.contains("操作指南:"));
         assert!(context.contains("Use feedback-bearing source refs"));
     }
 
@@ -948,8 +1156,7 @@ mod tests {
         );
 
         assert!(context.chars().count() <= MAX_CONTEXT_CHARS + 3);
-        assert!(context.contains("hot_stable_context:"));
-        assert!(context.contains("source_type=hot_stable_context"));
+        assert!(context.contains("用户偏好:"));
         assert!(context.contains("recall_admission:"));
         assert!(context.contains("source_type=recent_feedback_fact"));
         assert!(context.contains("source_type=agent_memory"));

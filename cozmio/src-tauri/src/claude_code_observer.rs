@@ -166,6 +166,14 @@ pub fn ingest_hook_json(payload: serde_json::Value) -> Result<ClaudeCodeObserver
         append_event_to_disk(&event)?;
     }
 
+    // Count session_ended events for post-executor consolidation trigger
+    if matches!(
+        event.hook_event_name.as_str(),
+        "Stop" | "SessionEnd" | "SubagentStop" | "TaskCompleted"
+    ) {
+        crate::commands::notify_executor_session_ended();
+    }
+
     Ok(status.clone())
 }
 

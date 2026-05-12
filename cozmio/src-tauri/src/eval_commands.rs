@@ -279,6 +279,11 @@ pub fn evaluate_sample_impl(
         crate::evaluation::Judgment::Partial
     };
 
+    // Mechanical trigger: count failed evals for self-iteration proposal
+    if matches!(judgment, crate::evaluation::Judgment::Fail) {
+        crate::self_iteration::self_iteration_trigger().record_failed_eval();
+    }
+
     let groundedness_notes = format!("{:?}", inference_result);
 
     let result = EvaluationResult {
@@ -664,6 +669,11 @@ pub fn score_eval_case_run(
         score.average(),
         score.decision()
     );
+
+    // Mechanical trigger: count failed evals for self-iteration proposal
+    if score.decision() == "discard" {
+        crate::self_iteration::self_iteration_trigger().record_failed_eval();
+    }
 
     Ok(score)
 }

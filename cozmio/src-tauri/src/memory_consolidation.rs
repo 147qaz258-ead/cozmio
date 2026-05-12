@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{Duration as ChronoDuration, Utc};
 use cozmio_memory::{
     run_migrations, AgentMemory, AgentMemoryStore, ConsolidationRun, Database, ExperienceSource,
     MemoryWrite,
@@ -529,7 +529,7 @@ fn create_memory(
         .remember_memory(MemoryWrite {
             body,
             layer,
-            lifecycle: "active".to_string(),
+            lifecycle: "draft".to_string(),
             source_refs,
             supersedes_id: None,
             producer,
@@ -546,7 +546,7 @@ fn find_exact_active_memory(
     source_refs: &[String],
 ) -> Result<Option<AgentMemoryDto>, String> {
     let normalized_source_refs = normalize_source_refs(source_refs);
-    for memory in store.list_active().map_err(|e| e.to_string())? {
+    for memory in store.list_non_rejected().map_err(|e| e.to_string())? {
         if memory.layer != layer || memory.body != body {
             continue;
         }
@@ -573,7 +573,7 @@ fn supersede_memory(
             MemoryWrite {
                 body,
                 layer,
-                lifecycle: "active".to_string(),
+                lifecycle: "draft".to_string(),
                 source_refs,
                 supersedes_id: Some(old_id),
                 producer,
@@ -850,11 +850,70 @@ FACTUAL_PACKET:
     })
 }
 
+/// Retention days per layer
+fn retention_days_for_layer(layer: &str) -> i64 {
+    match layer {
+        "episode" => 30,
+        "reflection" => 90,
+        "procedure" => 365,
+        _ => 90, // default
+    }
+}
+
+/// Expire stale memories based on layer retention policies.
+/// Called during consolidation runs.
+pub fn expire_stale_memories(db: &Database) -> Result<usize, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+
+    // Get all active/draft memories that don't have an expires_at set
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, layer, created_at FROM agent_memories
+             WHERE lifecycle IN ('active', 'draft') AND expires_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let now = Utc::now();
+    let mut expired_count = 0;
+
+    for row in rows {
+        let (id, layer, created_at_str) = row.map_err(|e| e.to_string())?;
+        let created_at = chrono::NaiveDateTime::parse_from_str(&created_at_str, "%Y-%m-%d %H:%M:%S")
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(&created_at_str, "%Y-%m-%dT%H:%M:%S"))
+            .unwrap_or_else(|_| now.naive_utc());
+        let created_at_dt = chrono::DateTime::<Utc>::from_naive_utc_and_offset(created_at, Utc);
+        let retention = retention_days_for_layer(&layer);
+
+        if now.signed_duration_since(created_at_dt) > ChronoDuration::days(retention) {
+            conn.execute(
+                "UPDATE agent_memories SET lifecycle = 'expired', updated_at = datetime('now') WHERE id = ?1",
+                [id],
+            ).map_err(|e| e.to_string())?;
+            expired_count += 1;
+        }
+    }
+
+    Ok(expired_count)
+}
+
 pub fn run_manual_consolidation_impl(
     db: &Database,
     trigger_kind: &str,
     operations: Vec<MemoryOperationInput>,
 ) -> Result<ConsolidationRunDto, String> {
+    if let Err(e) = expire_stale_memories(db) {
+        log::warn!("[consolidation] expire_stale_memories failed: {}", e);
+    }
     let store = AgentMemoryStore::new(db);
     let packet = build_consolidation_packet_from_store(
         &store,
@@ -1859,7 +1918,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_episode_creates_active_memory_preserving_body() {
+    fn apply_episode_creates_draft_memory_preserving_body() {
         let db = test_db();
         let packet = packet();
         let input = MemoryOperationInput {
@@ -1873,12 +1932,12 @@ mod tests {
 
         let result = apply_memory_operation_impl(&db, &packet, input).unwrap();
         let memory = result.memory.unwrap();
-        assert_eq!(memory.lifecycle, "active");
+        assert_eq!(memory.lifecycle, "draft");
         assert_eq!(memory.layer, "episode");
         assert_eq!(memory.body, "Model said: use the existing command style.");
         assert_eq!(memory.source_refs, vec!["model:1".to_string()]);
         assert_eq!(memory.producer, DEFAULT_PRODUCER);
-        assert_eq!(list_agent_memories_impl(&db, 10).unwrap().len(), 1);
+        assert_eq!(list_all_agent_memories_impl(&db, 10).unwrap().len(), 1);
     }
 
     #[test]
@@ -2220,7 +2279,7 @@ mod tests {
 
         assert_eq!(run.status, "completed");
         assert_eq!(run.operations.len(), 2);
-        let memories = list_agent_memories_impl(&db, 10).unwrap();
+        let memories = list_all_agent_memories_impl(&db, 10).unwrap();
         assert_eq!(memories.len(), 2);
         assert!(memories.iter().any(|memory| memory.layer == "episode"));
         assert!(memories.iter().any(|memory| memory.layer == "procedure"));
@@ -2326,7 +2385,7 @@ mod tests {
             first.memory.unwrap().memory_id,
             second.memory.unwrap().memory_id
         );
-        assert_eq!(list_agent_memories_impl(&db, 10).unwrap().len(), 1);
+        assert_eq!(list_all_agent_memories_impl(&db, 10).unwrap().len(), 1);
     }
 
     #[test]
@@ -2348,7 +2407,7 @@ mod tests {
 
         let memory = result.memory.unwrap();
         assert_eq!(memory.layer, "hot_context_proposal");
-        assert_eq!(memory.lifecycle, "active");
+        assert_eq!(memory.lifecycle, "draft");
         assert!(memory.body.contains("requires acceptance"));
     }
 

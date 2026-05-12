@@ -445,6 +445,7 @@ fn track_relay_session(
             } else {
                 "executor_failed"
             });
+            crate::commands::notify_executor_session_ended();
             push_host_progress(
                 &mut snapshot,
                 format!(
