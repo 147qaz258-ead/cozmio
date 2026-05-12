@@ -31,6 +31,14 @@ pub struct ActionRecord {
     pub call_started_at: Option<i64>,
     /// How long the API call took (milliseconds)
     pub call_duration_ms: Option<u64>,
+    /// Who initiated this model call (main_loop, memory_consolidation, memory_compaction, daily_dream)
+    pub request_source: Option<String>,
+    /// Whether the request included an image
+    pub has_image: Option<bool>,
+    /// HTTP status code from Ollama (e.g. 502)
+    pub http_status: Option<u16>,
+    /// Transport-level error text (e.g. "error sending request for url (...)")
+    pub transport_error: Option<String>,
 }
 
 /// Factual action record - separates concerns that legacy ActionRecord mixed together.
@@ -82,6 +90,14 @@ pub struct FactualActionRecord {
     pub error_text: Option<String>,
     /// User UI feedback (e.g. "ui_confirmed", "ui_cancelled", "ui_dismissed")
     pub user_feedback: Option<String>,
+    /// Who initiated this model call (main_loop, memory_consolidation, memory_compaction, daily_dream)
+    pub request_source: Option<String>,
+    /// Whether the request included an image
+    pub has_image: Option<bool>,
+    /// HTTP status code from Ollama (e.g. 502)
+    pub http_status: Option<u16>,
+    /// Transport-level error text (e.g. "error sending request for url (...)")
+    pub transport_error: Option<String>,
 }
 
 /// Event types that the system can factually observe
@@ -191,6 +207,10 @@ impl ActionLogger {
             grounds: String::new(),    // removed - was duplicate of reason
             // system_action is the execution result string (notified, confirmed, executed, skipped)
             system_action: record.execution_result_str,
+            request_source: record.request_source,
+            has_image: record.has_image,
+            http_status: record.http_status,
+            transport_error: record.transport_error,
         };
         self.log(legacy)
     }
@@ -369,6 +389,10 @@ mod tests {
             captured_at: None,
             call_started_at: None,
             call_duration_ms: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         let record2 = ActionRecord {
@@ -390,6 +414,10 @@ mod tests {
             captured_at: None,
             call_started_at: None,
             call_duration_ms: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         logger.log(record1.clone()).unwrap();
@@ -431,6 +459,10 @@ mod tests {
                 captured_at: None,
                 call_started_at: None,
                 call_duration_ms: None,
+                request_source: None,
+                has_image: None,
+                http_status: None,
+                transport_error: None,
             };
             logger.log(record).unwrap();
         }
@@ -467,6 +499,10 @@ mod tests {
             captured_at: None,
             call_started_at: None,
             call_duration_ms: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         logger.log(record).unwrap();
@@ -539,6 +575,10 @@ mod tests {
             captured_at: None,
             call_started_at: None,
             call_duration_ms: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         fs::write(
@@ -579,6 +619,10 @@ mod tests {
                     captured_at: None,
                     call_started_at: None,
                     call_duration_ms: None,
+                    request_source: None,
+                    has_image: None,
+                    http_status: None,
+                    transport_error: None,
                 })
                 .unwrap();
         }

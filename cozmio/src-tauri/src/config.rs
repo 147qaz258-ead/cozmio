@@ -49,7 +49,7 @@ fn default_same_window_recheck_secs() -> u64 {
 }
 
 fn default_model_timeout_secs() -> u64 {
-    45
+    120
 }
 
 fn default_text_model_timeout_secs() -> u64 {
@@ -59,7 +59,7 @@ fn default_text_model_timeout_secs() -> u64 {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            ollama_url: "http://localhost:11434".to_string(),
+            ollama_url: "http://127.0.0.1:11434".to_string(),
             model_name: "qwen3-vl:4b".to_string(),
             poll_interval_secs: 3,
             window_change_detection: true,
@@ -67,7 +67,7 @@ impl Default for Config {
             execute_auto: true,
             request_use_native_dialog: true,
             execute_delay_secs: 1,
-            model_timeout_secs: 45,
+            model_timeout_secs: 120,
             text_model_timeout_secs: 30,
             shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
@@ -157,7 +157,7 @@ mod tests {
     fn test_default_config() {
         let config = Config::default();
 
-        assert_eq!(config.ollama_url, "http://localhost:11434");
+        assert_eq!(config.ollama_url, "http://127.0.0.1:11434");
         assert_eq!(config.model_name, "qwen3-vl:4b");
         assert_eq!(config.poll_interval_secs, 3);
         assert!(config.window_change_detection);
@@ -165,7 +165,7 @@ mod tests {
         assert!(config.execute_auto);
         assert!(config.request_use_native_dialog);
         assert_eq!(config.execute_delay_secs, 1);
-        assert_eq!(config.model_timeout_secs, 45);
+        assert_eq!(config.model_timeout_secs, 120);
         assert_eq!(config.text_model_timeout_secs, 30);
         assert!(!config.shadow_mode_enabled);
         assert!(config.memory_flywheel_enabled);

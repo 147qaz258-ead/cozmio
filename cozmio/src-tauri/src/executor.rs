@@ -69,6 +69,10 @@ impl Executor {
             execution_result: None,
             error_text: None,
             user_feedback: None,
+            request_source: Some("executor".to_string()),
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         let result = match output.mode {

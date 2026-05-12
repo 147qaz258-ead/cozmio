@@ -1480,6 +1480,10 @@ mod tests {
             execution_result: Some("Action completed".to_string()),
             error_text: None,
             user_feedback: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         };
 
         // Log via log_factual

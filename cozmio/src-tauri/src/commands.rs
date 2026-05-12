@@ -64,7 +64,16 @@ impl AppState {
             .join("ledger");
         let ledger_manager = crate::ledger::LedgerManager::new(ledger_base)
             .expect("Failed to initialize ledger manager");
-        let initial_config = Config::load().unwrap_or_default();
+        let initial_config = match Config::load() {
+            Ok(config) => config,
+            Err(error) => {
+                log::error!(
+                    "[CONFIG] Failed to load persisted config for AppState, falling back to defaults: {}",
+                    error
+                );
+                Config::default()
+            }
+        };
         Self {
             config: RwLock::new(initial_config),
             logger: ActionLogger::new(),
@@ -332,6 +341,10 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             captured_at: None,
                             call_started_at: None,
                             call_duration_ms: None,
+                            request_source: None,
+                            has_image: None,
+                            http_status: None,
+                            transport_error: None,
                         },
                     );
                     emit_state_update(&app);
@@ -381,6 +394,10 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             captured_at: None,
                             call_started_at: None,
                             call_duration_ms: None,
+                            request_source: None,
+                            has_image: None,
+                            http_status: None,
+                            transport_error: None,
                         },
                     );
                     emit_state_update(&app);
@@ -465,6 +482,10 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             captured_at: None,
                             call_started_at: None,
                             call_duration_ms: None,
+                            request_source: None,
+                            has_image: None,
+                            http_status: None,
+                            transport_error: None,
                         },
                     );
                     emit_state_update(&app);
@@ -505,6 +526,10 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             captured_at: None,
                             call_started_at: None,
                             call_duration_ms: None,
+                            request_source: None,
+                            has_image: None,
+                            http_status: None,
+                            transport_error: None,
                         },
                     );
                     emit_state_update(&app);
@@ -571,6 +596,10 @@ pub fn cancel_pending_task(app: tauri::AppHandle) -> Result<(), String> {
                 captured_at: None,
                 call_started_at: None,
                 call_duration_ms: None,
+                request_source: None,
+                has_image: None,
+                http_status: None,
+                transport_error: None,
             },
         );
     }
@@ -634,6 +663,10 @@ pub fn dismiss_pending_task(app: tauri::AppHandle) -> Result<(), String> {
                 captured_at: None,
                 call_started_at: None,
                 call_duration_ms: None,
+                request_source: None,
+                has_image: None,
+                http_status: None,
+                transport_error: None,
             },
         );
     }
@@ -742,6 +775,10 @@ pub fn confirm_pending_task_by_token(
                     captured_at: None,
                     call_started_at: None,
                     call_duration_ms: None,
+                    request_source: None,
+                    has_image: None,
+                    http_status: None,
+                    transport_error: None,
                 },
             );
             emit_state_update(&app);
@@ -770,6 +807,10 @@ pub fn confirm_pending_task_by_token(
                     captured_at: None,
                     call_started_at: None,
                     call_duration_ms: None,
+                    request_source: None,
+                    has_image: None,
+                    http_status: None,
+                    transport_error: None,
                 },
             );
             store_last_judgment(
@@ -862,6 +903,10 @@ pub fn cancel_pending_task_by_token(
                 captured_at: None,
                 call_started_at: None,
                 call_duration_ms: None,
+                request_source: None,
+                has_image: None,
+                http_status: None,
+                transport_error: None,
             },
         );
     }

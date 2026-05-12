@@ -96,7 +96,7 @@ pub fn generate_daily_dream(
 
     let model_client = crate::model_client::ModelClient::new(config);
     let (raw_text, model_name, call_duration_ms) =
-        model_client.call_consolidation_model(&prompt)?;
+        model_client.call_consolidation_model_from(&prompt, "daily_dream")?;
 
     write_daily_dream_artifacts_with_raw_text(
         &paths,

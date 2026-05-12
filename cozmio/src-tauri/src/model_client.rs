@@ -58,6 +58,49 @@ pub struct ModelClient {
     config: Config,
 }
 
+/// Log model call diagnostics to action_log.jsonl for long-term tracking.
+fn log_model_call_diagnostics(
+    request_source: &str,
+    model_name: &str,
+    has_image: bool,
+    call_duration_ms: u64,
+    http_status: Option<u16>,
+    transport_error: Option<&str>,
+) {
+    let record = crate::logging::ActionRecord {
+        timestamp: chrono::Utc::now().timestamp(),
+        trace_id: None,
+        session_id: None,
+        window_title: String::new(),
+        judgment: "model_call_diagnostics".to_string(),
+        model_text: String::new(),
+        status_label: if transport_error.is_some() || http_status.is_some_and(|s| s >= 400) {
+            "DIAG_ERROR".to_string()
+        } else {
+            "DIAG_OK".to_string()
+        },
+        confidence_score: 0.0,
+        grounds: String::new(),
+        system_action: "model_call".to_string(),
+        content_text: None,
+        result_text: None,
+        error_text: transport_error.map(|s| s.to_string()),
+        user_feedback: None,
+        model_name: Some(model_name.to_string()),
+        captured_at: None,
+        call_started_at: None,
+        call_duration_ms: Some(call_duration_ms),
+        request_source: Some(request_source.to_string()),
+        has_image: Some(has_image),
+        http_status,
+        transport_error: transport_error.map(|s| s.to_string()),
+    };
+    let logger = crate::logging::ActionLogger::new();
+    if let Err(e) = logger.log(record) {
+        log::warn!("[MODEL_DIAG] Failed to log diagnostics: {}", e);
+    }
+}
+
 impl ModelClient {
     /// Returns the model name to use for consolidation (text-only prompts).
     pub fn consolidation_model_name(&self) -> &str {
@@ -110,10 +153,21 @@ impl ModelClient {
         process_context: &crate::window_monitor::ProcessContext,
         popup_context: Option<&str>,
     ) -> Result<ModelRawOutput, String> {
+        self.call_raw_with_context_from(snapshot, process_context, popup_context, "unknown")
+    }
+
+    /// Call the model with a window snapshot, compact local context, and caller source tag.
+    pub fn call_raw_with_context_from(
+        &self,
+        snapshot: &WindowSnapshot,
+        process_context: &crate::window_monitor::ProcessContext,
+        popup_context: Option<&str>,
+        request_source: &str,
+    ) -> Result<ModelRawOutput, String> {
         let prompt = self.build_prompt_with_context(snapshot, Some(process_context), popup_context);
         let call_started_at = chrono::Utc::now().timestamp();
         let (response_text, model_name, call_duration_ms) =
-            self.send_request_timed(&prompt, &snapshot.screenshot_base64)?;
+            self.send_request_timed_from(&prompt, &snapshot.screenshot_base64, request_source)?;
         Ok(ModelRawOutput {
             raw_text: response_text,
             trace_id: crate::types::TraceId::new().0,
@@ -248,7 +302,17 @@ local_context:
         prompt: &str,
         image_base64: &str,
     ) -> Result<(String, String, u64), String> {
-        log::info!("[MODEL_CLIENT] send_request_timed ENTERED (retry-enabled-v2)");
+        self.send_request_timed_from(prompt, image_base64, "unknown")
+    }
+
+    /// Send request with caller source tag and log diagnostics to action_log.jsonl.
+    fn send_request_timed_from(
+        &self,
+        prompt: &str,
+        image_base64: &str,
+        request_source: &str,
+    ) -> Result<(String, String, u64), String> {
+        log::info!("[MODEL_CLIENT] send_request_timed_from source={} (retry-enabled-v2)", request_source);
         let max_retries = 3;
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -280,6 +344,7 @@ local_context:
                     let call_duration_ms = start.elapsed().as_millis() as u64;
 
                     if !response.status().is_success() {
+                        let status_code = response.status().as_u16();
                         if response.status() == reqwest::StatusCode::NOT_FOUND {
                             if let Some(fallback_model) =
                                 Self::discover_first_model(&self.config.ollama_url)
@@ -297,13 +362,30 @@ local_context:
                                 return Ok((text, fallback_model, duration));
                             }
                         }
-                        return Err(format!("Ollama API error: {}", response.status()));
+                        let err_msg = format!("Ollama API error: {}", response.status());
+                        log_model_call_diagnostics(
+                            request_source,
+                            &self.config.model_name,
+                            !image_base64.is_empty(),
+                            call_duration_ms,
+                            Some(status_code),
+                            None,
+                        );
+                        return Err(err_msg);
                     }
 
                     let ollama_resp: OllamaResponse = response
                         .json()
                         .map_err(|e| format!("Failed to parse response: {}", e))?;
 
+                    log_model_call_diagnostics(
+                        request_source,
+                        &self.config.model_name,
+                        !image_base64.is_empty(),
+                        call_duration_ms,
+                        None,
+                        None,
+                    );
                     return Ok((
                         ollama_resp.response,
                         self.config.model_name.clone(),
@@ -321,6 +403,14 @@ local_context:
             }
         }
 
+        log_model_call_diagnostics(
+            request_source,
+            &self.config.model_name,
+            !image_base64.is_empty(),
+            start.elapsed().as_millis() as u64,
+            None,
+            Some(&last_err),
+        );
         Err(last_err)
     }
 
@@ -407,6 +497,16 @@ local_context:
         prompt: &str,
         model_name: &str,
     ) -> Result<(String, String, u64), String> {
+        self.send_text_request_timed_from(prompt, model_name, "unknown")
+    }
+
+    /// Send text-only request with caller source tag and diagnostics logging.
+    pub fn send_text_request_timed_from(
+        &self,
+        prompt: &str,
+        model_name: &str,
+        request_source: &str,
+    ) -> Result<(String, String, u64), String> {
         let client = Self::build_http_client(self.config.text_model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -418,14 +518,25 @@ local_context:
         };
 
         let start = std::time::Instant::now();
-        let response = client
-            .post(&url)
-            .json(&request)
-            .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
+        let response = match client.post(&url).json(&request).send() {
+            Ok(r) => r,
+            Err(e) => {
+                let err_msg = format!("HTTP request failed: {}", e);
+                log_model_call_diagnostics(
+                    request_source,
+                    model_name,
+                    false,
+                    start.elapsed().as_millis() as u64,
+                    None,
+                    Some(&err_msg),
+                );
+                return Err(err_msg);
+            }
+        };
         let call_duration_ms = start.elapsed().as_millis() as u64;
 
         if !response.status().is_success() {
+            let status_code = response.status().as_u16();
             if response.status() == reqwest::StatusCode::NOT_FOUND {
                 if let Some(fallback_model) = Self::discover_first_model(&self.config.ollama_url) {
                     log::warn!(
@@ -433,15 +544,33 @@ local_context:
                         model_name,
                         fallback_model
                     );
-                    return self.send_text_request_timed(prompt, &fallback_model);
+                    return self.send_text_request_timed_from(prompt, &fallback_model, request_source);
                 }
             }
-            return Err(format!("Ollama API error: {}", response.status()));
+            let err_msg = format!("Ollama API error: {}", response.status());
+            log_model_call_diagnostics(
+                request_source,
+                model_name,
+                false,
+                call_duration_ms,
+                Some(status_code),
+                None,
+            );
+            return Err(err_msg);
         }
 
         let ollama_resp: OllamaResponse = response
             .json()
             .map_err(|e| format!("Failed to parse response: {}", e))?;
+
+        log_model_call_diagnostics(
+            request_source,
+            model_name,
+            false,
+            call_duration_ms,
+            None,
+            None,
+        );
 
         Ok((
             ollama_resp.response,
@@ -452,7 +581,16 @@ local_context:
 
     /// Call consolidation model with text-only prompt, returning raw text response
     pub fn call_consolidation_model(&self, prompt: &str) -> Result<(String, String, u64), String> {
-        self.send_text_request_timed(prompt, self.consolidation_model_name())
+        self.call_consolidation_model_from(prompt, "unknown")
+    }
+
+    /// Call consolidation model with caller source tag and diagnostics logging.
+    pub fn call_consolidation_model_from(
+        &self,
+        prompt: &str,
+        request_source: &str,
+    ) -> Result<(String, String, u64), String> {
+        self.send_text_request_timed_from(prompt, self.consolidation_model_name(), request_source)
     }
 
     /// Discover the first available model from Ollama

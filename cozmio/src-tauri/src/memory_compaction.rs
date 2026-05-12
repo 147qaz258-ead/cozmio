@@ -473,7 +473,7 @@ fn execute_pending_memory_compaction_inner(
 
     let model_client = crate::model_client::ModelClient::new(config);
     let (response_text, model_name, call_duration_ms) =
-        match model_client.call_consolidation_model(&prompt) {
+        match model_client.call_consolidation_model_from(&prompt, "memory_compaction") {
             Ok(result) => result,
             Err(error) => {
                 log::warn!("Memory compaction model call failed: {}", error);

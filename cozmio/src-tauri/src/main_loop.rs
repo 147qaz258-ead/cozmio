@@ -307,10 +307,11 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         );
 
         let model_client = ModelClient::new(active_config.clone());
-        let raw_output = match model_client.call_raw_with_context(
+        let raw_output = match model_client.call_raw_with_context_from(
             &snapshot,
             &process_context,
             Some(&popup_context),
+            "main_loop",
         ) {
             Ok(output) => output,
             Err(e) => {
@@ -453,6 +454,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             execution_result: None,
             error_text: None,
             user_feedback: None,
+            request_source: Some("main_loop".to_string()),
+            has_image: Some(true),
+            http_status: None,
+            transport_error: None,
         }) {
             log::error!("Failed to log raw model output: {}", error);
         }
@@ -817,6 +822,10 @@ fn store_error_judgment(
         captured_at: None,
         call_started_at: None,
         call_duration_ms: None,
+        request_source: Some("main_loop".to_string()),
+        has_image: None,
+        http_status: None,
+        transport_error: None,
     };
 
     if let Err(e) = logger.log(record) {
@@ -882,6 +891,10 @@ fn log_follow_up_action(
         captured_at: None,
         call_started_at: None,
         call_duration_ms: None,
+        request_source: Some("main_loop".to_string()),
+        has_image: None,
+        http_status: None,
+        transport_error: None,
     };
 
     if let Err(e) = logger.log(record) {

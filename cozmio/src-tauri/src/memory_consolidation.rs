@@ -965,7 +965,7 @@ pub fn schedule_consolidation_after_event(trigger_kind: &str) {
                 )
                 .map_err(|e| e.to_string())?;
             let (response_text, used_model, _call_duration_ms) = model_client
-                .call_consolidation_model(&prompt.prompt)
+                .call_consolidation_model_from(&prompt.prompt, "memory_consolidation")
                 .map_err(|e| {
                     store
                         .fail_consolidation_run(run_id, &format!("model call failed: {}", e))

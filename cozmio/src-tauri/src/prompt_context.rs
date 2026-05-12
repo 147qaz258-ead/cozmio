@@ -686,6 +686,10 @@ mod tests {
             captured_at: None,
             call_started_at: None,
             call_duration_ms: None,
+            request_source: None,
+            has_image: None,
+            http_status: None,
+            transport_error: None,
         }
     }
 
