@@ -1,8 +1,16 @@
 import Link from "next/link";
 import type { BlogPost } from "@/lib/blog";
 
+// Legacy fields that may exist on older post formats
+type LegacyPost = BlogPost & {
+  isLegacy?: boolean;
+  intro?: string;
+  sections?: { heading: string; paragraphs: string[] }[];
+  htmlContent?: string;
+};
+
 interface ArticleReaderProps {
-  post: BlogPost & { isLegacy?: boolean };
+  post: LegacyPost;
   nextPost?: { slug: string; title: string; excerpt: string } | null;
 }
 
@@ -12,7 +20,7 @@ const normalizeBrand = (text: string) => text.split(oldBrandName).join("Cozmio")
 /**
  * Render legacy post sections as structured HTML.
  */
-function LegacyBody({ post }: { post: BlogPost & { isLegacy?: boolean } }) {
+function LegacyBody({ post }: { post: LegacyPost }) {
   return (
     <div className="article-body">
       {post.intro && <p>{normalizeBrand(post.intro)}</p>}
@@ -53,7 +61,7 @@ export function ArticleReader({ post, nextPost }: ArticleReaderProps) {
       ) : (
         <div
           className="article-body"
-          dangerouslySetInnerHTML={{ __html: post.htmlContent }}
+          dangerouslySetInnerHTML={{ __html: post.htmlContent || post.html || "" }}
         />
       )}
 

@@ -19,7 +19,7 @@ export default function AdminTasksPage() {
     try {
       // Note: PaginatedResponse handling
       const response = await adminGetTasks();
-      setTasks(Array.isArray(response) ? response : response.items || []);
+      setTasks(Array.isArray(response) ? response : (response as any).data || (response as any).items || []);
     } catch (err) {
       console.error("Fetch tasks failed:", err);
     } finally {
@@ -85,13 +85,13 @@ export default function AdminTasksPage() {
                   <div className="text-[10px] text-[#adb5bd] font-mono mt-0.5">{task.id}</div>
                 </td>
                 <td className="px-6 py-4">
-                  <div className="text-xs text-[#495057]">ID: {task.userId?.slice(0,8) || "System"}</div>
-                  <div className="text-[10px] text-[#adb5bd] mt-0.5">Agent: {task.agentId || "N/A"}</div>
+                  <div className="text-xs text-[#495057]">ID: {(task as any).userId?.slice(0,8) || "System"}</div>
+                  <div className="text-[10px] text-[#adb5bd] mt-0.5">Agent: {(task as any).agentId || "N/A"}</div>
                 </td>
                 <td className="px-6 py-4">
                   <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold ${
                     task.status === "done" ? "bg-green-50 text-green-600" : 
-                    task.status === "running" ? "bg-blue-50 text-blue-600" : "bg-amber-50 text-amber-600"
+                    task.status === "processing" ? "bg-blue-50 text-blue-600" : "bg-amber-50 text-amber-600"
                   }`}>
                     {task.status.toUpperCase()}
                   </span>
