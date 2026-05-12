@@ -2,39 +2,48 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { Plus, MoreVertical, Book, FileText, ChevronRight } from "lucide-react";
+import { Plus, Book, FileText, ChevronRight, Clock } from "lucide-react";
 
-// Types from our new schema
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001/api";
+
 interface Volume {
   id: string;
   volNumber: string;
   title: string;
   description: string;
   status: "draft" | "published";
+  updatedAt?: string;
   articleCount?: number;
 }
+
+const MOCK_VOLUMES: Volume[] = [
+  { id: "vol-1", volNumber: "1", title: "Cozmio 核心指南：从本地节点到 Agent 网络", description: "底层架构与记忆系统构建逻辑", status: "published", updatedAt: "2026-05-10" },
+  { id: "vol-2", volNumber: "2", title: "Agent 语义边界与执行环境安全", description: "定义事实与推断的边界", status: "published", updatedAt: "2026-05-11" },
+  { id: "vol-3", volNumber: "3", title: "跨链协作：Agent 之间的信任协议", description: "分布式执行环境下的共识机制", status: "draft", updatedAt: "2026-05-12" },
+  { id: "vol-4", volNumber: "4", title: "长期记忆：RAG 之外的第二大脑", description: "基于向量数据库的持久化感知层", status: "draft", updatedAt: "2026-05-12" },
+  { id: "vol-5", volNumber: "5", title: "真实交付：将模型输出转化为生产力", description: "Action 层的高级封装与验证机制", status: "draft", updatedAt: "2026-05-12" },
+];
 
 export default function CMSPage() {
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Mock data for initial UI, will be replaced by API call
-  const mockVolumes: Volume[] = [
-    { id: "1", volNumber: "1", title: "Cozmio 第一期：重构语义边界", description: "关于 Agent 事实与意图的分离实践。", status: "published", articleCount: 12 },
-    { id: "2", volNumber: "2", title: "Cozmio 第二期：闭环修复机制", description: "从报错到自动修复的完整飞轮实现。", status: "published", articleCount: 8 },
-    { id: "3", volNumber: "3", title: "Cozmio 第三期：云端执行架构", description: "大规模分布式 Agent 集群的调度模型。", status: "draft", articleCount: 0 },
-  ];
-
   useEffect(() => {
     async function fetchVolumes() {
       try {
-        const response = await fetch("http://localhost:3001/api/admin/cms/volumes");
+        const response = await fetch(`${API_BASE}/admin/cms/volumes`, {
+          credentials: "include",
+          signal: AbortSignal.timeout(3000),
+        });
         const data = await response.json();
-        if (data.ok) {
+        if (data.ok && data.data && data.data.length > 0) {
           setVolumes(data.data);
+        } else {
+          setVolumes(MOCK_VOLUMES);
         }
       } catch (err) {
-        console.error("Failed to fetch volumes:", err);
+        console.error("Fetch failed, using mock data:", err);
+        setVolumes(MOCK_VOLUMES);
       } finally {
         setLoading(false);
       }
@@ -57,15 +66,15 @@ export default function CMSPage() {
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3].map(i => (
+          {[1, 2, 3].map((i) => (
             <div key={i} className="h-64 bg-gray-100 animate-pulse rounded-2xl border" />
           ))}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {volumes.map((vol) => (
-            <Link 
-              key={vol.id} 
+            <Link
+              key={vol.id}
               href={`/admin/cms/${vol.id}`}
               className="group bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-xl hover:border-gray-300 transition-all duration-300 flex flex-col h-full"
             >
@@ -73,15 +82,21 @@ export default function CMSPage() {
                 <div className="p-2 bg-gray-50 rounded-lg text-gray-400 group-hover:text-blue-600 transition-colors">
                   <Book size={24} />
                 </div>
-                <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-1 rounded ${
-                  vol.status === "published" ? "bg-green-50 text-green-600" : "bg-orange-50 text-orange-600"
-                }`}>
+                <span
+                  className={`text-[10px] uppercase tracking-wider font-bold px-2 py-1 rounded ${
+                    vol.status === "published"
+                      ? "bg-green-50 text-green-600"
+                      : "bg-orange-50 text-orange-600"
+                  }`}
+                >
                   {vol.status === "published" ? "已发布" : "草稿"}
                 </span>
               </div>
-              
+
               <div className="flex-1">
-                <div className="text-xs font-bold text-gray-400 mb-1">VOL. {vol.volNumber}</div>
+                <div className="text-xs font-bold text-gray-400 mb-1">
+                  VOL. {vol.volNumber}
+                </div>
                 <h3 className="text-lg font-bold text-gray-900 group-hover:text-blue-600 transition-colors mb-2">
                   {vol.title}
                 </h3>
@@ -92,10 +107,13 @@ export default function CMSPage() {
 
               <div className="mt-6 pt-4 border-t border-gray-50 flex items-center justify-between text-gray-400">
                 <div className="flex items-center gap-2 text-xs font-medium">
-                  <FileText size={14} />
-                  <span>{vol.articleCount} 篇文章</span>
+                  <Clock size={14} />
+                  <span>{vol.updatedAt ? new Date(vol.updatedAt).toLocaleDateString("zh-CN") : "-"}</span>
                 </div>
-                <ChevronRight size={16} className="transform group-hover:translate-x-1 transition-transform" />
+                <ChevronRight
+                  size={16}
+                  className="transform group-hover:translate-x-1 transition-transform"
+                />
               </div>
             </Link>
           ))}

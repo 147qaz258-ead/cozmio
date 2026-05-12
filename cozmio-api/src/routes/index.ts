@@ -4,6 +4,7 @@ import { tasksRoutes } from "./tasks.js";
 import { publicApplicationsRoutes } from "./applications.js";
 import { publicDownloadsRoutes } from "./downloads.js";
 import { publicWaitlistRoutes } from "./waitlist.js";
+import { publicCmsRoutes } from "./cms-public.js";
 
 export async function registerRoutes(app: FastifyInstance) {
   app.register(authRoutes, { prefix: "/api/auth" });
@@ -12,4 +13,5 @@ export async function registerRoutes(app: FastifyInstance) {
   app.register(publicApplicationsRoutes, { prefix: "/api" });
   app.register(publicDownloadsRoutes, { prefix: "/api" });
   app.register(publicWaitlistRoutes, { prefix: "/api" });
+  app.register(publicCmsRoutes, { prefix: "/api/cms" });
 }
