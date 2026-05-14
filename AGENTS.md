@@ -26,15 +26,11 @@ cozmio/                          # 主应用
 ├── cozmio_verify/              # 验证模块
 └── memory-cli/                  # 记忆 CLI
 
-cozmio-api/                      # Go API 服务
-├── src/
-└── dist/
-
-web/                             # Next.js 前端
-├── src/
-│   ├── app/
-│   ├── components/
-│   └── lib/
+web/                             # Next.js 前端 + API
+├── src/                         # 前端源码
+├── api/                         # Fastify API 服务
+│   ├── src/
+│   └── dist/
 └── content/                     # 书籍内容
 ```
 
