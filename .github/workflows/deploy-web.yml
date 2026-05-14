@@ -1,0 +1,41 @@
+name: Deploy Web & API
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/deploy-web.yml'
+      - 'web/**'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Server
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 47.76.116.209
+          username: root
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            
+            # Deploy Web (Next.js SSR)
+            cd /root/cozmio-web
+            git pull origin master || true
+            npm install -g pnpm 2>/dev/null || true
+            pnpm install --frozen-lockfile
+            NEXT_PUBLIC_API_BASE_URL=/api pnpm run build
+            pm2 restart cozmio-web || pm2 start node_modules/.bin/next --name cozmio-web -- start -p 3000
+            
+            # Deploy API
+            cd /root/cozmio-api
+            git pull origin master || true
+            npm install
+            npm run build
+            pm2 restart cozmio-api
+            
+            pm2 save
