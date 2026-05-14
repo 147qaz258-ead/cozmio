@@ -9,7 +9,7 @@ export function createMemoryInspector() {
         <div class="btn-group memory-toolbar">
             <button class="btn btn-primary" data-action="refresh-memory">刷新</button>
             <button class="btn btn-secondary" data-action="build-packet">构建上下文包</button>
-            <button class="btn btn-secondary" data-action="view-hot-context">热上下文</button>
+            <button class="btn btn-secondary" data-action="view-hot-context">稳定指南</button>
             <button class="btn btn-secondary" data-action="run-consolidation">运行整理</button>
             <button class="btn btn-secondary" data-action="replay-selected" style="display:none">对比选中来源</button>
         </div>
@@ -74,14 +74,9 @@ export function createMemoryInspector() {
         }
         if (action === 'apply-proposal') {
             const memoryId = button.dataset.memoryId;
-            const memories = button.dataset.memories ? JSON.parse(button.dataset.memories) : [];
-            const memory = memories.find(m => m.memory_id === memoryId);
-            if (!memory) {
-                alert('未找到记忆');
-                return;
-            }
-            await invoke('set_hot_context', { content: memory.body });
+            await invoke('apply_hot_context_proposal', { memoryId });
             alert('已用该提案更新热上下文 human_context.md。');
+            await loadMemoryInspector(panel);
         }
         if (action === 'view-hot-context') {
             await viewHotContext(panel);
@@ -165,23 +160,19 @@ async function viewHotContext(panel) {
     if (!body) return;
     try {
         const content = await invoke('get_hot_context');
-        const editPrompt = window.prompt('热上下文 human_context.md 内容，可直接编辑后保存：', content);
-        if (editPrompt !== null && editPrompt !== content) {
-            await invoke('set_hot_context', { content: editPrompt });
-        }
-        // Show current content
         body.innerHTML = renderSnapshot({});
         const output = panel.querySelector('#memory-build-output');
         if (output) {
             output.innerHTML = `
                 <div class="module-card memory-preview">
-                    <div class="memory-row-title">human_context.md</div>
+                    <div class="memory-row-title">稳定指南 human_context.md</div>
+                    <div class="memory-meta">此处只读。自由文本更新请通过热上下文提案的“应用提案”；结构化目标/打断偏好请在 Run Guide 中维护。</div>
                     <pre class="memory-pre">${escapeHtml(content || '（空）')}</pre>
                 </div>
             `;
         }
     } catch (err) {
-        body.innerHTML = `<div class="empty-state">热上下文读取失败：${escapeHtml(String(err))}</div>`;
+        body.innerHTML = `<div class="empty-state">稳定指南读取失败：${escapeHtml(String(err))}</div>`;
     }
 }
 
@@ -190,7 +181,8 @@ function renderSnapshot(snapshot, privacyStatus, procedureStats) {
         ${renderPrivacyStatus(privacyStatus)}
         ${renderProcedureStats(procedureStats)}
         ${renderRecallAdmission(snapshot.latest_runtime_recall_admission)}
-        ${renderMemories(snapshot.memories || [])}
+        ${renderMemories('稳定记忆', snapshot.memories || [])}
+        ${renderMemories('热上下文提案', snapshot.hot_context_proposals || [])}
         ${renderSources(snapshot.recent_experience_sources || [])}
         ${renderRuns(snapshot.recent_consolidation_runs || [])}
         ${renderOperations(snapshot.recent_operations || [])}
@@ -281,11 +273,11 @@ function renderRecallAdmission(admission) {
     `);
 }
 
-function renderMemories(memories) {
+function renderMemories(title, memories) {
     if (!memories.length) {
-        return section('记忆条目', '<div class="empty-state">暂无记忆条目</div>');
+        return section(title, '<div class="empty-state">暂无记忆条目</div>');
     }
-    return section('记忆条目', memories.map((memory) => `
+    return section(title, memories.map((memory) => `
         <div class="memory-row">
             <div class="memory-row-head">
                 <span class="memory-row-title">#${escapeHtml(memory.memory_id)} ${escapeHtml(memory.layer)} / ${escapeHtml(memory.lifecycle)}</span>
@@ -300,7 +292,7 @@ function renderMemories(memories) {
                 <button class="btn btn-secondary btn-small" data-action="supersede-memory" data-memory-id="${escapeHtml(memory.memory_id)}">替换</button>
             ` : ''}
             ${memory.layer === 'hot_context_proposal' ? `
-                <button class="btn btn-secondary btn-small" data-action="apply-proposal" data-memory-id="${escapeHtml(memory.memory_id)}" data-memories="${escapeHtml(JSON.stringify(memories))}">应用提案</button>
+                <button class="btn btn-secondary btn-small" data-action="apply-proposal" data-memory-id="${escapeHtml(memory.memory_id)}">应用提案</button>
             ` : ''}
         </div>
     `).join(''));

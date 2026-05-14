@@ -1,0 +1,12 @@
+# Local device configuration
+# This file is never committed to git
+
+[box-device]
+ip = "192.168.252.76"
+port = 22
+username = "pi"
+password = "12345678"
+
+[relay]
+desktop_relay_addr = "127.0.0.1:7890"
+box_relay_port = 7892

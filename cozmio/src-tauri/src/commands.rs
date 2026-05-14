@@ -5,7 +5,8 @@ use crate::relay_bridge::{self, send_inference_request_with_context, RelayDispat
 use crate::tray::update_tray_icon;
 use crate::tray::{TrayIcon, TrayState};
 use crate::ui_state::{
-    CurrentTaskInfo, JudgmentInfo, PendingConfirmationInfo, RelayExecutionInfo, StateUpdate,
+    CurrentTaskInfo, JudgmentInfo, MemoryContentItem, MemoryDebugInfo, PendingConfirmationInfo,
+    PromptDebugInfo, RecallFeedbackItem, RecallMemoryItem, RelayExecutionInfo, StateUpdate,
     WindowInfo,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -48,6 +49,8 @@ pub struct AppState {
     pub tray_handle: RwLock<Option<TrayIcon>>,
     pub current_window: RwLock<Option<WindowInfo>>,
     pub last_judgment: RwLock<Option<JudgmentInfo>>,
+    pub prompt_debug: RwLock<Option<PromptDebugInfo>>,
+    pub memory_debug: RwLock<Option<MemoryDebugInfo>>,
     pub pending_confirmation: RwLock<Option<PendingConfirmationInfo>>,
     pub current_task: RwLock<Option<CurrentTaskInfo>>,
     pub relay_execution: RwLock<Option<RelayExecutionInfo>>,
@@ -85,6 +88,8 @@ impl AppState {
             tray_handle: RwLock::new(None),
             current_window: RwLock::new(None),
             last_judgment: RwLock::new(None),
+            prompt_debug: RwLock::new(None),
+            memory_debug: RwLock::new(None),
             pending_confirmation: RwLock::new(None),
             current_task: RwLock::new(None),
             relay_execution: RwLock::new(None),
@@ -1070,6 +1075,30 @@ pub fn store_last_judgment(app: &tauri::AppHandle, last_judgment: Option<Judgmen
     }
 }
 
+pub fn store_prompt_debug(app: &tauri::AppHandle, prompt_debug: Option<PromptDebugInfo>) {
+    let state = app.state::<AppState>();
+    let guard = state.prompt_debug.write();
+    match guard {
+        Ok(mut g) => *g = prompt_debug,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] prompt_debug write lock poisoned, recovering");
+            *poisoned.into_inner() = prompt_debug;
+        }
+    }
+}
+
+pub fn store_memory_debug(app: &tauri::AppHandle, memory_debug: Option<MemoryDebugInfo>) {
+    let state = app.state::<AppState>();
+    let guard = state.memory_debug.write();
+    match guard {
+        Ok(mut g) => *g = memory_debug,
+        Err(poisoned) => {
+            log::error!("[LOCK_POISON] memory_debug write lock poisoned, recovering");
+            *poisoned.into_inner() = memory_debug;
+        }
+    }
+}
+
 pub fn store_pending_confirmation(
     app: &tauri::AppHandle,
     pending_confirmation: Option<PendingConfirmationInfo>,
@@ -1331,12 +1360,22 @@ fn build_state_emit_signature(update: &StateUpdate) -> String {
     let window = update.current_window.as_ref();
 
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         update.running_state,
         update.tray_state,
         update.poll_interval_secs,
         update.model_name,
         update.inference_source.clone().unwrap_or_default(),
+        update
+            .prompt_debug
+            .as_ref()
+            .map(|item| item.request_source.as_str())
+            .unwrap_or(""),
+        update
+            .memory_debug
+            .as_ref()
+            .map(|item| item.hot_context.as_str())
+            .unwrap_or(""),
         window.map(|item| item.title.as_str()).unwrap_or(""),
         window.map(|item| item.process_name.as_str()).unwrap_or(""),
         judgment.map(|item| item.judgment.as_str()).unwrap_or(""),
@@ -1366,9 +1405,118 @@ pub fn current_config_snapshot(state: &AppState) -> Config {
     )
 }
 
+fn build_memory_debug_info() -> Option<MemoryDebugInfo> {
+    let hot_context = crate::memory_consolidation::get_hot_context();
+
+    let memory_snapshot = match crate::memory_consolidation::get_memory_inspector_snapshot(Some(8)) {
+        Ok(snap) => snap,
+        Err(e) => {
+            log::warn!("[MEMORY_DEBUG] failed to load inspector snapshot: {}", e);
+            return Some(MemoryDebugInfo {
+                hot_context,
+                recent_memories: vec![],
+                hot_context_proposals: vec![],
+                recall_route: None,
+                recall_surface: None,
+                recall_window_title: None,
+                recall_process_name: None,
+                recall_hot_context_text: None,
+                recall_feedback_facts: vec![],
+                recall_memories: vec![],
+            });
+        }
+    };
+
+    let recent_memories = memory_snapshot
+        .memories
+        .into_iter()
+        .take(8)
+        .map(|item| MemoryContentItem {
+            id: item.memory_id,
+            layer: item.layer,
+            updated_at: item.updated_at,
+            body: item.body,
+            source_refs: item.source_refs,
+        })
+        .collect::<Vec<_>>();
+    let hot_context_proposals = memory_snapshot
+        .hot_context_proposals
+        .into_iter()
+        .take(8)
+        .map(|item| MemoryContentItem {
+            id: item.memory_id,
+            layer: item.layer,
+            updated_at: item.updated_at,
+            body: item.body,
+            source_refs: item.source_refs,
+        })
+        .collect::<Vec<_>>();
+
+    let recall_snapshot = memory_snapshot.latest_runtime_recall_admission;
+    let recall_route = recall_snapshot.as_ref().map(|item| item.route.clone());
+    let recall_surface = recall_snapshot
+        .as_ref()
+        .map(|item| item.context_surface.clone());
+    let recall_window_title = recall_snapshot
+        .as_ref()
+        .map(|item| item.window_title.clone());
+    let recall_process_name = recall_snapshot
+        .as_ref()
+        .map(|item| item.process_name.clone());
+    let recall_hot_context_text = recall_snapshot.as_ref().and_then(|item| {
+        item.hot_context.as_ref().map(|hot| {
+            format!(
+                "source_type={}\nsource_ref={}\nchars={}/{}\nmechanical_reason={}",
+                hot.source_type, hot.source_ref, hot.admitted_chars, hot.chars, hot.mechanical_reason
+            )
+        })
+    });
+    let recall_feedback_facts = recall_snapshot
+        .as_ref()
+        .map(|item| {
+            item.feedback_facts
+                .iter()
+                .map(|fact| RecallFeedbackItem {
+                    source_ref: fact.source_ref.clone(),
+                    event_kind: fact.event_kind.clone(),
+                    factual_text: fact.factual_text.clone(),
+                    mechanical_reason: fact.mechanical_reason.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let recall_memories = recall_snapshot
+        .as_ref()
+        .map(|item| {
+            item.memories
+                .iter()
+                .map(|memory| RecallMemoryItem {
+                    memory_id: memory.memory_id.clone(),
+                    layer: memory.layer.clone(),
+                    body: memory.body.clone(),
+                    source_refs: memory.source_refs.clone(),
+                    mechanical_reason: memory.mechanical_reason.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    Some(MemoryDebugInfo {
+        hot_context,
+        recent_memories,
+        hot_context_proposals,
+        recall_route,
+        recall_surface,
+        recall_window_title,
+        recall_process_name,
+        recall_hot_context_text,
+        recall_feedback_facts,
+        recall_memories,
+    })
+}
 fn build_state_update(state: &AppState) -> StateUpdate {
     let config = current_config_snapshot(state);
-
+    let memory_debug = build_memory_debug_info();
     let tray_state = state.tray_state.read().map_or_else(
         |p| {
             log::error!("[LOCK_POISON] tray_state read lock poisoned");
@@ -1391,6 +1539,13 @@ fn build_state_update(state: &AppState) -> StateUpdate {
         |g| g.clone(),
     );
     let last_judgment = last_judgment.map(truncate_judgment_for_state_update);
+    let prompt_debug = state.prompt_debug.read().map_or_else(
+        |p| {
+            log::error!("[LOCK_POISON] prompt_debug read lock poisoned");
+            p.into_inner().clone()
+        },
+        |g| g.clone(),
+    );
     let pending_confirmation = state.pending_confirmation.read().map_or_else(
         |p| {
             log::error!("[LOCK_POISON] pending_confirmation read lock poisoned");
@@ -1425,6 +1580,8 @@ fn build_state_update(state: &AppState) -> StateUpdate {
         tray_state,
         current_window,
         last_judgment,
+        prompt_debug,
+        memory_debug,
         pending_confirmation,
         current_task,
         relay_execution,

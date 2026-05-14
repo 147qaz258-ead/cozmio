@@ -159,6 +159,7 @@ pub struct ConsolidationRunSummaryDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MemoryInspectorSnapshot {
     pub memories: Vec<AgentMemoryDto>,
+    pub hot_context_proposals: Vec<AgentMemoryDto>,
     pub recent_experience_sources: Vec<ExperienceSource>,
     pub recent_operations: Vec<MemoryOperationDto>,
     pub recent_consolidation_runs: Vec<ConsolidationRunSummaryDto>,
@@ -387,18 +388,19 @@ fn validate_operation_type(operation_type: &str) -> Result<(), String> {
 }
 
 fn validate_layer(layer: &str) -> Result<(), String> {
-    match layer {
-        "episode" | "reflection" | "procedure" | "hot_context_proposal" => Ok(()),
-        other => Err(format!("Unsupported layer: {other}")),
+    if crate::memory_layers::is_supported_memory_layer(layer) {
+        Ok(())
+    } else {
+        Err(format!("Unsupported layer: {layer}"))
     }
 }
 
 fn required_layer_for_operation(operation_type: &str) -> Option<&'static str> {
     match operation_type {
-        REMEMBER_EPISODE => Some("episode"),
-        REMEMBER_REFLECTION => Some("reflection"),
-        REMEMBER_SKILL => Some("procedure"),
-        UPDATE_HOT_CONTEXT => Some("hot_context_proposal"),
+        REMEMBER_EPISODE => Some(crate::memory_layers::EPISODE_LAYER),
+        REMEMBER_REFLECTION => Some(crate::memory_layers::REFLECTION_LAYER),
+        REMEMBER_SKILL => Some(crate::memory_layers::PROCEDURE_LAYER),
+        UPDATE_HOT_CONTEXT => Some(crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER),
         _ => None,
     }
 }
@@ -721,8 +723,11 @@ fn related_memories_for_packet(
     // Increment use_count for procedure memories and collect results
     let mut memories = Vec::with_capacity(recalled_memories.len());
     for memory in recalled_memories {
+        if !crate::memory_layers::is_consolidation_related_memory_layer(&memory.layer) {
+            continue;
+        }
         let memory_id = memory.id.unwrap_or_default();
-        let is_procedure = memory.layer == "procedure";
+        let is_procedure = memory.layer == crate::memory_layers::PROCEDURE_LAYER;
 
         // Increment use_count for procedure memories when recalled
         if is_procedure && memory_id > 0 {
@@ -771,12 +776,12 @@ fn load_current_hot_context_from_path(path: &Path) -> String {
     }
 }
 
-fn default_hot_context_path() -> Option<PathBuf> {
+pub(crate) fn hot_context_path() -> Option<PathBuf> {
     dirs::data_local_dir().map(|base| base.join("cozmio").join("human_context.md"))
 }
 
 fn load_current_hot_context_for_consolidation() -> String {
-    if let Some(path) = default_hot_context_path() {
+    if let Some(path) = hot_context_path() {
         load_current_hot_context_from_path(&path)
     } else {
         "[hot_context_unavailable: failed to resolve local data directory]".to_string()
@@ -787,23 +792,96 @@ fn load_current_hot_context_for_consolidation() -> String {
 /// Returns empty string if file does not exist.
 #[tauri::command]
 pub fn get_hot_context() -> String {
-    default_hot_context_path()
+    hot_context_path()
         .map(|p| std::fs::read_to_string(&p).unwrap_or_default())
         .unwrap_or_default()
 }
 
+fn resolve_hot_context_path() -> Result<PathBuf, String> {
+    hot_context_path().ok_or_else(|| "failed to resolve local data directory".to_string())
+}
+
 /// Write new content to the hot context file (human_context.md).
 /// Creates the file and parent directories if they do not exist.
-#[tauri::command]
-pub fn set_hot_context(content: String) -> Result<(), String> {
-    let path = default_hot_context_path()
-        .ok_or_else(|| "failed to resolve local data directory".to_string())?;
+fn write_hot_context_file(content: &str) -> Result<(), String> {
+    let path = resolve_hot_context_path()?;
+    write_hot_context_file_to_path(&path, content)
+}
+
+fn write_hot_context_file_to_path(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create directory: {}", e))?;
     }
-    std::fs::write(&path, &content).map_err(|e| format!("failed to write hot context: {}", e))?;
+    std::fs::write(path, content).map_err(|e| format!("failed to write hot context: {}", e))?;
     Ok(())
+}
+
+pub fn apply_hot_context_proposal_impl(
+    db: &Database,
+    hot_context_path: &Path,
+    memory_id: &str,
+) -> Result<(), String> {
+    let store = AgentMemoryStore::new(db);
+    let id = memory_id
+        .trim()
+        .parse::<i64>()
+        .map_err(|error| format!("memory_id must be numeric: {error}"))?;
+    let memory = store
+        .get(id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("memory not found: {memory_id}"))?;
+    if !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer) {
+        return Err(format!(
+            "memory_id {} is not a hot context proposal",
+            memory_id.trim()
+        ));
+    }
+
+    write_hot_context_file_to_path(hot_context_path, &memory.body)?;
+
+    db.conn
+        .lock()
+        .map_err(|e| e.to_string())?
+        .execute(
+            "UPDATE agent_memories SET lifecycle = 'archived', updated_at = datetime('now') WHERE id = ?1",
+            [id],
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut artifact_refs = serde_json::from_str::<Vec<String>>(&memory.source_refs_json)
+        .unwrap_or_default();
+    artifact_refs.push("human_context.md".to_string());
+    crate::experience_recorder::record_memory_feedback_with_store(
+        &store,
+        "hot_context_proposal_applied",
+        memory_id.trim(),
+        &format!(
+            "hot context proposal applied to human_context.md and archived memory_id={}",
+            id
+        ),
+        artifact_refs,
+    )?;
+    Ok(())
+}
+
+pub fn apply_hot_context_proposal_command_path<F, P>(
+    open_db: F,
+    resolve_path: P,
+    memory_id: &str,
+) -> Result<(), String>
+where
+    F: FnOnce() -> Result<Database, String>,
+    P: FnOnce() -> Result<PathBuf, String>,
+{
+    let db = open_db()?;
+    let path = resolve_path()?;
+    apply_hot_context_proposal_impl(&db, &path, memory_id)
+}
+
+#[tauri::command]
+pub fn apply_hot_context_proposal(memory_id: String) -> Result<(), String> {
+    apply_hot_context_proposal_command_path(open_memory_db, resolve_hot_context_path, &memory_id)
 }
 
 pub fn build_consolidation_prompt(
@@ -1222,6 +1300,17 @@ fn list_all_agent_memories_impl(
     db: &Database,
     limit: usize,
 ) -> Result<Vec<AgentMemoryDto>, String> {
+    list_agent_memories_by_filter(db, limit, |_| true)
+}
+
+fn list_agent_memories_by_filter<F>(
+    db: &Database,
+    limit: usize,
+    include: F,
+) -> Result<Vec<AgentMemoryDto>, String>
+where
+    F: Fn(&AgentMemoryDto) -> bool,
+{
     let conn = db.conn.lock().unwrap();
     let sql = format!(
         "SELECT id, body, layer, lifecycle, source_refs_json, supersedes_id, producer,
@@ -1253,7 +1342,13 @@ fn list_all_agent_memories_impl(
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
-        .map(|memories| memories.into_iter().map(agent_memory_to_dto).collect())
+        .map(|memories| {
+            memories
+                .into_iter()
+                .map(agent_memory_to_dto)
+                .filter(include)
+                .collect()
+        })
 }
 
 fn list_recent_memory_operations_impl(
@@ -1344,8 +1439,20 @@ pub fn get_memory_inspector_snapshot_impl(
 ) -> Result<MemoryInspectorSnapshot, String> {
     let limit = limit.clamp(1, 100);
     let store = AgentMemoryStore::new(db);
+    let memories_limit = limit.saturating_mul(3);
     Ok(MemoryInspectorSnapshot {
-        memories: list_all_agent_memories_impl(db, limit)?,
+        memories: list_agent_memories_by_filter(db, memories_limit, |memory| {
+            !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)
+        })?
+        .into_iter()
+        .take(limit)
+        .collect(),
+        hot_context_proposals: list_agent_memories_by_filter(db, memories_limit, |memory| {
+            crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)
+        })?
+        .into_iter()
+        .take(limit)
+        .collect(),
         recent_experience_sources: store
             .recent_experience_sources(limit)
             .map_err(|e| e.to_string())?,
@@ -2310,6 +2417,192 @@ mod tests {
     }
 
     #[test]
+    fn apply_hot_context_proposal_command_archives_memory_and_records_feedback() {
+        let db_path = test_db_path("cozmio_apply_hot_context_proposal");
+        let hot_context_path = db_path.with_extension("md");
+        let db = open_test_db_at(&db_path);
+        let store = AgentMemoryStore::new(&db);
+        let proposal_id = store
+            .remember_memory(MemoryWrite {
+                body: "Applied draft hot guide.".to_string(),
+                layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string(), "executor:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+        drop(store);
+        drop(db);
+
+        let open_path = db_path.clone();
+        let write_path = hot_context_path.clone();
+        apply_hot_context_proposal_command_path(
+            || Ok(open_test_db_at(&open_path)),
+            || Ok(write_path),
+            &proposal_id.to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read_to_string(&hot_context_path).unwrap(), "Applied draft hot guide.");
+
+        let verify_db = open_test_db_at(&db_path);
+        let verify_store = AgentMemoryStore::new(&verify_db);
+        let proposal = verify_store.get(proposal_id).unwrap().unwrap();
+        assert_eq!(proposal.lifecycle, "archived");
+        let feedback = verify_store
+            .recent_experience_sources(10)
+            .unwrap()
+            .into_iter()
+            .find(|source| source.event_kind == "hot_context_proposal_applied")
+            .expect("expected proposal applied experience source");
+        assert_eq!(
+            feedback.raw_ref.as_deref(),
+            Some(format!("agent_memory:{proposal_id}").as_str())
+        );
+        assert!(feedback
+            .factual_text
+            .contains("hot context proposal applied to human_context.md and archived"));
+        assert!(feedback.artifact_refs_json.contains("model:1"));
+        assert!(feedback.artifact_refs_json.contains("executor:1"));
+        assert!(feedback.artifact_refs_json.contains("human_context.md"));
+
+        let _ = std::fs::remove_file(&hot_context_path);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn apply_hot_context_proposal_command_rejects_non_proposal_memory() {
+        let db_path = test_db_path("cozmio_apply_hot_context_reject_nonproposal");
+        let hot_context_path = db_path.with_extension("md");
+        let db = open_test_db_at(&db_path);
+        let store = AgentMemoryStore::new(&db);
+        let memory_id = store
+            .remember_memory(MemoryWrite {
+                body: "Stable memory should not apply as proposal.".to_string(),
+                layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+        drop(store);
+        drop(db);
+
+        let open_path = db_path.clone();
+        let write_path = hot_context_path.clone();
+        let error = apply_hot_context_proposal_command_path(
+            || Ok(open_test_db_at(&open_path)),
+            || Ok(write_path),
+            &memory_id.to_string(),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("is not a hot context proposal"));
+        assert!(!hot_context_path.exists());
+
+        let verify_db = open_test_db_at(&db_path);
+        let verify_store = AgentMemoryStore::new(&verify_db);
+        assert_eq!(verify_store.get(memory_id).unwrap().unwrap().lifecycle, "active");
+        assert!(verify_store
+            .recent_experience_sources(10)
+            .unwrap()
+            .into_iter()
+            .all(|source| source.event_kind != "hot_context_proposal_applied"));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn related_memories_for_packet_excludes_hot_context_proposals() {
+        let db = test_db();
+        let store = AgentMemoryStore::new(&db);
+        let packet = packet();
+
+        let episode_id = store
+            .remember_memory(MemoryWrite {
+                body: "Model said: use the existing command style.".to_string(),
+                layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+        store
+            .set_memory_embedding(episode_id, &[1.0, 0.0, 0.0], "test-model")
+            .unwrap();
+
+        let proposal_id = store
+            .remember_memory(MemoryWrite {
+                body: "Draft hot guide proposal based on the same evidence.".to_string(),
+                layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+        store
+            .set_memory_embedding(proposal_id, &[1.0, 0.0, 0.0], "test-model")
+            .unwrap();
+
+        let related = related_memories_for_packet(&store, &packet, 10).unwrap();
+
+        assert!(related.iter().any(|memory| memory.memory_id == episode_id.to_string()));
+        assert!(related
+            .iter()
+            .all(|memory| memory.layer != crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER));
+        assert!(related
+            .iter()
+            .all(|memory| memory.memory_id != proposal_id.to_string()));
+    }
+
+    #[test]
+    fn inspector_snapshot_splits_hot_context_proposals() {
+        let db = test_db();
+        let store = AgentMemoryStore::new(&db);
+
+        store
+            .remember_memory(MemoryWrite {
+                body: "Stable memory.".to_string(),
+                layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+        let proposal_id = store
+            .remember_memory(MemoryWrite {
+                body: "Draft hot guide proposal.".to_string(),
+                layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+                lifecycle: "active".to_string(),
+                source_refs: vec!["model:1".to_string()],
+                supersedes_id: None,
+                producer: DEFAULT_PRODUCER.to_string(),
+                expires_at: None,
+            })
+            .unwrap();
+
+        let snapshot = get_memory_inspector_snapshot_impl(&db, 20).unwrap();
+
+        assert_eq!(snapshot.memories.len(), 1);
+        assert_eq!(snapshot.hot_context_proposals.len(), 1);
+        assert_eq!(snapshot.hot_context_proposals[0].memory_id, proposal_id.to_string());
+        assert!(snapshot
+            .memories
+            .iter()
+            .all(|memory| !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)));
+    }
+
+    #[test]
     fn inspector_snapshot_exposes_sources_runs_operations_and_memory_rows() {
         let db = test_db();
         let store = AgentMemoryStore::new(&db);
@@ -2360,6 +2653,7 @@ mod tests {
             .recent_operations
             .iter()
             .any(|operation| operation.operation_type == "rejected"));
+        assert!(snapshot.hot_context_proposals.is_empty());
         assert!(snapshot
             .memories
             .iter()

@@ -1,0 +1,44 @@
+# Build outputs
+build-temp/
+cozmio/target/
+tmp/
+
+# Playwright test artifacts
+.playwright-mcp/
+
+# Node dependencies
+node_modules/
+web/node_modules/
+
+# Next.js build outputs
+web/.next/
+web/out/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment files with secrets
+.env
+.env.*
+!.env.example
+
+# Lock files (avoid conflicts)
+*.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+
+# Large binary files
+*.zip
+*.gz
+*.bin
+*.exe
+*.dll
+*.so.cloudflare/.env
+.cloudflare/

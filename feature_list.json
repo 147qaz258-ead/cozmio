@@ -939,6 +939,110 @@
       "notes": "Pipeline: ExecutorEvent stream -> build_session_episode() -> SessionEpisode struct (evidence_summary, actions_summary, result_summary, failure_summary, source_refs). Deterministic digest with optional model summary fallback. Semantic boundary: code produces factual counts and timestamps, model owns interpretation."
     },
     {
+      "id": "PROMPT-DEBUG-OBSERVABILITY",
+      "title": "Prompt Debug Observability — 工作台可见 prompt 与上下文来源",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-13",
+        "summary": "Prompt debug observability now exposes per-source provenance blocks for the main observation path. `prompt_context.rs` emits current_screen / long_term_memory / recall_memory / system_log channels, main_loop stores them, and StatusPanel renders them in a Prompt 来源分块 details block. cargo check passes with existing warnings and StatusPanel.js syntax check passes."
+      },
+      "notes": "This is still Phase 1 visibility work, not the full redesign. Current slice covers only the main observation path (`main_loop`). It makes log/memory injection visible but does not yet change whether system log enters the prompt. Chat/consolidation/compaction remain uninstrumented, and the old process metrics are still known to be mechanically unreliable."
+    },
+    {
+      "id": "MEMORY-CONTENT-VISIBILITY",
+      "title": "长期记忆内容可见 — 工作台直接显示 human_context.md、记忆条目、召回路由",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-13",
+        "summary": "MemoryDebugInfo wired into state update pipeline: reads hot_context file, inspector snapshot (memories, recall admission, feedback facts), and exposes them as structured data. StatusPanel renders full human_context.md content, memory entries with body/layer/source_refs, recall route metadata, recall memories with mechanical_reason, and recall feedback facts with event_kind and factual_text. cargo check passes, JS syntax check passes."
+      },
+      "notes": "Shows content not just presence. Still does not allow editing from UI. Memory DB is opened on each state emit — not yet rate-limited. Only shows up to 8 recent memories."
+    },
+    {
+      "id": "PHASE2-UNIFIED-MODEL-CONFIG",
+      "title": "统一模型配置 — 默认所有链路使用用户配置模型",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Removed hidden fallback-to-first-available-model behavior in model_client. Consolidation now defaults to config.model_name when consolidation_model_name is unset. Main loop no longer silently degrades to a hidden fallback model after repeated failures. cargo check passes; JS syntax check passes."
+      },
+      "notes": "This unifies default behavior around the user-configured model. The optional consolidation_model_name field still exists for explicit override/backward compatibility and has not yet been removed from config/UI."
+    },
+    {
+      "id": "PHASE2-NOTIFICATION-ROUTE-CLEANUP",
+      "title": "通知主路线收口 — native dialog 与 toast 不再双轨混乱",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Native dialog route now registers pending notification token/state without also sending a toast. This keeps protocol/token state aligned while avoiding dual-route confirmation confusion. cargo check passes; JS syntax check passes."
+      },
+      "notes": "This is a minimal state-route cleanup, not a full notification UX redesign. Result notifications remain toast-only."
+    },
+    {
+      "id": "PHASE2-HUMAN-CONTEXT-CHAIN-CLEANUP",
+      "title": "human_context.md 链路清理 — 移除死路径并统一 hot context path",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Removed unused dead-path file human_memory.rs, which referenced a nonexistent context_files module and was never compiled into the app. memory_compaction.rs now directly reuses memory_consolidation::hot_context_path() instead of an extra local wrapper. cargo check passes."
+      },
+      "notes": "This is a minimal cleanup, not the full memory-chain redesign. human_context.md remains free-form content, but direct manual editing via set_hot_context has now been removed from the UI/Tauri invoke surface; free-form updates now flow through proposal apply, while deeper consolidation/compaction/storage redesign is still pending."
+    },
+    {
+      "id": "PHASE1-OBSERVATION-METRICS-CLEANUP",
+      "title": "观察指标清洗 — 隐藏不可靠的 5 秒伪统计",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Removed unreliable 5-second pseudo-metrics from model-facing prompt context and user-facing StatusPanel rendering. process_context_facts now only surfaces stay_duration_seconds and switches_last_minute; the UI no longer renders 五秒内快速切换 or 五秒内变化. cargo check passes; JS syntax check passes."
+      },
+      "notes": "This is a surface cleanup, not a backend metric redesign. window_monitor.rs still computes rapid_switch_intervals_under_5s and foreground_changed_within_5s internally, and the remaining metrics are still mechanically approximate."
+    },
+    {
+      "id": "PHASE2-MEMORY-CHAIN-FIRST-SLICE",
+      "title": "记忆压缩链路第一刀 — draft hot guide 候选不再直接回流进运行时 prompt",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio prompt_context && cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "prompt_context runtime recall admission now excludes agent memories in the hot_context_proposal layer, so draft hot-guide candidates are no longer re-injected as stable recalled memory. Added a regression test and restored the test helper wrapper used by prompt_context tests. cargo test prompt_context passes and cargo check passes."
+      },
+      "notes": "This is the first minimal slice of 功能 6, not the full memory-chain redesign. hot_context_proposal still exists in the same memory table and remains visible in debug/inspector flows; compaction still sees it as an active memory source."
+    },
+    {
+      "id": "PHASE2-MEMORY-CHAIN-BOUNDARY-CLOSURE",
+      "title": "记忆压缩链路主边界收口 — proposal 不再混入 consolidation / compaction / inspector / apply 路径",
+      "type": "traditional_software",
+      "status": "code_verified",
+      "verification_script": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio memory_consolidation && cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio memory_compaction && cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio prompt_context && cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/MemoryInspector.js && node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/StatusPanel.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Added shared memory-layer rules, excluded hot_context_proposal from consolidation related-memory recall and runtime compaction sources, split inspector/debug surfaces into stable memories vs hot-context proposals, introduced an explicit apply_hot_context_proposal backend route, closed the apply lifecycle by archiving applied proposals and recording acceptance evidence, and then removed direct set_hot_context editing from the UI/Tauri invoke surface. Rust tests and cargo check pass; MemoryInspector.js syntax check passes."
+      },
+      "notes": "This closes the main proposal leakage paths for 功能 6 and keeps proposal application as the explicit free-form stable-guide lifecycle event instead of a plain file write. direct manual editing of human_context.md via set_hot_context has been removed from the UI/Tauri invoke surface, but hot_context_proposal still shares the same underlying memory table and the deeper fact/candidate/hot-guide storage redesign is still not complete."
+    },
+    {
       "id": "RP-CL7",
       "title": "Recovery-to-Decision Loop - failure classification feeds decision queue",
       "type": "traditional_software",

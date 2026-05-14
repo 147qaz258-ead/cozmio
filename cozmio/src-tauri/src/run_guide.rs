@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Structured run guide persisted as JSON.
-/// Replaces the free-form human_context.md for goal/interruption tracking.
+/// Coexists with human_context.md: this file carries structured goal/interruption state,
+/// while human_context.md remains the free-form stable preference / guide channel.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RunGuide {
     pub current_goal: Option<GoalDeclaration>,

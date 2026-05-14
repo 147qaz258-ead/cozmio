@@ -1,0 +1,74 @@
+{
+  "timestamp": "2026-05-13T03:05:19",
+  "verification_method": "cargo test --test real_behavior (through project modules)",
+  "elapsed_seconds": 2.0,
+  "summary": {
+    "pass": 10,
+    "fail": 0,
+    "skip": 0,
+    "total": 10
+  },
+  "results": [
+    {
+      "status": "pass",
+      "module": "memory",
+      "test": "vector_store_ranking_correctness",
+      "message": "Test vector_store_ranking_correctness: ok"
+    },
+    {
+      "status": "pass",
+      "module": "static",
+      "test": "prompt_does_not_hardcode_semantic_conclusions",
+      "message": "Test prompt_does_not_hardcode_semantic_conclusions: ok"
+    },
+    {
+      "status": "pass",
+      "module": "model",
+      "test": "model_parse_intervention_result",
+      "message": "Test model_parse_intervention_result: ok"
+    },
+    {
+      "status": "pass",
+      "module": "model",
+      "test": "model_discover_first_model",
+      "message": "Test model_discover_first_model: ok"
+    },
+    {
+      "status": "pass",
+      "module": "model",
+      "test": "model_call_through_project_module",
+      "message": "Test model_call_through_project_module: ok"
+    },
+    {
+      "status": "pass",
+      "module": "memory",
+      "test": "memory_experience_source_roundtrip",
+      "message": "Test memory_experience_source_roundtrip: ok"
+    },
+    {
+      "status": "pass",
+      "module": "memory",
+      "test": "memory_write_and_text_recall",
+      "message": "Test memory_write_and_text_recall: ok"
+    },
+    {
+      "status": "pass",
+      "module": "memory",
+      "test": "memory_supersede_creates_new_version",
+      "message": "Test memory_supersede_creates_new_version: ok"
+    },
+    {
+      "status": "pass",
+      "module": "consolidate",
+      "test": "consolidation_model_reachable",
+      "message": "Test consolidation_model_reachable: ok"
+    },
+    {
+      "status": "pass",
+      "module": "memory",
+      "test": "memory_embedding_and_vector_recall",
+      "message": "Test memory_embedding_and_vector_recall: ok"
+    }
+  ],
+  "failures": []
+}

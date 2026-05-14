@@ -5,9 +5,11 @@ use crate::logging::{
     ActionLogger, ActionRecord, FactualActionRecord, FactualEventType, SystemRoute,
 };
 use crate::model_client::ModelClient;
-use crate::prompt_context::build_popup_context;
+use crate::prompt_context::build_popup_context_debug;
 use crate::tray::TrayState;
-use crate::ui_state::{JudgmentInfo, PendingConfirmationInfo, WindowInfo};
+use crate::ui_state::{
+    JudgmentInfo, PendingConfirmationInfo, PromptDebugChannel, PromptDebugInfo, WindowInfo,
+};
 use crate::updater::{load_update_state, save_update_state, UpdateChecker, UpdateState};
 use crate::window_monitor::WindowMonitor;
 use std::collections::VecDeque;
@@ -16,54 +18,42 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Tracks model health for automatic degradation
+/// Tracks model health — logs consecutive errors but does NOT silently switch models.
 struct ModelHealth {
     consecutive_errors: u32,
-    degraded: bool,
-    original_model: String,
-    fallback_model: String,
+    model_name: String,
 }
 
 impl ModelHealth {
-    fn new(original_model: String) -> Self {
+    fn new(model_name: String) -> Self {
         ModelHealth {
             consecutive_errors: 0,
-            degraded: false,
-            original_model,
-            fallback_model: "qwen2.5:0.5b".to_string(),
+            model_name,
         }
     }
 
     fn record_success(&mut self) {
-        if self.degraded && self.consecutive_errors > 0 {
-            // Switch back to original model
+        if self.consecutive_errors > 0 {
             log::info!(
-                "[MODEL_HEALTH] Model recovered, switching back to {}",
-                self.original_model
+                "[MODEL_HEALTH] Model recovered after {} errors, staying on {}",
+                self.consecutive_errors,
+                self.model_name
             );
-            self.degraded = false;
         }
         self.consecutive_errors = 0;
     }
 
     fn record_error(&mut self) {
         self.consecutive_errors += 1;
-        if self.consecutive_errors >= 3 && !self.degraded {
-            log::warn!(
-                "[MODEL_HEALTH] {} consecutive errors, switching to fallback {}",
-                self.consecutive_errors,
-                self.fallback_model
-            );
-            self.degraded = true;
-        }
+        log::warn!(
+            "[MODEL_HEALTH] {} consecutive errors on model {} — not degrading; user must change model in settings",
+            self.consecutive_errors,
+            self.model_name
+        );
     }
 
     fn current_model(&self) -> &str {
-        if self.degraded {
-            &self.fallback_model
-        } else {
-            &self.original_model
-        }
+        &self.model_name
     }
 }
 
@@ -163,7 +153,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         let active_config = commands::current_config_snapshot(state.inner());
 
         // Reset model health if user changed the model in settings
-        if active_config.model_name != model_health.original_model {
+        if active_config.model_name != model_health.model_name {
             model_health = ModelHealth::new(active_config.model_name.clone());
         }
 
@@ -347,6 +337,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 None,
             );
             if active_config.request_use_native_dialog {
+                crate::notification_manager::register_pending_notification(&notification_pending);
                 crate::notification_manager::show_confirmation_dialog(
                     app_handle.clone(),
                     &notification_pending,
@@ -455,12 +446,13 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         );
 
         // Step 6: Build compact local context and call model - returns raw output without parsing
-        let popup_context = build_popup_context(
+        let popup_debug = build_popup_context_debug(
             &logger,
             &snapshot.window_info.title,
             &snapshot.window_info.process_name,
             &process_context,
         );
+        let popup_context = popup_debug.final_context.clone();
         let popup_context_preview: String = popup_context.chars().take(240).collect();
         log::debug!(
             "Popup context built ({} chars): {}",
@@ -541,6 +533,23 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 .last()
                 .map(|(i, c)| i + c.len_utf8())
                 .unwrap_or(0)]
+        );
+        commands::store_prompt_debug(
+            &app_handle,
+            Some(PromptDebugInfo {
+                request_source: "main_loop".to_string(),
+                model_name: raw_output.model_name.clone(),
+                prompt_text: raw_output.prompt_text.clone(),
+                popup_context: popup_context.clone(),
+                channels: popup_debug
+                    .channels
+                    .iter()
+                    .map(|(channel, content)| PromptDebugChannel {
+                        channel: channel.clone(),
+                        content: content.clone(),
+                    })
+                    .collect(),
+            }),
         );
         // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.
         let window_title = snapshot.window_info.title.clone();
@@ -1168,17 +1177,17 @@ fn user_facing_error_text(error_kind: &str, message: &str) -> String {
     }
 }
 
+
 fn model_output_for_workbench(raw_text: &str, confirmation_message: Option<&str>) -> String {
     let mut display_text = strip_cozmio_tool_call_blocks(raw_text).trim().to_string();
     if display_text.is_empty() {
-        display_text = "看到什么：模型没有返回可显示的观察。\n可能能帮什么：暂无可展示建议。\n为什么现在不行动：没有可展示的普通观察文本。".to_string();
+        display_text = "模型未返回观察。".to_string();
     }
 
     if let Some(message) = confirmation_message {
-        if !contains_section(&display_text, "如果要行动，需要用户确认什么") {
-            display_text.push_str("\n如果要行动，需要用户确认什么：");
-            display_text.push_str(message.trim());
-        }
+        display_text.push_str("
+需要用户确认：");
+        display_text.push_str(message.trim());
     }
 
     display_text

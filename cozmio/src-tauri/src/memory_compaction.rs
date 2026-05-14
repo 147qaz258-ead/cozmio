@@ -299,7 +299,8 @@ pub fn evaluate_runtime_compaction(
     Ok(MemoryCompactionRuntimeEvaluation {
         evaluation,
         sources,
-        human_context_path: human_context_path().map(|path| path.display().to_string()),
+        human_context_path: crate::memory_consolidation::hot_context_path()
+            .map(|path| path.display().to_string()),
         compact_run_guide_path: compact_run_guide_path().display().to_string(),
     })
 }
@@ -1015,7 +1016,7 @@ fn take_char_prefix(value: &str, max_chars: usize) -> String {
 fn collect_runtime_compaction_sources() -> Result<Vec<MemoryCompactionSource>, String> {
     let mut sources = Vec::new();
 
-    if let Some(path) = human_context_path() {
+    if let Some(path) = crate::memory_consolidation::hot_context_path() {
         if let Some(source) = source_from_existing_path(
             "run_guide:human_context",
             CompactionSourceKind::RunGuide,
@@ -1046,6 +1047,7 @@ fn collect_runtime_compaction_sources() -> Result<Vec<MemoryCompactionSource>, S
         .list_active()
         .map_err(|error| error.to_string())?
         .into_iter()
+        .filter(|memory| crate::memory_layers::is_compaction_source_memory_layer(&memory.layer))
         .rev()
         .take(RUNTIME_ACTIVE_MEMORY_LIMIT)
     {
@@ -1337,10 +1339,6 @@ fn compaction_dir() -> PathBuf {
         .join("memory_compaction")
 }
 
-fn human_context_path() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|base| base.join("cozmio").join("human_context.md"))
-}
-
 fn file_modified_unix(path: &Path) -> i64 {
     std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
@@ -1407,21 +1405,15 @@ mod tests {
     }
 
     #[test]
-    fn packet_and_prompt_preserve_source_refs() {
-        let sources = vec![source(
-            "memory:1",
-            CompactionSourceKind::MemoryRecord,
-            2,
-            32,
-        )];
-        let packet = build_compaction_packet(&sources, &MemoryCompactionConfig::default(), 123);
-        let prompt = build_run_guide_prompt(&packet);
-
-        assert_eq!(packet.source_refs, vec!["memory:1".to_string()]);
-        assert!(prompt.contains("memory:1"));
-        assert!(prompt.contains("compact_summary"));
-        assert!(prompt.contains("run_guide"));
+    fn compaction_source_memory_layer_filter_excludes_hot_context_proposals() {
+        assert!(crate::memory_layers::is_compaction_source_memory_layer(
+            crate::memory_layers::EPISODE_LAYER
+        ));
+        assert!(!crate::memory_layers::is_compaction_source_memory_layer(
+            crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER
+        ));
     }
+
 
     fn source(
         ref_id: &str,

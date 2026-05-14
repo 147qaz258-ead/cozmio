@@ -97,12 +97,18 @@ struct MemoryAdmission {
     body: String,
 }
 
-pub fn build_popup_context(
+#[derive(Debug, Clone)]
+pub struct PopupContextDebug {
+    pub final_context: String,
+    pub channels: Vec<(String, String)>,
+}
+
+pub fn build_popup_context_debug(
     logger: &ActionLogger,
     window_title: &str,
     process_name: &str,
     process_context: &ProcessContext,
-) -> String {
+) -> PopupContextDebug {
     let recent = logger
         .get_recent_tail(MAX_RECENT_RECORDS, ACTION_LOG_TAIL_BYTES)
         .unwrap_or_else(|error| {
@@ -128,7 +134,7 @@ pub fn build_popup_context(
         }
     };
 
-    build_popup_context_with_recent_and_store(
+    build_popup_context_debug_with_recent_and_store(
         &recent,
         window_title,
         process_name,
@@ -139,6 +145,16 @@ pub fn build_popup_context(
         store.as_ref(),
         embedding_provider.as_deref(),
     )
+}
+
+
+pub fn build_popup_context(
+    logger: &ActionLogger,
+    window_title: &str,
+    process_name: &str,
+    process_context: &ProcessContext,
+) -> String {
+    build_popup_context_debug(logger, window_title, process_name, process_context).final_context
 }
 
 fn build_popup_context_with_recent_and_store(
@@ -152,6 +168,31 @@ fn build_popup_context_with_recent_and_store(
     store: Option<&AgentMemoryStore<'_>>,
     embedding_provider: Option<&dyn EmbeddingProvider>,
 ) -> String {
+    build_popup_context_debug_with_recent_and_store(
+        recent,
+        window_title,
+        process_name,
+        process_context,
+        hot_context,
+        compact_run_guide,
+        run_guide,
+        store,
+        embedding_provider,
+    )
+    .final_context
+}
+
+fn build_popup_context_debug_with_recent_and_store(
+    recent: &[ActionRecord],
+    window_title: &str,
+    process_name: &str,
+    process_context: &ProcessContext,
+    hot_context: &str,
+    compact_run_guide: Option<&str>,
+    run_guide: &crate::run_guide::RunGuide,
+    store: Option<&AgentMemoryStore<'_>>,
+    embedding_provider: Option<&dyn EmbeddingProvider>,
+) -> PopupContextDebug {
     let memory_query = build_memory_query(window_title, process_name, recent);
     let admission = build_recall_admission(
         &memory_query,
@@ -161,18 +202,16 @@ fn build_popup_context_with_recent_and_store(
         embedding_provider,
     );
 
-    let mut protected_lines = Vec::new();
+    let current_screen_block = vec![
+        format_process_context(process_context),
+        format!(
+            "窗口标题: {}\n进程名: {}",
+            clip(window_title, 120),
+            clip(process_name, 80)
+        ),
+    ]
+    .join("\n");
 
-    // 【当前屏幕】 section
-    protected_lines.push("【当前屏幕】".to_string());
-    protected_lines.push(format_process_context(process_context));
-    protected_lines.push(format!(
-        "窗口标题: {}\n进程名: {}",
-        clip(window_title, 120),
-        clip(process_name, 80)
-    ));
-
-    // 【长期记忆】 section
     let mut memory_section = Vec::new();
     if let Some(channel) = format_hot_stable_context_channel(&admission.hot_context) {
         memory_section.push(channel);
@@ -183,15 +222,26 @@ fn build_popup_context_with_recent_and_store(
     if let Some(channel) = format_run_guide_channel(run_guide) {
         memory_section.push(channel);
     }
-    if !memory_section.is_empty() {
+    let long_term_memory_block = memory_section.join("\n");
+    let recall_memory_block = format_recall_admission_block(&admission).unwrap_or_default();
+
+    let mut protected_lines = Vec::new();
+    let mut channels = Vec::new();
+
+    protected_lines.push("【当前屏幕】".to_string());
+    protected_lines.push(current_screen_block.clone());
+    channels.push(("current_screen".to_string(), current_screen_block));
+
+    if !long_term_memory_block.trim().is_empty() {
         protected_lines.push("【长期记忆】".to_string());
-        protected_lines.extend(memory_section);
+        protected_lines.push(long_term_memory_block.clone());
+        channels.push(("long_term_memory".to_string(), long_term_memory_block));
     }
 
-    // 【记忆召回】 section
-    if let Some(block) = format_recall_admission_block(&admission) {
+    if !recall_memory_block.trim().is_empty() {
         protected_lines.push("【记忆召回】".to_string());
-        protected_lines.push(block);
+        protected_lines.push(recall_memory_block.clone());
+        channels.push(("recall_memory".to_string(), recall_memory_block));
     }
 
     let mut context = clip(&protected_lines.join("\n"), MAX_CONTEXT_CHARS);
@@ -199,24 +249,25 @@ fn build_popup_context_with_recent_and_store(
         .saturating_sub(context.chars().count())
         .saturating_sub(1);
 
-    // 【系统日志】 section
     if let Some(tail) = format_action_log_tail(recent, remaining_chars) {
         context.push_str("\n\n【系统日志】\n");
         context.push_str(&tail);
+        channels.push(("system_log".to_string(), tail));
     }
 
     append_memory_suggestion_instruction(&mut context);
 
-    clip(&context, MAX_CONTEXT_CHARS)
+    PopupContextDebug {
+        final_context: clip(&context, MAX_CONTEXT_CHARS),
+        channels,
+    }
 }
 
 fn format_process_context(context: &ProcessContext) -> String {
     format!(
-        "process_context_facts: stay_duration_seconds={}, switches_last_minute={}, rapid_switch_intervals_under_5s={}, foreground_changed_within_5s={}",
+        "process_context_facts: stay_duration_seconds={}, switches_last_minute={}",
         context.stay_duration_seconds,
-        context.switches_in_last_minute,
-        context.rapid_switch_intervals_under_5s,
-        context.foreground_changed_within_5s
+        context.switches_in_last_minute
     )
 }
 
@@ -454,6 +505,9 @@ fn memory_admission(
     recall: HybridRecallResult,
 ) -> Option<MemoryAdmission> {
     let memory = recall.memory;
+    if memory.layer == "hot_context_proposal" {
+        return None;
+    }
     let memory_id = memory.id.unwrap_or_default();
     let refreshed_last_used_at = if memory_id > 0 {
         if let Err(error) = store.mark_used(memory_id) {
@@ -832,11 +886,10 @@ fn format_source_refs(source_refs: &[String]) -> String {
 }
 
 fn load_hot_stable_context() -> String {
-    let Some(base) = dirs::data_local_dir() else {
-        return String::new();
-    };
-    let path = base.join("cozmio").join("human_context.md");
-    std::fs::read_to_string(path).unwrap_or_default()
+    crate::memory_consolidation::hot_context_path()
+        .map(std::fs::read_to_string)
+        .and_then(Result::ok)
+        .unwrap_or_default()
 }
 
 fn load_compact_run_guide() -> Option<String> {
@@ -1292,6 +1345,56 @@ mod tests {
         assert!(after.contains("trace:trace-live-proof-1"));
         assert!(after.contains("不要建议启动执行端"));
         assert_eq!(store.get(memory_id).unwrap().unwrap().used_count, 1);
+    }
+
+    #[test]
+    fn hot_context_proposal_is_excluded_from_runtime_recall_admission() {
+        let db = test_memory_db("exclude_hot_context_proposal");
+        let store = AgentMemoryStore::new(&db);
+        let provider = StaticProvider {
+            vector: vec![1.0, 0.0, 0.0],
+        };
+        let process_context = ProcessContext {
+            stay_duration_seconds: 8,
+            switches_in_last_minute: 0,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+
+        let memory_id = store
+            .remember_memory(MemoryWrite {
+                body: String::from(
+                    "Draft hot guide proposal. 当用户打开 public/images 时建议切换到执行端。",
+                ),
+                layer: String::from("hot_context_proposal"),
+                lifecycle: String::from("active"),
+                source_refs: vec![String::from("experience:trace-hot-proposal-1")],
+                supersedes_id: None,
+                producer: String::from("test-consolidator"),
+                expires_at: None,
+            })
+            .unwrap();
+        store
+            .set_memory_embedding(memory_id, &[1.0, 0.0, 0.0], provider.model_name())
+            .unwrap();
+
+        let context = build_popup_context_with_recent_and_store(
+            &[],
+            "public/images 打不开",
+            "explorer.exe",
+            &process_context,
+            "",
+            None,
+            &crate::run_guide::RunGuide::default(),
+            Some(&store),
+            Some(&provider),
+        );
+
+        assert!(context.contains("memory_recall_facts"));
+        assert!(context.contains("result_count=1"));
+        assert!(!context.contains(&format!("memory_id={memory_id}")));
+        assert!(!context.contains("hot_context_proposal"));
+        assert!(!context.contains("Draft hot guide proposal"));
     }
 
     #[test]

@@ -6,6 +6,8 @@ pub struct StateUpdate {
     pub tray_state: String,
     pub current_window: Option<WindowInfo>,
     pub last_judgment: Option<JudgmentInfo>,
+    pub prompt_debug: Option<PromptDebugInfo>,
+    pub memory_debug: Option<MemoryDebugInfo>,
     pub pending_confirmation: Option<PendingConfirmationInfo>,
     pub current_task: Option<CurrentTaskInfo>,
     pub relay_execution: Option<RelayExecutionInfo>,
@@ -36,6 +38,61 @@ pub struct JudgmentInfo {
     pub grounds: String,
     pub system_action: String,
     pub process_context: Option<crate::window_monitor::ProcessContext>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptDebugChannel {
+    pub channel: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptDebugInfo {
+    pub request_source: String,
+    pub model_name: String,
+    pub prompt_text: String,
+    pub popup_context: String,
+    pub channels: Vec<PromptDebugChannel>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryContentItem {
+    pub id: String,
+    pub layer: String,
+    pub updated_at: i64,
+    pub body: String,
+    pub source_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallMemoryItem {
+    pub memory_id: String,
+    pub layer: String,
+    pub body: String,
+    pub source_refs: Vec<String>,
+    pub mechanical_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallFeedbackItem {
+    pub source_ref: String,
+    pub event_kind: String,
+    pub factual_text: String,
+    pub mechanical_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryDebugInfo {
+    pub hot_context: String,
+    pub recent_memories: Vec<MemoryContentItem>,
+    pub hot_context_proposals: Vec<MemoryContentItem>,
+    pub recall_route: Option<String>,
+    pub recall_surface: Option<String>,
+    pub recall_window_title: Option<String>,
+    pub recall_process_name: Option<String>,
+    pub recall_hot_context_text: Option<String>,
+    pub recall_feedback_facts: Vec<RecallFeedbackItem>,
+    pub recall_memories: Vec<RecallMemoryItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

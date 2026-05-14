@@ -22,6 +22,7 @@ mod main_loop;
 mod memory_commands;
 mod memory_compaction;
 mod memory_consolidation;
+mod memory_layers;
 mod mini_window;
 mod model_client;
 mod notification_manager;
@@ -202,11 +203,11 @@ mod cozmio {
         update_task_thread,
     };
     use memory_consolidation::{
-        apply_memory_operation, build_memory_consolidation_prompt, build_replay_comparison_report,
+        apply_hot_context_proposal, apply_memory_operation, build_memory_consolidation_prompt, build_replay_comparison_report,
         get_hot_context, get_memory_inspector_snapshot, get_privacy_routing_status,
         get_procedure_recall_stats, increment_procedure_use_count, list_agent_memories,
         prepare_memory_consolidation, reject_agent_memory, replay_traces,
-        run_manual_memory_consolidation, set_hot_context,
+        run_manual_memory_consolidation,
     };
     use shadow_mode::{
         accept_shadow_proposal_command, convert_shadow_proposal_to_session,
@@ -311,7 +312,7 @@ mod cozmio {
                 replay_traces,
                 build_replay_comparison_report,
                 get_hot_context,
-                set_hot_context,
+                apply_hot_context_proposal,
                 get_procedure_recall_stats,
                 increment_procedure_use_count,
                 mini_action,

@@ -1,0 +1,28 @@
+# Eval Case Template
+
+case_id: "<unique_case_id>"
+scenario: "<scenario_name>"
+user_task: "<what_the_user_is_trying_to_achieve>"
+agent_behavior_under_test: "<description_of_agent_behavior_being_evaluated>"
+variable_under_test: "<the_specific_variable_being_changed>"
+baseline: "<baseline_behavior_description>"
+variant: "<variant_behavior_with_change>"
+input_refs:
+  - "<reference_to_input_data_or_scenario_definition>"
+expected_improvement:
+  metric: "<which_metric_should_improve>"
+  description: "<what_improvement_looks_like>"
+risk_to_watch:
+  - "<potential_negative_effects_or_edge_cases>"
+metrics:
+  - task_relevance
+  - evidence_grounding
+  - actionability
+  - interruption_cost
+  - hallucination_risk
+  - stability
+run_requirements:
+  environment: "<dev|prod|test>"
+  trace_required: true|false
+  baseline_needed: true|false
+  min_runs: <number>

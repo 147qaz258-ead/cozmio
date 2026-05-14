@@ -138,7 +138,10 @@ function buildPanelSignature(state) {
         updatePendingVersion: state.updatePendingVersion || '',
         inferenceSource: state.inferenceSource || '',
         runGuideGoal: state.runGuide?.current_goal?.body || '',
-        runGuideTolerance: state.runGuide?.interruption_preference?.tolerance || ''
+        runGuideTolerance: state.runGuide?.interruption_preference?.tolerance || '',
+        memoryHotContextLen: (state.memoryDebug?.hot_context || '').length,
+        memoryCount: (state.memoryDebug?.recent_memories || []).length,
+        proposalCount: (state.memoryDebug?.hot_context_proposals || []).length
     });
 }
 
@@ -223,6 +226,8 @@ function renderPanel(state) {
             </div>
             ${renderResult(state.relayExecution)}
         </div>
+
+        ${renderMemoryDebug(state.memoryDebug)}
     `;
 }
 
@@ -466,14 +471,15 @@ function renderLastJudgment(lastJudgment, windowInfo) {
     const statusLabel = lastJudgment.status_label || lastJudgment.statusLabel || '-';
     const systemAction = lastJudgment.system_action || lastJudgment.systemAction || '-';
     const pc = lastJudgment.process_context;
-    const sections = parseObservationSections(modelText, systemAction);
+    const promptDebug = windowInfo?.promptDebug || null;
+    const promptChannels = Array.isArray(promptDebug?.channels) ? promptDebug.channels : [];
 
     return `
         <div class="monitor-stack model-observation-block">
-            ${renderObservationSection('看到什么', sections.observation)}
-            ${renderObservationSection('可能能帮什么', sections.candidateHelp)}
-            ${renderObservationSection('为什么现在不行动', sections.abstainReason)}
-            ${renderObservationSection('如果要行动，需要用户确认什么', sections.actionRequest)}
+            <div class="monitor-cell">
+                <div class="monitor-label">模型观察</div>
+                <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(modelText)}</div>
+            </div>
         </div>
         <div class="monitor-grid">
             <div class="monitor-cell">
@@ -493,16 +499,42 @@ function renderLastJudgment(lastJudgment, windowInfo) {
                 <div class="monitor-label">每分钟切换</div>
                 <div class="monitor-value">${escapeHtml(pc.switches_in_last_minute)}</div>
             </div>
-            <div class="monitor-cell">
-                <div class="monitor-label">五秒内快速切换</div>
-                <div class="monitor-value">${escapeHtml(pc.rapid_switch_intervals_under_5s ?? 0)}</div>
-            </div>
-            <div class="monitor-cell">
-                <div class="monitor-label">五秒内变化</div>
-                <div class="monitor-value">${pc.foreground_changed_within_5s ? '是' : '否'}</div>
-            </div>
             ` : ''}
         </div>
+        <details class="raw-detail">
+            <summary>Prompt 调试</summary>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">请求来源</div>
+                    <div class="monitor-value">${escapeHtml(promptDebug?.request_source || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">实际模型</div>
+                    <div class="monitor-value">${escapeHtml(promptDebug?.model_name || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">上下文原文</div>
+                    <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(promptDebug?.popup_context || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">最终 Prompt</div>
+                    <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(promptDebug?.prompt_text || '-')}</div>
+                </div>
+            </div>
+        </details>
+        <details class="raw-detail">
+            <summary>Prompt 来源分块</summary>
+            <div class="monitor-grid">
+                ${promptChannels.length
+                    ? promptChannels.map((item) => `
+                        <div class="monitor-cell">
+                            <div class="monitor-label">${escapeHtml(item.channel || '-')}</div>
+                            <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(item.content || '-')}</div>
+                        </div>
+                    `).join('')
+                    : '<div class="monitor-cell"><div class="monitor-value">-</div></div>'}
+            </div>
+        </details>
         <details class="raw-detail">
             <summary>事实与调试标记</summary>
             <div class="monitor-grid">
@@ -522,74 +554,6 @@ function renderLastJudgment(lastJudgment, windowInfo) {
 function modelOutputTag(lastJudgment) {
     if (!lastJudgment) return '-';
     return lastJudgment.status_label || lastJudgment.statusLabel || '已记录观察';
-}
-
-function renderObservationSection(label, value) {
-    return `
-        <div class="monitor-cell">
-            <div class="monitor-label">${escapeHtml(label)}</div>
-            <div class="monitor-value monitor-break">${escapeHtml(value || '-')}</div>
-        </div>
-    `;
-}
-
-function parseObservationSections(text, systemAction) {
-    const labels = [
-        ['observation', '看到什么'],
-        ['candidateHelp', '可能能帮什么'],
-        ['abstainReason', '为什么现在不行动'],
-        ['actionRequest', '如果要行动，需要用户确认什么']
-    ];
-    const sections = {
-        observation: '',
-        candidateHelp: '',
-        abstainReason: '',
-        actionRequest: ''
-    };
-    let currentKey = null;
-    const fallbackLines = [];
-
-    String(text || '').split(/\r?\n/).forEach((line) => {
-        const trimmed = line.trim();
-        const matched = labels.find(([, label]) => (
-            trimmed.startsWith(`${label}：`) || trimmed.startsWith(`${label}:`)
-        ));
-
-        if (matched) {
-            currentKey = matched[0];
-            const label = matched[1];
-            sections[currentKey] = trimmed
-                .slice(label.length)
-                .replace(/^[：:]\s*/, '')
-                .trim();
-            return;
-        }
-
-        if (currentKey) {
-            sections[currentKey] = [sections[currentKey], trimmed]
-                .filter(Boolean)
-                .join('\n');
-        } else if (trimmed) {
-            fallbackLines.push(trimmed);
-        }
-    });
-
-    if (!sections.observation) {
-        sections.observation = fallbackLines.join('\n') || '暂无可显示观察';
-    }
-    if (!sections.candidateHelp) {
-        sections.candidateHelp = '暂无明确可帮助动作';
-    }
-    if (!sections.abstainReason) {
-        sections.abstainReason = systemAction === 'awaiting-confirmation'
-            ? '已请求用户确认'
-            : '观察已记录，未请求确认';
-    }
-    if (!sections.actionRequest) {
-        sections.actionRequest = '暂无需要确认的动作';
-    }
-
-    return sections;
 }
 
 function renderRunGuide(runGuide) {
@@ -687,6 +651,115 @@ function shortId(value) {
     return `${value.slice(0, 6)}...${value.slice(-4)}`;
 }
 
+function renderMemoryDebug(memoryDebug) {
+    if (!memoryDebug) return '';
+
+    const hotContext = memoryDebug.hot_context || '';
+    const memories = Array.isArray(memoryDebug.recent_memories) ? memoryDebug.recent_memories : [];
+    const proposals = Array.isArray(memoryDebug.hot_context_proposals) ? memoryDebug.hot_context_proposals : [];
+    const recallMemories = Array.isArray(memoryDebug.recall_memories) ? memoryDebug.recall_memories : [];
+    const feedbackFacts = Array.isArray(memoryDebug.recall_feedback_facts) ? memoryDebug.recall_feedback_facts : [];
+
+    return `
+        <div class="module-card">
+            <div class="module-header">
+                <span class="module-name">长期记忆</span>
+                <span class="module-tag">${memories.length} 稳定 / ${proposals.length} 提案</span>
+            </div>
+            <details class="raw-detail" ${hotContext ? 'open' : ''}>
+                <summary>human_context.md 当前内容</summary>
+                <div class="monitor-grid">
+                    <div class="monitor-cell">
+                        <div class="monitor-label">文件内容</div>
+                        <div class="monitor-value monitor-break" style="white-space:pre-wrap">${hotContext ? escapeHtml(hotContext) : '(空)'}</div>
+                    </div>
+                </div>
+            </details>
+            <details class="raw-detail">
+                <summary>稳定记忆 (${memories.length})</summary>
+                ${memories.length
+                    ? memories.map((item) => `
+                        <div class="monitor-cell" style="margin-bottom:8px">
+                            <div class="monitor-label">#${escapeHtml(item.id || '-')} · ${escapeHtml(item.layer || '-')} · ${formatTimestamp(item.updated_at)}</div>
+                            <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(item.body || '-')}</div>
+                            ${Array.isArray(item.source_refs) && item.source_refs.length
+                                ? `<div class="monitor-label" style="margin-top:2px">source_refs: ${item.source_refs.map(escapeHtml).join(', ')}</div>`
+                                : ''}
+                        </div>
+                    `).join('')
+                    : '<div class="monitor-cell"><div class="monitor-value">(无记忆)</div></div>'}
+            </details>
+            <details class="raw-detail">
+                <summary>热上下文提案 (${proposals.length})</summary>
+                ${proposals.length
+                    ? proposals.map((item) => `
+                        <div class="monitor-cell" style="margin-bottom:8px">
+                            <div class="monitor-label">#${escapeHtml(item.id || '-')} · ${escapeHtml(item.layer || '-')} · ${formatTimestamp(item.updated_at)}</div>
+                            <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(item.body || '-')}</div>
+                            ${Array.isArray(item.source_refs) && item.source_refs.length
+                                ? `<div class="monitor-label" style="margin-top:2px">source_refs: ${item.source_refs.map(escapeHtml).join(', ')}</div>`
+                                : ''}
+                        </div>
+                    `).join('')
+                    : '<div class="monitor-cell"><div class="monitor-value">(无提案)</div></div>'}
+            </details>
+            ${memoryDebug.recall_route ? `
+            <details class="raw-detail">
+                <summary>最近召回路由</summary>
+                <div class="monitor-grid">
+                    <div class="monitor-cell">
+                        <div class="monitor-label">route</div>
+                        <div class="monitor-value">${escapeHtml(memoryDebug.recall_route || '-')}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">surface</div>
+                        <div class="monitor-value">${escapeHtml(memoryDebug.recall_surface || '-')}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">窗口</div>
+                        <div class="monitor-value">${escapeHtml(memoryDebug.recall_window_title || '-')}</div>
+                    </div>
+                    <div class="monitor-cell">
+                        <div class="monitor-label">进程</div>
+                        <div class="monitor-value">${escapeHtml(memoryDebug.recall_process_name || '-')}</div>
+                    </div>
+                </div>
+                ${memoryDebug.recall_hot_context_text ? `
+                <div class="monitor-cell" style="margin-top:6px">
+                    <div class="monitor-label">hot_context 召回信息</div>
+                    <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(memoryDebug.recall_hot_context_text)}</div>
+                </div>
+                ` : ''}
+            </details>
+            ` : ''}
+            ${recallMemories.length ? `
+            <details class="raw-detail">
+                <summary>召回的记忆 (${recallMemories.length})</summary>
+                ${recallMemories.map((item) => `
+                    <div class="monitor-cell" style="margin-bottom:6px">
+                        <div class="monitor-label">#${escapeHtml(item.memory_id || '-')} · ${escapeHtml(item.layer || '-')}</div>
+                        <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(item.body || '-')}</div>
+                        <div class="monitor-label" style="margin-top:2px">mechanical_reason: ${escapeHtml(item.mechanical_reason || '-')}</div>
+                    </div>
+                `).join('')}
+            </details>
+            ` : ''}
+            ${feedbackFacts.length ? `
+            <details class="raw-detail">
+                <summary>召回反馈事实 (${feedbackFacts.length})</summary>
+                ${feedbackFacts.map((fact) => `
+                    <div class="monitor-cell" style="margin-bottom:4px">
+                        <div class="monitor-label">${escapeHtml(fact.event_kind || '-')} · ${escapeHtml(fact.source_ref || '-')}</div>
+                        <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(fact.factual_text || '-')}</div>
+                        <div class="monitor-label" style="margin-top:2px">mechanical_reason: ${escapeHtml(fact.mechanical_reason || '-')}</div>
+                    </div>
+                `).join('')}
+            </details>
+            ` : ''}
+        </div>
+    `;
+}
+
 export async function initStateUpdateListener(panel) {
     const unlisten = await listen('state-update', (event) => {
         updateStatusPanel(panel, transformBackendState(event.payload));
@@ -748,9 +821,11 @@ function transformBackendState(payload) {
             title: payload.current_window.title || '-',
             processName: payload.current_window.process_name || '-',
             processId: payload.current_window.process_id,
-            monitorIndex: payload.current_window.monitor_index
-        } : null,
+            monitorIndex: payload.current_window.monitor_index,
+            promptDebug: payload.prompt_debug || null
+        } : { promptDebug: payload.prompt_debug || null },
         lastJudgment: payload.last_judgment || null,
+        memoryDebug: payload.memory_debug || null,
         pendingConfirmation: payload.pending_confirmation || null,
         currentTask: payload.current_task || null,
         relayExecution: payload.relay_execution || null,

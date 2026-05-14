@@ -45,6 +45,8 @@ pub struct ModelRawOutput {
     pub model_name: String,
     /// Source window title
     pub source_window: String,
+    /// The exact prompt text sent to the model
+    pub prompt_text: String,
     /// When the screenshot was captured (Unix timestamp)
     pub captured_at: i64,
     /// When the API call started (Unix timestamp)
@@ -103,11 +105,12 @@ fn log_model_call_diagnostics(
 
 impl ModelClient {
     /// Returns the model name to use for consolidation (text-only prompts).
+    /// Falls back to the user's configured model_name — never a hidden hardcoded model.
     pub fn consolidation_model_name(&self) -> &str {
         self.config
             .consolidation_model_name
             .as_deref()
-            .unwrap_or("qwen2.5:0.5b")
+            .unwrap_or(&self.config.model_name)
     }
 }
 #[derive(Serialize)]
@@ -173,6 +176,7 @@ impl ModelClient {
             trace_id: crate::types::TraceId::new().0,
             model_name,
             source_window: snapshot.window_info.title.clone(),
+            prompt_text: prompt,
             captured_at: snapshot.timestamp,
             call_started_at,
             call_duration_ms,
@@ -268,19 +272,13 @@ local_context:
             .map_err(|e| format!("HTTP request failed: {}", e))?;
 
         if !response.status().is_success() {
-            if response.status() == reqwest::StatusCode::NOT_FOUND {
-                // Configured model not found (404) - try fallback to first available model
-                if let Some(fallback_model) = Self::discover_first_model(&self.config.ollama_url) {
-                    log::warn!(
-                        "Model '{}' not found, falling back to '{}'",
-                        self.config.model_name,
-                        fallback_model
-                    );
-                    return self.send_request_with_model(prompt, image_base64, &fallback_model);
-                }
-            }
-            return Err(format!("Ollama API error: {}", response.status()));
+            return Err(format!(
+                "Ollama API error for configured model '{}': {}",
+                self.config.model_name,
+                response.status()
+            ));
         }
+
 
         let ollama_resp: OllamaResponse = response
             .json()
@@ -339,24 +337,11 @@ local_context:
 
                     if !response.status().is_success() {
                         let status_code = response.status().as_u16();
-                        if response.status() == reqwest::StatusCode::NOT_FOUND {
-                            if let Some(fallback_model) =
-                                Self::discover_first_model(&self.config.ollama_url)
-                            {
-                                log::warn!(
-                                    "Model '{}' not found, falling back to '{}'",
-                                    self.config.model_name,
-                                    fallback_model
-                                );
-                                let (text, _, duration) = self.send_request_with_model_timed(
-                                    prompt,
-                                    image_base64,
-                                    &fallback_model,
-                                )?;
-                                return Ok((text, fallback_model, duration));
-                            }
-                        }
-                        let err_msg = format!("Ollama API error: {}", response.status());
+                        let err_msg = format!(
+                            "Ollama API error for configured model '{}': {}",
+                            self.config.model_name,
+                            response.status()
+                        );
                         log_model_call_diagnostics(
                             request_source,
                             &self.config.model_name,
@@ -408,84 +393,6 @@ local_context:
         Err(last_err)
     }
 
-    /// Send request with a specific model for legacy parsed-output tests.
-    #[cfg(test)]
-    fn send_request_with_model(
-        &self,
-        prompt: &str,
-        image_base64: &str,
-        model: &str,
-    ) -> Result<String, String> {
-        let client = Self::build_http_client(self.config.model_timeout_secs);
-        let url = format!("{}/api/generate", self.config.ollama_url);
-
-        let request = OllamaRequest {
-            model: model.to_string(),
-            prompt: prompt.to_string(),
-            images: vec![image_base64.to_string()],
-            stream: false,
-        };
-
-        let response = client
-            .post(&url)
-            .json(&request)
-            .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "Ollama API error (fallback): {}",
-                response.status()
-            ));
-        }
-
-        let ollama_resp: OllamaResponse = response
-            .json()
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
-
-        Ok(ollama_resp.response)
-    }
-
-    /// Send request with a specific model and return timing info
-    fn send_request_with_model_timed(
-        &self,
-        prompt: &str,
-        image_base64: &str,
-        model: &str,
-    ) -> Result<(String, String, u64), String> {
-        let client = Self::build_http_client(self.config.model_timeout_secs);
-        let url = format!("{}/api/generate", self.config.ollama_url);
-
-        let request = OllamaRequest {
-            model: model.to_string(),
-            prompt: prompt.to_string(),
-            images: vec![image_base64.to_string()],
-            stream: false,
-        };
-
-        let start = std::time::Instant::now();
-        let response = client
-            .post(&url)
-            .json(&request)
-            .send()
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
-        let call_duration_ms = start.elapsed().as_millis() as u64;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "Ollama API error (fallback): {}",
-                response.status()
-            ));
-        }
-
-        let ollama_resp: OllamaResponse = response
-            .json()
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
-
-        Ok((ollama_resp.response, model.to_string(), call_duration_ms))
-    }
-
-    /// Send text-only request (no image) and return (response_text, model_name, call_duration_ms)
     pub fn send_text_request_timed(
         &self,
         prompt: &str,
@@ -531,17 +438,11 @@ local_context:
 
         if !response.status().is_success() {
             let status_code = response.status().as_u16();
-            if response.status() == reqwest::StatusCode::NOT_FOUND {
-                if let Some(fallback_model) = Self::discover_first_model(&self.config.ollama_url) {
-                    log::warn!(
-                        "Model '{}' not found, falling back to '{}'",
-                        model_name,
-                        fallback_model
-                    );
-                    return self.send_text_request_timed_from(prompt, &fallback_model, request_source);
-                }
-            }
-            let err_msg = format!("Ollama API error: {}", response.status());
+            let err_msg = format!(
+                "Ollama API error for configured model '{}': {}",
+                model_name,
+                response.status()
+            );
             log_model_call_diagnostics(
                 request_source,
                 model_name,
@@ -587,42 +488,6 @@ local_context:
         self.send_text_request_timed_from(prompt, self.consolidation_model_name(), request_source)
     }
 
-    /// Discover the first available model from Ollama
-    fn discover_first_model(ollama_url: &str) -> Option<String> {
-        let client = match reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-        {
-            Ok(c) => c,
-            Err(_) => return None,
-        };
-
-        let url = format!("{}/api/tags", ollama_url);
-        let response = match client.get(&url).send() {
-            Ok(r) => r,
-            Err(_) => return None,
-        };
-
-        if !response.status().is_success() {
-            return None;
-        }
-
-        #[derive(serde::Deserialize)]
-        struct TagsResponse {
-            models: Vec<ModelInfo>,
-        }
-        #[derive(serde::Deserialize)]
-        struct ModelInfo {
-            name: String,
-        }
-
-        match response.json::<TagsResponse>() {
-            Ok(tags) => tags.models.into_iter().next().map(|m| m.name),
-            Err(_) => None,
-        }
-    }
-
-    /// Parse the model response into a legacy ModelOutput struct.
     #[cfg(test)]
     fn parse_response(&self, response: &str) -> Result<ModelOutput, String> {
         let trimmed = response.trim();

@@ -63,6 +63,11 @@ pub fn send_confirmation_notification(pending: &NotificationPending) -> Result<(
     Ok(())
 }
 
+pub fn register_pending_notification(pending: &NotificationPending) {
+    let mut guard = NOTIFICATION_PENDING.write().unwrap();
+    *guard = Some(pending.clone());
+}
+
 pub fn show_confirmation_dialog(app: tauri::AppHandle, pending: &NotificationPending) {
     let body = pending
         .user_how

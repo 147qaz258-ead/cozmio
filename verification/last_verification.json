@@ -1,48 +1,51 @@
 {
-  "timestamp": "2026-05-11T18:30:00Z",
-  "task": "RP-IR1 and RP-IR2: ScenePacket builder and ResonanceHit retrieval",
+  "timestamp": "2026-05-14T04:05:00Z",
+  "task": "PHASE2-MEMORY-CHAIN-BOUNDARY-CLOSURE: remove direct set_hot_context mutation path from MemoryInspector and keep human_context.md read-only outside proposal apply",
   "status": "pass",
   "product_type": "traditional_software",
   "commands": [
     {
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio memory_consolidation",
+      "cwd": "D:/C_Projects/Agent/cozmio",
+      "status": "pass",
+      "summary": "memory_consolidation tests pass, including apply_hot_context_proposal lifecycle coverage after removing the public set_hot_context mutation route and restoring the hot-context path helper."
+    },
+    {
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio prompt_context",
+      "cwd": "D:/C_Projects/Agent/cozmio",
+      "status": "pass",
+      "summary": "prompt_context tests still pass, so the stable-guide read path and runtime recall boundaries remain intact after the inspector mutation cleanup."
+    },
+    {
       "command": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
       "cwd": "D:/C_Projects/Agent/cozmio",
       "status": "pass",
-      "summary": "Compilation passes. Pre-existing DailyDreamLifecycle::Rejected variant missing was fixed. All 123 warnings are pre-existing."
+      "summary": "Compilation passes with the existing warning baseline after unregistering set_hot_context from the Tauri invoke surface and keeping proposal apply as the explicit free-form stable-guide write path."
     },
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio scene_packet -- --test-threads=1",
+      "command": "node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/MemoryInspector.js",
       "cwd": "D:/C_Projects/Agent/cozmio",
       "status": "pass",
-      "summary": "9 scene_packet tests passed: build_from_facts, forbidden field detection, prompt line rendering, clipping, empty packet, recent event limiting."
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio resonance -- --test-threads=1",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass",
-      "summary": "7 resonance tests passed: text fallback, vector retrieval, empty store, source refs preservation, layer preservation, fallback reason recording, limit enforcement."
+      "summary": "MemoryInspector.js syntax passes after renaming the inspector entry to 稳定指南 and making human_context.md read-only with explicit guidance toward proposal apply and Run Guide maintenance."
     }
   ],
   "changes": [
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/scene_packet.rs",
-      "summary": "New module: ScenePacket factual input packet with build_from_facts, to_json, to_prompt_lines, forbidden term validation. 9 tests."
+      "path": "cozmio/src-tauri/src/components/MemoryInspector.js",
+      "summary": "Renamed the inspector action from 热上下文 to 稳定指南, removed direct prompt-based set_hot_context editing, and rendered human_context.md as a read-only stable-guide view that points free-form updates to proposal apply and structured updates to Run Guide."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/resonance.rs",
-      "summary": "New module: ResonanceHit retrieval via query_resonance using AgentMemoryStore recall. Supports vector+text hybrid and text-only fallback. 7 tests."
+      "path": "cozmio/src-tauri/src/main.rs",
+      "summary": "Removed set_hot_context from the imported and registered Tauri invoke commands so the UI no longer exposes a direct manual stable-guide write route."
     },
     {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/main.rs",
-      "summary": "Registered mod scene_packet and mod resonance."
-    },
-    {
-      "path": "D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/daily_dream.rs",
-      "summary": "Added missing Rejected variant to DailyDreamLifecycle enum (pre-existing compile error fix)."
+      "path": "cozmio/src-tauri/src/memory_consolidation.rs",
+      "summary": "Kept hot-context file writes internal and restored the explicit resolve_hot_context_path helper used by proposal application and internal write helpers after removing the public mutation command."
     }
   ],
   "remaining_risks": [
-    "RP-IR3 (AgentTextArtifact storage), RP-IR4 (prompt context assembler), RP-IR5 (UI pass-through), RP-IR6 (confirmation handoff) are not yet implemented.",
-    "scene_packet and resonance modules are not yet wired into the main_loop or prompt_context pipeline."
+    "hot_context_proposal still lives in the same underlying memory table as other memories; this pass removes the direct UI write bypass but not physical storage separation.",
+    "run_guide.json, human_context.md, and compact run_guide.md still coexist as separate guide surfaces with clearer UI semantics but without a full storage/lifecycle collapse.",
+    "StatusPanel and other debug surfaces still describe human_context.md content, but this pass did not redesign the broader stable-guide / candidate / fact layer architecture."
   ]
 }

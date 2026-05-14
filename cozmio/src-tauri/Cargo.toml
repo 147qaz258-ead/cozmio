@@ -37,6 +37,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 [dev-dependencies]
 serial_test = "3"
 tempfile = "3"
+cozmio_model = { path = "../cozmio_model" }
 
 [features]
 default = ["custom-protocol"]
