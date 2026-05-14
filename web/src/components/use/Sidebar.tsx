@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Grid3X3, ListChecks, User, Search, Plus, Menu, X } from "lucide-react";
+import { getTasks } from "@/lib/api";
+import { Task } from "@/lib/types";
+import { useUser } from "@/context/UserContext";
 
 /* ──────────────────────────────────────────────────────────
    Nav routes — each maps to a real Next.js route under /use
@@ -16,34 +19,32 @@ const navItems = [
 ];
 
 /* ──────────────────────────────────────────────────────────
-   Mock history — will be replaced by API once backend ready
-   ────────────────────────────────────────────────────────── */
-
-const recentHistory = [
-  "帮我整理会议纪要",
-  "分析竞品报告",
-  "代码审查 - auth 模块",
-  "写一篇关于 Agent 的博客",
-  "研究 Q3 市场数据",
-];
-
-/* ──────────────────────────────────────────────────────────
    Sidebar
    ────────────────────────────────────────────────────────── */
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { user } = useUser();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [recentTasks, setRecentTasks] = useState<Task[]>([]);
+
+  useEffect(() => {
+    if (user) {
+      getTasks({ pageSize: 10 })
+        .then(setRecentTasks)
+        .catch(() => setRecentTasks([]));
+    }
+  }, [user]);
 
   const isActive = (item: (typeof navItems)[number]) => {
     if (item.matchExact) return pathname === item.href;
     return pathname?.startsWith(item.href);
   };
 
-  const filteredHistory = search
-    ? recentHistory.filter((h) => h.includes(search))
-    : recentHistory;
+  const filteredTasks = search
+    ? recentTasks.filter((t) => t.title.includes(search))
+    : recentTasks;
 
   return (
     <>
@@ -122,19 +123,29 @@ export function Sidebar() {
         </div>
 
         {/* Recent history */}
-        <div className="use-sidebar-history">
-          <div className="use-sidebar-section-title" style={{ padding: "8px 12px 4px" }}>
-            最近
+        {user && (
+          <div className="use-sidebar-history">
+            <div className="use-sidebar-section-title" style={{ padding: "8px 12px 4px" }}>
+              最近
+            </div>
+            {filteredTasks.map((task) => (
+              <Link
+                key={task.id}
+                href={`/use/tasks/${task.id}`}
+                onClick={() => setMobileOpen(false)}
+                className="use-history-item"
+              >
+                {task.title}
+              </Link>
+            ))}
+            {filteredTasks.length === 0 && !search && (
+              <p className="px-4 py-2 text-xs text-[#a1a1aa]">暂无历史任务</p>
+            )}
+            {filteredTasks.length === 0 && search && (
+              <p className="px-4 py-2 text-xs text-[#a1a1aa]">无匹配历史</p>
+            )}
           </div>
-          {filteredHistory.map((item) => (
-            <button key={item} className="use-history-item">
-              {item}
-            </button>
-          ))}
-          {filteredHistory.length === 0 && (
-            <p className="px-4 py-2 text-xs text-[#a1a1aa]">无匹配历史</p>
-          )}
-        </div>
+        )}
 
         {/* User footer */}
         <div className="use-sidebar-footer">
