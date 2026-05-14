@@ -18,7 +18,7 @@ export function AuthGuard({ children, requireAdmin = false }: AuthGuardProps) {
     if (!loading) {
       if (!user) {
         // Not logged in, redirect to appropriate login page
-        const loginPath = requireAdmin ? "/admin/login" : "/use";
+        const loginPath = requireAdmin ? "/admin/login" : "/";
         router.push(`${loginPath}?redirect=${encodeURIComponent(pathname)}`);
       } else if (requireAdmin && !isAdmin) {
         // Logged in but not an admin, redirect to admin login or unauthorized page
