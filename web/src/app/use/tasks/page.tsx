@@ -2,32 +2,28 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { ListChecks, Clock, CheckCircle2, AlertCircle, ChevronRight, Search } from "lucide-react";
+import { Clock, CheckCircle2, AlertCircle, ChevronRight, Search } from "lucide-react";
 import { clsx } from "clsx";
-
-interface Task {
-  id: string;
-  title: string;
-  status: "submitted" | "processing" | "done" | "failed";
-  createdAt: string;
-}
+import { getTasks } from "@/lib/api";
+import { Task, TaskStatus } from "@/lib/types";
 
 export default function TasksPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Mock fetching tasks from /api/tasks
-    const mockTasks: Task[] = [
-      { id: "task-1", title: "帮我分析一下这篇文章的逻辑缺陷", status: "done", createdAt: "2026-05-11T10:00:00Z" },
-      { id: "task-2", title: "研究一下 Next.js 16 的核心变更", status: "processing", createdAt: "2026-05-11T11:20:00Z" },
-      { id: "task-3", title: "重构 Auth 模块的鉴权逻辑", status: "failed", createdAt: "2026-05-10T15:45:00Z" },
-    ];
-    setTasks(mockTasks);
-    setLoading(false);
+    setLoading(true);
+    getTasks()
+      .then((data) => setTasks(data))
+      .catch((err) => {
+        console.error("Failed to load tasks:", err);
+        setError(err.message || "加载失败");
+      })
+      .finally(() => setLoading(false));
   }, []);
 
-  const getStatusIcon = (status: Task["status"]) => {
+  const getStatusIcon = (status: TaskStatus) => {
     switch (status) {
       case "done": return <CheckCircle2 className="text-green-500" size={18} />;
       case "processing": return <Clock className="text-blue-500 animate-pulse" size={18} />;
@@ -36,11 +32,14 @@ export default function TasksPage() {
     }
   };
 
-  const getStatusLabel = (status: Task["status"]) => {
+  const getStatusLabel = (status: TaskStatus) => {
     switch (status) {
       case "done": return "已完成";
       case "processing": return "执行中";
       case "failed": return "失败";
+      case "queued": return "排队中";
+      case "needs_review": return "待审核";
+      case "cancelled": return "已取消";
       default: return "已提交";
     }
   };
@@ -66,6 +65,20 @@ export default function TasksPage() {
         <div className="space-y-4">
           {[1, 2, 3].map(i => <div key={i} className="h-20 bg-white/50 animate-pulse rounded-2xl border" />)}
         </div>
+      ) : error ? (
+        <div className="text-center py-12">
+          <p className="text-red-500 mb-2">{error}</p>
+          <button onClick={() => window.location.reload()} className="text-sm text-blue-500 hover:underline">
+            重试
+          </button>
+        </div>
+      ) : tasks.length === 0 ? (
+        <div className="text-center py-12">
+          <p className="text-[#6b6259]">暂无任务</p>
+          <Link href="/use/tasks/new" className="text-sm text-blue-500 hover:underline mt-2 inline-block">
+            创建第一个任务
+          </Link>
+        </div>
       ) : (
         <div className="space-y-3">
           {tasks.map((task) => (
@@ -86,7 +99,8 @@ export default function TasksPage() {
                   <span className={clsx(
                     "text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded",
                     task.status === "done" ? "bg-green-50 text-green-600" : 
-                    task.status === "processing" ? "bg-blue-50 text-blue-600" : "bg-red-50 text-red-600"
+                    task.status === "processing" ? "bg-blue-50 text-blue-600" : 
+                    task.status === "failed" ? "bg-red-50 text-red-600" : "bg-gray-50 text-gray-600"
                   )}>
                     {getStatusLabel(task.status)}
                   </span>
