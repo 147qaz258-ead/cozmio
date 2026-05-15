@@ -1,0 +1,29 @@
+[Unit]
+Description=Cozmio Box Kiosk (Chromium)
+After=graphical-session.target cozmio-box-display.service
+Wants=cozmio-box-display.service
+Requires=graphical-session.target
+
+[Service]
+Type=simple
+User=pi
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/chromium-browser \
+    --kiosk \
+    --noerrdialogs \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --disable-features=TranslateUI \
+    --no-first-run \
+    --fast \
+    --fast-start \
+    --disable-extensions \
+    --disable-background-networking \
+    --disable-sync \
+    --no-default-browser-check \
+    http://localhost:8080
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

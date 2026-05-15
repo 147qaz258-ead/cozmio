@@ -1,5 +1,6 @@
 use crate::box_model_runtime::BoxModelRuntime;
 use crate::config::Config;
+use crate::display_broadcaster::DisplayBroadcaster;
 use crate::heartbeat::HeartbeatManager;
 use crate::protocol::{
     send_request, send_response, InferenceRequest, InferenceResponse, WorkerRegisterRequest,
@@ -31,6 +32,7 @@ pub struct Worker {
     status: Arc<WorkerStatusManager>,
     heartbeat_manager: HeartbeatManager,
     box_model_runtime: BoxModelRuntime,
+    broadcaster: Option<DisplayBroadcaster>,
     stream: Option<TcpStream>,
 }
 
@@ -43,12 +45,18 @@ impl Worker {
             config.heartbeat_interval_secs,
         );
         let box_model_runtime = BoxModelRuntime::new();
+        let broadcaster = DisplayBroadcaster::start();
+
+        if broadcaster.is_none() {
+            log::warn!("Display broadcaster not available (non-fatal)");
+        }
 
         Self {
             config,
             status,
             heartbeat_manager,
             box_model_runtime,
+            broadcaster,
             stream: None,
         }
     }
@@ -99,6 +107,11 @@ impl Worker {
         self.status.set_registration_id(response.registration_id);
         self.status.set_status(WorkerStatus::Online);
 
+        // Broadcast worker online to display
+        if let Some(ref bc) = self.broadcaster {
+            bc.worker_online(response.registration_id);
+        }
+
         // Load the model via BoxModelRuntime
         if let Err(e) = self.box_model_runtime.load() {
             log::error!("Failed to load model: {}", e);
@@ -109,9 +122,15 @@ impl Worker {
         self.heartbeat_manager
             .set_model_status(self.box_model_runtime.status());
 
+        // Broadcast model status to display
+        if let Some(ref bc) = self.broadcaster {
+            let model_status = self.box_model_runtime.status();
+            bc.model_status("model", model_status.as_str());
+        }
+
         // Start heartbeat loop
         self.heartbeat_manager
-            .start(self.config.relay_addr.clone(), response.registration_id);
+            .start(self.config.relay_addr.clone(), response.registration_id, self.broadcaster.clone());
 
         // Store the stream for receiving inference requests
         self.stream = Some(stream);
@@ -191,6 +210,11 @@ impl Worker {
             request_id
         );
 
+        // Broadcast inference start to display
+        if let Some(ref bc) = self.broadcaster {
+            bc.inference_start(request_id, context_bundle);
+        }
+
         let start = Instant::now();
 
         // Run inference
@@ -211,6 +235,10 @@ impl Worker {
                     duration_ms,
                     output_text.chars().count()
                 );
+                // Broadcast inference done to display
+                if let Some(ref bc) = self.broadcaster {
+                    bc.inference_done(request_id, true, duration_ms, &output_text);
+                }
                 InferenceResponse {
                     request_id: request_id.clone(),
                     success: true,
@@ -225,6 +253,10 @@ impl Worker {
                     duration_ms,
                     e
                 );
+                // Broadcast inference error to display
+                if let Some(ref bc) = self.broadcaster {
+                    bc.inference_error(request_id, &e.to_string());
+                }
                 InferenceResponse {
                     request_id: request_id.clone(),
                     success: false,

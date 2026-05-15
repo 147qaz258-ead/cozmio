@@ -1,3 +1,4 @@
+use crate::display_broadcaster::DisplayBroadcaster;
 use crate::protocol::{
     send_request, ModelStatus, ProtocolError, WorkerHeartbeat, WORKER_HEARTBEAT,
 };
@@ -37,7 +38,7 @@ impl HeartbeatManager {
     }
 
     /// Start the heartbeat loop in a background thread
-    pub fn start(&self, relay_addr: String, registration_id: i64) {
+    pub fn start(&self, relay_addr: String, registration_id: i64, broadcaster: Option<DisplayBroadcaster>) {
         let worker_id = self.worker_id.clone();
         let interval = self.heartbeat_interval_secs;
         let status = self.status.clone();
@@ -65,6 +66,11 @@ impl HeartbeatManager {
                         log::error!("Failed to send heartbeat: {}", e);
                         status.set_status(WorkerStatus::Error);
                     }
+                }
+
+                // Broadcast heartbeat to display
+                if let Some(ref bc) = broadcaster {
+                    bc.heartbeat();
                 }
 
                 thread::sleep(Duration::from_secs(interval));

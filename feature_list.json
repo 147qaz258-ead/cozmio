@@ -1067,6 +1067,19 @@
         "summary": "Added file-oriented memory_protocol.rs with durable phase/status/checkpoint records for synthesis, compaction, and self_iteration. Stable-guide writes now persist provenance metadata beside human_context.md, prompt/runtime readers use the canonical protocol surface, consolidation writes durable protocol status/checkpoint files, and proposal promotion now updates the stable guide through explicit provenance-aware backend routing. Targeted Rust tests for memory_protocol, memory_consolidation, and prompt_context pass; MemoryInspector.js syntax check passes."
       },
       "notes": "This is the durable protocol-state slice requested by RP-1 / RP-5 / RP-6. It keeps the system file-oriented and factual: fact logs remain separate, synthesis/compaction checkpoints are persisted as files, human_context.md is treated as the canonical long-term stable guide with sidecar metadata, and self_iteration now has a durable protocol surface even though a fuller self-iteration artifact lifecycle is still pending."
+    },
+    {
+      "id": "BOX-DISPLAY",
+      "title": "Box Display — Raspberry Pi Kiosk 状态面板",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo check -p cozmio-box-display && cargo check -p cozmio-box-worker",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-15",
+        "summary": "Both crates compile on Windows (Unix socket code gated with cfg(unix)). Static frontend files in place. systemd services and deploy script created."
+      },
+      "notes": "Chromium kiosk + Rust HTTP/WS server. Worker broadcasts via Unix socket to Display crate which serves static HTML/CSS/JS to Chromium kiosk on Raspberry Pi."
     }
   ]
 }

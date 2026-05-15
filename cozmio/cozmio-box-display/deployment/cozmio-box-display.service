@@ -1,0 +1,22 @@
+[Unit]
+Description=Cozmio Box Display Server
+After=cozmio-box-worker.service network-online.target
+Wants=cozmio-box-worker.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/cozmio
+ExecStart=/opt/cozmio/bin/box-display
+Restart=always
+RestartSec=5
+StandardOutput=append:/opt/cozmio/logs/box-display.log
+StandardError=append:/opt/cozmio/logs/box-display.log
+
+# Display server needs access to the Worker's unix socket
+ProtectSystem=full
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

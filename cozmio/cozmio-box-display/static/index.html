@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cozmio Box</title>
+    <link rel="stylesheet" href="/styles.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+        }
+
+        #app {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div class="kiosk-header">
+            <div class="logo">COZMIO BOX</div>
+            <div class="connection-status">
+                <div class="status-dot" id="connection-dot"></div>
+                <span id="connection-label">连接中...</span>
+            </div>
+        </div>
+        <div class="kiosk-body" id="kiosk-body">
+            <div class="empty-state" style="text-align:center; padding: 60px 0;">
+                正在等待 Box Worker 连接...
+            </div>
+        </div>
+    </div>
+    <script type="module" src="/main.js"></script>
+</body>
+</html>

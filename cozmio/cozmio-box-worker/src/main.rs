@@ -1,5 +1,6 @@
 mod box_model_runtime;
 mod config;
+mod display_broadcaster;
 mod heartbeat;
 mod model_provider;
 mod protocol;
