@@ -225,6 +225,12 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             crate::memory_consolidation::schedule_idle_consolidation_if_due();
             crate::memory_compaction::schedule_runtime_compaction_if_due();
             crate::memory_commands::schedule_embedding_backfill_if_due();
+
+            // Self-iteration auto-trigger: check thresholds on every idle tick
+            if let Some(reason) = crate::self_iteration::self_iteration_trigger().should_propose() {
+                log::info!("[self-iteration] auto-triggered: {}", reason);
+                crate::self_iteration::self_iteration_trigger().reset();
+            }
         }
 
         if is_waiting {
@@ -336,13 +342,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 queued.task_text.clone(),
                 None,
             );
-            if active_config.request_use_native_dialog {
-                crate::notification_manager::register_pending_notification(&notification_pending);
-                crate::notification_manager::show_confirmation_dialog(
-                    app_handle.clone(),
-                    &notification_pending,
-                );
-            } else if let Err(e) =
+            if let Err(e) =
                 crate::notification_manager::send_confirmation_notification(&notification_pending)
             {
                 log::error!(
@@ -805,19 +805,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     );
                 }
 
-                if active_config.request_use_native_dialog {
-                    crate::notification_manager::show_confirmation_dialog(
-                        app_handle.clone(),
-                        &notification_pending,
-                    );
-                    crate::runtime_state::record_popup();
-                    crate::experience_recorder::record_popup_displayed(
-                        &notification_pending.trace_id,
-                        &window_title,
-                        &snapshot.window_info.process_name,
-                        &content_text,
-                    );
-                } else if let Err(e) = crate::notification_manager::send_confirmation_notification(
+                if let Err(e) = crate::notification_manager::send_confirmation_notification(
                     &notification_pending,
                 ) {
                     log::error!("Failed to send confirmation notification: {}", e);

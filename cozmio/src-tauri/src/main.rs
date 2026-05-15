@@ -23,6 +23,7 @@ mod memory_commands;
 mod memory_compaction;
 mod memory_consolidation;
 mod memory_layers;
+mod memory_protocol;
 mod mini_window;
 mod model_client;
 mod notification_manager;

@@ -889,18 +889,32 @@ pub fn build_consolidation_prompt(
 ) -> Result<ConsolidationPrompt, String> {
     let packet_json = serde_json::to_string_pretty(packet).map_err(|e| e.to_string())?;
     let prompt = format!(
-        r#"You are Cozmio's local-only memory consolidation agent.
+        r#"You are Cozmio's long-term memory maintenance agent.
 
-INPUTS:
-- recent factual packet from experience_sources
-- related existing active memories
-- current hot context
-- operation tool descriptions
-- privacy/routing limits
+Your job is not to chat with the user. Your job is to maintain Cozmio's future behavior using only durable evidence from this packet.
+
+MEMORY PROTOCOL:
+- Treat this as self-maintenance. Do not wait for user confirmation before proposing memory writes.
+- Separate transient facts from durable guidance.
+- episode = what happened in this specific trace/thread and may matter briefly.
+- reflection = what Cozmio learned about how it should judge or react next time.
+- procedure = stable reusable operating pattern, policy, or workflow rule.
+- update_hot_context = draft rewrite candidate for the stable guide file, not an append and not an auto-apply.
+- remove_or_supersede = replace or retire stale memory when new evidence is stronger.
+- abstain = choose this when the packet is too weak, too repetitive, or too local to deserve memory.
+
+STABLE GUIDE REWRITE RULES:
+- The stable guide is for durable preferences, repeated workflow constraints, and long-horizon operating rules.
+- Do not dump raw logs into the stable guide.
+- Do not append tiny fragments. If you use update_hot_context, write a clean replacement-style guide fragment that can stand on its own.
+- Prefer rewriting the guidance into a compact coherent note instead of preserving previous wording.
+- Never claim a preference or rule unless the packet contains evidence for it.
 
 BOUNDARIES:
+- This role is memory consolidation only, not observer/runtime judgment, not memory compaction, and not daily dream reflection.
+- Use only factual material from the packet.
 - Do not invent motives, intent, task phase, or hidden user state.
-- Preserve uncertainty in memory bodies when evidence is ambiguous.
+- Preserve uncertainty when evidence is ambiguous.
 - Write only if future Cozmio behavior should change.
 - Cite source_refs for every non-abstain operation.
 - Prefer feedback-bearing experience such as confirm, cancel, dismiss, expiration, executor completed, executor failed, user correction, or memory rejection.
@@ -911,7 +925,7 @@ TOOLS:
 - remember_episode: create layer episode for what happened.
 - remember_reflection: create layer reflection for what should change next time.
 - remember_skill: create layer procedure for a reusable helping or handoff pattern.
-- update_hot_context: create layer hot_context_proposal only; it is a draft and must not be auto-applied.
+- update_hot_context: create layer hot_context_proposal only; it is a draft for later review and must not be auto-applied by the observer/runtime path.
 - remove_or_supersede: reject or supersede an existing memory; target_memory_id is required.
 - abstain: record that no memory update is warranted.
 
@@ -1174,6 +1188,18 @@ pub fn schedule_idle_consolidation_if_due() {
     {
         return;
     }
+
+    match open_memory_db() {
+        Ok(db) => {
+            if let Err(error) = expire_stale_memories(&db) {
+                log::warn!("[consolidation] idle expire_stale_memories failed: {}", error);
+            }
+        }
+        Err(error) => {
+            log::warn!("[consolidation] idle open_memory_db failed before expiration: {}", error);
+        }
+    }
+
     schedule_consolidation_after_event("idle_unconsolidated_events");
 }
 

@@ -1,5 +1,5 @@
 {
-  "current_task_id": "CLOSED-LOOP-REPAIR",
+  "current_task_id": "MEMORY-PROTOCOL-STATE-LAYER",
   "features": [
     {
       "id": "WINDOW-MONITOR",
@@ -1040,7 +1040,7 @@
         "timestamp": "2026-05-14",
         "summary": "Added shared memory-layer rules, excluded hot_context_proposal from consolidation related-memory recall and runtime compaction sources, split inspector/debug surfaces into stable memories vs hot-context proposals, introduced an explicit apply_hot_context_proposal backend route, closed the apply lifecycle by archiving applied proposals and recording acceptance evidence, and then removed direct set_hot_context editing from the UI/Tauri invoke surface. Rust tests and cargo check pass; MemoryInspector.js syntax check passes."
       },
-      "notes": "This closes the main proposal leakage paths for 功能 6 and keeps proposal application as the explicit free-form stable-guide lifecycle event instead of a plain file write. direct manual editing of human_context.md via set_hot_context has been removed from the UI/Tauri invoke surface, but hot_context_proposal still shares the same underlying memory table and the deeper fact/candidate/hot-guide storage redesign is still not complete."
+      "notes": "This closes the main proposal leakage paths for 功能 6 and keeps proposal application as the explicit free-form stable-guide lifecycle event instead of a plain file write. direct manual editing of human_context.md via set_hot_context has been removed from the UI/Tauri invoke surface, compaction now consumes a unified stable-guide source (preferring compact_run_guide.md and falling back to human_context.md), and UI wording now consistently uses 稳定指南 instead of 热上下文. hot_context_proposal still shares the same underlying memory table and the deeper fact/candidate/hot-guide storage redesign is still not complete."
     },
     {
       "id": "RP-CL7",
@@ -1054,6 +1054,19 @@
         "summary": "Added create_recovery_decision() bridge (recovery record -> decision item), record_recovery_outcome() for outcome tracking, create_recovery_decision_from_failure() full-chain function. Wired into main_loop.rs model failure handler. Tauri command record_recovery_outcome_command registered. 4 new tests pass (17 total in recovery module)."
       },
       "notes": "Bridge: failure event -> classify_failure() -> record_recovery() -> create_recovery_decision() -> decision queue item. User resolves decision -> record_recovery_outcome(). Semantic boundary: failure_type is keyword classification (not semantic intent), decision carries factual context."
+    },
+    {
+      "id": "MEMORY-PROTOCOL-STATE-LAYER",
+      "title": "Durable Memory Protocol State Layer — synthesis/compaction/self-iteration checkpoints and stable-guide provenance",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/.claude/worktrees/agent-a98c8af2/cozmio/Cargo.toml -p cozmio memory_protocol && cargo test --manifest-path D:/C_Projects/Agent/cozmio/.claude/worktrees/agent-a98c8af2/cozmio/Cargo.toml -p cozmio memory_consolidation && cargo test --manifest-path D:/C_Projects/Agent/cozmio/.claude/worktrees/agent-a98c8af2/cozmio/Cargo.toml -p cozmio prompt_context && node --check D:/C_Projects/Agent/cozmio/.claude/worktrees/agent-a98c8af2/cozmio/src-tauri/src/components/MemoryInspector.js",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-14",
+        "summary": "Added file-oriented memory_protocol.rs with durable phase/status/checkpoint records for synthesis, compaction, and self_iteration. Stable-guide writes now persist provenance metadata beside human_context.md, prompt/runtime readers use the canonical protocol surface, consolidation writes durable protocol status/checkpoint files, and proposal promotion now updates the stable guide through explicit provenance-aware backend routing. Targeted Rust tests for memory_protocol, memory_consolidation, and prompt_context pass; MemoryInspector.js syntax check passes."
+      },
+      "notes": "This is the durable protocol-state slice requested by RP-1 / RP-5 / RP-6. It keeps the system file-oriented and factual: fact logs remain separate, synthesis/compaction checkpoints are persisted as files, human_context.md is treated as the canonical long-term stable guide with sidecar metadata, and self_iteration now has a durable protocol surface even though a fuller self-iteration artifact lifecycle is still pending."
     }
   ]
 }

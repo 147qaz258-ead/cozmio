@@ -690,7 +690,7 @@ function renderMemoryDebug(memoryDebug) {
                     : '<div class="monitor-cell"><div class="monitor-value">(无记忆)</div></div>'}
             </details>
             <details class="raw-detail">
-                <summary>热上下文提案 (${proposals.length})</summary>
+                <summary>稳定指南提案 (${proposals.length})</summary>
                 ${proposals.length
                     ? proposals.map((item) => `
                         <div class="monitor-cell" style="margin-bottom:8px">

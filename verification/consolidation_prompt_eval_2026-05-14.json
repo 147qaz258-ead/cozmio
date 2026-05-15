@@ -1,0 +1,5 @@
+{
+  "status_code": 200,
+  "response": "```json\n{\n  \"operations\": [\n    {\n      \"operation_type\": \"remember_episode\",\n      \"layer\": \"episode\",\n      \"body\": \"用户长期偏好：需要简洁、明确、不中断主线。\",\n      \"source_refs\": [\"...\"],\n      \"target_memory_id\": null\n    }\n  ]\n}\n```",
+  "error": null
+}

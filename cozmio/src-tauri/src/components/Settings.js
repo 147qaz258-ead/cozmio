@@ -79,10 +79,7 @@ export function createSettings() {
                         </label>
                     </div>
                     <div class="form-group">
-                        <label class="form-checkbox">
-                            <input type="checkbox" id="request-native-dialog">
-                            <span>优先使用系统确认对话框</span>
-                        </label>
+                        <div class="empty-state">确认请求统一走系统通知，不再使用居中的原生确认对话框。</div>
                     </div>
                     <div class="form-group">
                         <label class="form-checkbox">
@@ -223,7 +220,7 @@ export async function loadSettings(panel, reset = false) {
                 poll_interval_secs: 3,
                 window_change_detection: true,
                 execute_auto: true,
-                request_use_native_dialog: true,
+                request_use_native_dialog: false,
                 execute_delay_secs: 1,
                 shadow_mode_enabled: false,
                 autonomy_mode: 'confirm_dispatch',
@@ -244,7 +241,6 @@ export async function loadSettings(panel, reset = false) {
         const pollIntervalInput = panel.querySelector('#poll-interval');
         const windowChangeCheckbox = panel.querySelector('#window-change-detection');
         const executeAutoCheckbox = panel.querySelector('#execute-auto');
-        const requestNativeDialogCheckbox = panel.querySelector('#request-native-dialog');
         const shadowModeCheckbox = panel.querySelector('#shadow-mode-enabled');
         const executeDelayInput = panel.querySelector('#execute-delay');
 
@@ -266,7 +262,6 @@ export async function loadSettings(panel, reset = false) {
         if (pollIntervalInput) pollIntervalInput.value = config.poll_interval_secs || 3;
         if (windowChangeCheckbox) windowChangeCheckbox.checked = config.window_change_detection !== false;
         if (executeAutoCheckbox) executeAutoCheckbox.checked = config.execute_auto === true;
-        if (requestNativeDialogCheckbox) requestNativeDialogCheckbox.checked = config.request_use_native_dialog !== false;
         if (shadowModeCheckbox) shadowModeCheckbox.checked = config.shadow_mode_enabled === true;
         const autonomyModeSelect = panel.querySelector('#autonomy-mode');
         if (autonomyModeSelect) autonomyModeSelect.value = config.autonomy_mode || 'confirm_dispatch';
@@ -292,7 +287,7 @@ async function saveSettings(panel) {
             poll_interval_secs: parseInt(panel.querySelector('#poll-interval')?.value, 10) || 3,
             window_change_detection: panel.querySelector('#window-change-detection')?.checked || false,
             execute_auto: panel.querySelector('#execute-auto')?.checked || false,
-            request_use_native_dialog: panel.querySelector('#request-native-dialog')?.checked || false,
+            request_use_native_dialog: false,
             shadow_mode_enabled: panel.querySelector('#shadow-mode-enabled')?.checked || false,
             autonomy_mode: panel.querySelector('#autonomy-mode')?.value || 'confirm_dispatch',
             execute_delay_secs: parseInt(panel.querySelector('#execute-delay')?.value, 10) || 1,

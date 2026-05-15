@@ -9,23 +9,33 @@ interface AuthGuardProps {
   requireAdmin?: boolean;
 }
 
+// Routes inside /use that don't require authentication
+const PUBLIC_USE_ROUTES = ["/use/login"];
+
 export function AuthGuard({ children, requireAdmin = false }: AuthGuardProps) {
   const { user, loading, isAdmin } = useUser();
   const router = useRouter();
   const pathname = usePathname();
 
+  const isPublicRoute = PUBLIC_USE_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+
   useEffect(() => {
+    if (isPublicRoute) return;
     if (!loading) {
       if (!user) {
         // Not logged in, redirect to appropriate login page
-        const loginPath = requireAdmin ? "/admin/login" : "/";
+        const loginPath = requireAdmin ? "/admin/login" : "/use/login";
         router.push(`${loginPath}?redirect=${encodeURIComponent(pathname)}`);
       } else if (requireAdmin && !isAdmin) {
         // Logged in but not an admin, redirect to admin login or unauthorized page
         router.push("/admin/login?error=not_admin");
       }
     }
-  }, [user, loading, isAdmin, requireAdmin, router, pathname]);
+  }, [user, loading, isAdmin, requireAdmin, router, pathname, isPublicRoute]);
+
+  if (isPublicRoute) {
+    return <>{children}</>;
+  }
 
   if (loading) {
     return (

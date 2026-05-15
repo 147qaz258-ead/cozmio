@@ -875,17 +875,34 @@ pub fn build_run_guide_prompt(packet: &MemoryCompactionPacket) -> String {
         .join("\n---\n");
 
     format!(
-        r#"You are generating memory compaction artifacts for Cozmio.
+        r#"You are Cozmio's stable-guide compaction agent.
 
-Rules:
-- Use only the supplied source entries.
-- Do not delete, overwrite, or claim to replace raw memory.
-- Preserve provenance by citing source_refs in every output artifact.
-- Produce concise operational guidance; do not invent user intent beyond the provided evidence.
-- Return JSON with exactly these keys:
-  - compact_summary: string
-  - run_guide: string
-  - source_refs: array of strings
+This role is the official compression engine for long-term memory. You are not the observer/runtime agent, not the consolidation agent, and not the daily dream agent.
+
+Your job is to rewrite long-term guidance from evidence, not to preserve every old sentence.
+
+COMPACTION PROTOCOL:
+- Read the packet as raw evidence for long-horizon memory maintenance.
+- Produce two artifacts:
+  1. compact_summary = what changed and why this compaction happened.
+  2. run_guide = a rewritten stable guide that future Cozmio can directly read.
+- The run_guide should be replacement-oriented: coherent, compact, and ready to supersede older wording.
+- Keep durable constraints, repeated preferences, and reusable workflow guidance.
+- Drop one-off trace noise, temporary chatter, and low-confidence speculation.
+- Preserve provenance by citing source_refs where claims matter.
+- Do not invent user intent beyond the evidence.
+- Do not output backend lifecycle text, schemas, or implementation instructions.
+
+EVIDENCE PRIORITY:
+- Prefer explicit outcome-bearing evidence: user feedback, popup confirm/cancel/dismiss, executor completed/failed, memory rejection, proposal applied, or repeated stable memory records.
+- Treat foreground observations, app switches, and raw model-output snippets as weak context only; they must not by themselves create durable rules or preferences.
+- If the packet is dominated by weak context and lacks outcome-bearing evidence, keep the run_guide close to the prior stable guide and say so in compact_summary.
+- Do not rewrite the stable guide around guesses about what the user was probably doing.
+
+Return JSON with exactly these keys:
+- compact_summary: string
+- run_guide: string
+- source_refs: array of strings
 
 Required source_refs:
 {source_refs_json}
@@ -1016,22 +1033,25 @@ fn take_char_prefix(value: &str, max_chars: usize) -> String {
 fn collect_runtime_compaction_sources() -> Result<Vec<MemoryCompactionSource>, String> {
     let mut sources = Vec::new();
 
-    if let Some(path) = crate::memory_consolidation::hot_context_path() {
-        if let Some(source) = source_from_existing_path(
-            "run_guide:human_context",
-            CompactionSourceKind::RunGuide,
-            &path,
-        ) {
-            sources.push(source);
-        }
-    }
-
+    // Unified guide source: prefer compact_run_guide (compressed + current),
+    // fall back to human_context.md (stable free-form guide).
+    // This avoids consuming overlapping content from both files.
     let compact_path = compact_run_guide_path();
-    if let Some(source) = source_from_existing_path(
-        "run_guide:compact_current",
+    let guide_source = source_from_existing_path(
+        "run_guide:stable_guide",
         CompactionSourceKind::RunGuide,
         &compact_path,
-    ) {
+    )
+    .or_else(|| {
+        crate::memory_consolidation::hot_context_path().and_then(|path| {
+            source_from_existing_path(
+                "run_guide:stable_guide",
+                CompactionSourceKind::RunGuide,
+                &path,
+            )
+        })
+    });
+    if let Some(source) = guide_source {
         sources.push(source);
     }
 
@@ -1405,15 +1425,79 @@ mod tests {
     }
 
     #[test]
-    fn compaction_source_memory_layer_filter_excludes_hot_context_proposals() {
-        assert!(crate::memory_layers::is_compaction_source_memory_layer(
-            crate::memory_layers::EPISODE_LAYER
-        ));
-        assert!(!crate::memory_layers::is_compaction_source_memory_layer(
-            crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER
-        ));
+    fn source_from_experience_classifies_all_events_fact_first() {
+        let foreground = cozmio_memory::ExperienceSource {
+            source_ref: "experience:test:foreground".to_string(),
+            trace_id: None,
+            session_id: None,
+            event_kind: "foreground_observation".to_string(),
+            window_title: Some("微信".to_string()),
+            process_name: Some("Weixin.exe".to_string()),
+            timestamp: Some("2026-05-14T11:13:44Z".to_string()),
+            factual_text: "Foreground observation captured.".to_string(),
+            raw_ref: None,
+            artifact_refs_json: "[]".to_string(),
+        };
+        let model_output = cozmio_memory::ExperienceSource {
+            source_ref: "experience:test:model-output".to_string(),
+            trace_id: Some("trace-1".to_string()),
+            session_id: None,
+            event_kind: "popup_model_output".to_string(),
+            window_title: Some("微信".to_string()),
+            process_name: Some("Weixin.exe".to_string()),
+            timestamp: Some("2026-05-14T11:13:45Z".to_string()),
+            factual_text: "Popup model output captured.".to_string(),
+            raw_ref: Some("action_log:trace:trace-1:model_output".to_string()),
+            artifact_refs_json: "[]".to_string(),
+        };
+
+        // fact-first: all events are retained and classified
+        assert_eq!(
+            source_from_experience(foreground).source_ref.source_kind,
+            CompactionSourceKind::OtherFact
+        );
+        assert_eq!(
+            source_from_experience(model_output).source_ref.source_kind,
+            CompactionSourceKind::OtherFact
+        );
     }
 
+    #[test]
+    fn source_from_experience_keeps_feedback_and_executor_events() {
+        let feedback = cozmio_memory::ExperienceSource {
+            source_ref: "experience:test:popup-confirmed".to_string(),
+            trace_id: Some("trace-2".to_string()),
+            session_id: None,
+            event_kind: "popup_confirmed".to_string(),
+            window_title: Some("微信".to_string()),
+            process_name: Some("Weixin.exe".to_string()),
+            timestamp: Some("2026-05-14T11:13:46Z".to_string()),
+            factual_text: "Popup action event_kind=popup_confirmed.".to_string(),
+            raw_ref: None,
+            artifact_refs_json: "[]".to_string(),
+        };
+        let executor = cozmio_memory::ExperienceSource {
+            source_ref: "experience:test:executor-completed".to_string(),
+            trace_id: Some("trace-3".to_string()),
+            session_id: Some("session-1".to_string()),
+            event_kind: "executor_completed".to_string(),
+            window_title: Some("Cozmio 工位".to_string()),
+            process_name: Some("cozmio.exe".to_string()),
+            timestamp: Some("2026-05-14T11:13:47Z".to_string()),
+            factual_text: "Relay event event_kind=executor_completed.".to_string(),
+            raw_ref: None,
+            artifact_refs_json: "[]".to_string(),
+        };
+
+        assert_eq!(
+            source_from_experience(feedback).source_ref.source_kind,
+            CompactionSourceKind::FeedbackRecord
+        );
+        assert_eq!(
+            source_from_experience(executor).source_ref.source_kind,
+            CompactionSourceKind::ExecutorSession
+        );
+    }
 
     fn source(
         ref_id: &str,

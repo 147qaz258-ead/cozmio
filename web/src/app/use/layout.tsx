@@ -1,10 +1,25 @@
+"use client";
+
 import { ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/use/Sidebar";
 import "@/app/use/use-shell.css";
-
 import { AuthGuard } from "@/components/auth/AuthGuard";
 
+const FULLSCREEN_ROUTES = ["/use/login"];
+
 export default function UseLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const isFullscreen = FULLSCREEN_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+
+  if (isFullscreen) {
+    return (
+      <AuthGuard>
+        {children}
+      </AuthGuard>
+    );
+  }
+
   return (
     <AuthGuard>
       <div className="use-app">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { createTask } from "@/lib/api";
 
 interface Props {
@@ -9,7 +10,9 @@ interface Props {
 }
 
 export function TaskSubmitForm({ onSuccess, onCancel }: Props) {
-  const [title, setTitle] = useState("");
+  const searchParams = useSearchParams();
+  const agentName = searchParams.get("agent");
+  const [title, setTitle] = useState(agentName ? `使用 ${agentName} 处理任务` : "");
   const [prompt, setPrompt] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [loading, setLoading] = useState(false);

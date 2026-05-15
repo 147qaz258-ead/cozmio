@@ -1,51 +1,52 @@
 {
-  "timestamp": "2026-05-14T04:05:00Z",
-  "task": "PHASE2-MEMORY-CHAIN-BOUNDARY-CLOSURE: remove direct set_hot_context mutation path from MemoryInspector and keep human_context.md read-only outside proposal apply",
-  "status": "pass",
-  "product_type": "traditional_software",
+  "timestamp": "2026-05-15T12:00:00+08:00",
+  "task": "MEMORY-PROTOCOL-REDESIGN: RP-1 through RP-7 long-term memory protocol + role separation + fact-first + model-call serialization",
+  "status": "partial_pass",
+  "product_type": "mixed: traditional_software + model_output_validation",
   "commands": [
     {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio memory_consolidation",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass",
-      "summary": "memory_consolidation tests pass, including apply_hot_context_proposal lifecycle coverage after removing the public set_hot_context mutation route and restoring the hot-context path helper."
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio prompt_context",
-      "cwd": "D:/C_Projects/Agent/cozmio",
-      "status": "pass",
-      "summary": "prompt_context tests still pass, so the stable-guide read path and runtime recall boundaries remain intact after the inspector mutation cleanup."
-    },
-    {
       "command": "cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio",
-      "cwd": "D:/C_Projects/Agent/cozmio",
       "status": "pass",
-      "summary": "Compilation passes with the existing warning baseline after unregistering set_hot_context from the Tauri invoke surface and keeping proposal apply as the explicit free-form stable-guide write path."
+      "summary": "Compiles with existing warnings only. No errors."
     },
     {
-      "command": "node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/MemoryInspector.js",
-      "cwd": "D:/C_Projects/Agent/cozmio",
+      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory",
       "status": "pass",
-      "summary": "MemoryInspector.js syntax passes after renaming the inspector entry to 稳定指南 and making human_context.md read-only with explicit guidance toward proposal apply and Run Guide maintenance."
+      "summary": "cozmio_memory crate tests pass."
+    },
+    {
+      "command": "node --check D:/C_Projects/Agent/cozmio/cozmio/src-tauri/src/components/Settings.js",
+      "status": "pass",
+      "summary": "Settings.js syntax OK."
+    },
+    {
+      "command": "cargo test -p cozmio memory_protocol/consolidation/compaction/prompt_context/model_client",
+      "status": "blocked_runtime",
+      "summary": "cozmio.exe locked by running process; test binary cannot be rebuilt. Compile check passes."
+    },
+    {
+      "command": "ollama qwen2.5:0.5b consolidation prompt sample",
+      "status": "pass_model_output",
+      "summary": "Consolidation prompt variant produces non-empty JSON output with no [ERROR]."
     }
   ],
-  "changes": [
-    {
-      "path": "cozmio/src-tauri/src/components/MemoryInspector.js",
-      "summary": "Renamed the inspector action from 热上下文 to 稳定指南, removed direct prompt-based set_hot_context editing, and rendered human_context.md as a read-only stable-guide view that points free-form updates to proposal apply and structured updates to Run Guide."
-    },
-    {
-      "path": "cozmio/src-tauri/src/main.rs",
-      "summary": "Removed set_hot_context from the imported and registered Tauri invoke commands so the UI no longer exposes a direct manual stable-guide write route."
-    },
-    {
-      "path": "cozmio/src-tauri/src/memory_consolidation.rs",
-      "summary": "Kept hot-context file writes internal and restored the explicit resolve_hot_context_path helper used by proposal application and internal write helpers after removing the public mutation command."
-    }
+  "blocking_findings": [
+    "cozmio.exe locked by running process prevents test binary rebuild; need app shutdown to fully verify.",
+    "Live product proof still BLOCKED on qwen3-vl:4b model quality (from 2026-05-12)."
+  ],
+  "completed_rps": [
+    "RP-1: Four-layer memory protocol locked",
+    "RP-2: Four roles formally separated in prompt text",
+    "RP-3: Observer prompt surface narrowed and role-declared",
+    "RP-4: Compaction declared official compression engine",
+    "RP-5: Durable protocol state surface in memory_protocol.rs",
+    "RP-6: human_context.md confirmed canonical stable guide with provenance sidecar",
+    "RP-7: Fact-first restored, no code-side semantic filtering"
   ],
   "remaining_risks": [
-    "hot_context_proposal still lives in the same underlying memory table as other memories; this pass removes the direct UI write bypass but not physical storage separation.",
-    "run_guide.json, human_context.md, and compact run_guide.md still coexist as separate guide surfaces with clearer UI semantics but without a full storage/lifecycle collapse.",
-    "StatusPanel and other debug surfaces still describe human_context.md content, but this pass did not redesign the broader stable-guide / candidate / fact layer architecture."
+    "self_iteration durable lifecycle still incomplete",
+    "prompt_context.rs still does heavy DB recall; file-first thinning not fully applied",
+    "Model-call coordinator exists but rank-based preemption not yet implemented",
+    "Native dialog code still exists in notification_manager.rs (path removed but code not deleted)"
   ]
 }

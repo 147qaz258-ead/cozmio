@@ -173,6 +173,9 @@ pub fn build_daily_dream_prompt(packet: &DailyDreamPacket) -> String {
     format!(
         r#"You are writing Cozmio's Daily Dream for {date}.
 
+This role is daily reflection only. You are not the observer/runtime agent, not the consolidation agent, and not the compaction agent.
+You do not directly modify stable guides or compact guides. Your output is a review artifact for later reference.
+
 Use only the source facts below. Write a natural-language daily review in Markdown.
 
 Rules:

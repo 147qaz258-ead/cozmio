@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { agentItems } from "@/lib/cozmio-data";
 
 const categories = ["全部", "代码", "研究", "设计", "自动化"];
 
 export function AgentGrid() {
   const [activeFilter, setActiveFilter] = useState("全部");
+  const router = useRouter();
 
   const filteredAgents = activeFilter === "全部"
     ? agentItems
@@ -55,7 +57,14 @@ export function AgentGrid() {
 
               <div className="use-agent-card-action">
                 <span className="use-agent-card-stats">{agent.cases} 次交付</span>
-                <button className="use-agent-card-btn">开始</button>
+                <button
+                  className="use-agent-card-btn"
+                  onClick={() => router.push(`/use/tasks/new?agent=${encodeURIComponent(agent.name)}`)}
+                  disabled={!agent.connected}
+                  style={!agent.connected ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                >
+                  {agent.connected ? "开始" : "待接入"}
+                </button>
               </div>
             </div>
           );

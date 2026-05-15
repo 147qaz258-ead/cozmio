@@ -148,13 +148,19 @@ export function Sidebar() {
         )}
 
         {/* User footer */}
-        <div className="use-sidebar-footer">
-          <div className="use-sidebar-avatar">U</div>
-          <div className="min-w-0 flex-1">
-            <div className="use-sidebar-user-name">User</div>
-            <div className="use-sidebar-user-plan">Free Plan</div>
+        {user && (
+          <div className="use-sidebar-footer">
+            <div className="use-sidebar-avatar">
+              {(user.name || user.email || "U").charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="use-sidebar-user-name">{user.name || user.email}</div>
+              <div className="use-sidebar-user-plan">
+                {user.role === "admin" ? "Admin" : "Free Plan"}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </aside>
     </>
   );

@@ -75,7 +75,7 @@ export function createMemoryInspector() {
         if (action === 'apply-proposal') {
             const memoryId = button.dataset.memoryId;
             await invoke('apply_hot_context_proposal', { memoryId });
-            alert('已用该提案更新热上下文 human_context.md。');
+            alert('已用该提案更新稳定指南 human_context.md。');
             await loadMemoryInspector(panel);
         }
         if (action === 'view-hot-context') {
@@ -166,7 +166,7 @@ async function viewHotContext(panel) {
             output.innerHTML = `
                 <div class="module-card memory-preview">
                     <div class="memory-row-title">稳定指南 human_context.md</div>
-                    <div class="memory-meta">此处只读。自由文本更新请通过热上下文提案的“应用提案”；结构化目标/打断偏好请在 Run Guide 中维护。</div>
+                    <div class=”memory-meta”>此处只读。自由文本更新请通过稳定指南提案的”应用提案”；结构化目标/打断偏好请在 Run Guide 中维护。</div>
                     <pre class="memory-pre">${escapeHtml(content || '（空）')}</pre>
                 </div>
             `;
@@ -182,7 +182,7 @@ function renderSnapshot(snapshot, privacyStatus, procedureStats) {
         ${renderProcedureStats(procedureStats)}
         ${renderRecallAdmission(snapshot.latest_runtime_recall_admission)}
         ${renderMemories('稳定记忆', snapshot.memories || [])}
-        ${renderMemories('热上下文提案', snapshot.hot_context_proposals || [])}
+        ${renderMemories('稳定指南提案', snapshot.hot_context_proposals || [])}
         ${renderSources(snapshot.recent_experience_sources || [])}
         ${renderRuns(snapshot.recent_consolidation_runs || [])}
         ${renderOperations(snapshot.recent_operations || [])}
@@ -353,7 +353,7 @@ function renderComparisonReport(result) {
     <div class="comparison-report">
         <div class="comparison-header">回放对比报告</div>
         <div class="comparison-section">
-            <div class="comparison-label">使用记忆（${result.admitted_memory_count} 条记忆，热上下文 ${result.hot_context_chars} 字符）</div>
+            <div class="comparison-label">使用记忆（${result.admitted_memory_count} 条记忆，稳定指南 ${result.hot_context_chars} 字符）</div>
             <pre class="memory-pre">${escapeHtml(result.with_memory_preview || '（空）')}</pre>
         </div>
         <div class="comparison-section">

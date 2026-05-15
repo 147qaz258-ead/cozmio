@@ -2,8 +2,11 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Send, Paperclip } from "lucide-react";
+import { createTask } from "@/lib/api";
+import { useUser } from "@/context/UserContext";
 
 export function InputBox() {
+  const { user } = useUser();
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -19,6 +22,10 @@ export function InputBox() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!value.trim()) return;
+    if (!user) {
+      alert("请先登录后再提交任务");
+      return;
+    }
     
     try {
       const result = await createTask({
@@ -29,9 +36,9 @@ export function InputBox() {
       setValue("");
       // Redirect to tasks list or task detail if backend provides id
       window.location.href = `/use/tasks`;
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to create task:", err);
-      alert("提交任务失败，请检查后端连接");
+      alert(`提交任务失败: ${err.message || "请检查后端连接"}`);
     }
   };
 

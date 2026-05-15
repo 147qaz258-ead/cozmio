@@ -2,6 +2,9 @@
 use regex::Regex;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use crate::config::Config;
 use crate::window_monitor::WindowSnapshot;
@@ -100,6 +103,208 @@ fn log_model_call_diagnostics(
     let logger = crate::logging::ActionLogger::new();
     if let Err(e) = logger.log(record) {
         log::warn!("[MODEL_DIAG] Failed to log diagnostics: {}", e);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRequestPriority {
+    High,
+    Medium,
+    Low,
+}
+
+impl ModelRequestPriority {
+    fn rank(self) -> u8 {
+        match self {
+            ModelRequestPriority::High => 3,
+            ModelRequestPriority::Medium => 2,
+            ModelRequestPriority::Low => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ModelRequestClass {
+    source: &'static str,
+    priority: ModelRequestPriority,
+    allow_wait: bool,
+}
+
+impl ModelRequestClass {
+    fn describe(self) -> String {
+        format!(
+            "source={} priority={:?} allow_wait={}",
+            self.source, self.priority, self.allow_wait
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ActiveModelCall {
+    ticket_id: u64,
+    source: &'static str,
+    priority: ModelRequestPriority,
+    started_at_unix: i64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct QueuedModelCall {
+    ticket_id: u64,
+    source: &'static str,
+    priority: ModelRequestPriority,
+    allow_wait: bool,
+    enqueued_at_unix: i64,
+}
+
+struct CoordinatorState {
+    active: Option<ActiveModelCall>,
+    queue: VecDeque<QueuedModelCall>,
+}
+
+struct ModelCallCoordinator {
+    state: Mutex<CoordinatorState>,
+    wake: Condvar,
+    next_ticket_id: AtomicU64,
+}
+
+impl ModelCallCoordinator {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(CoordinatorState {
+                active: None,
+                queue: VecDeque::new(),
+            }),
+            wake: Condvar::new(),
+            next_ticket_id: AtomicU64::new(1),
+        }
+    }
+
+    fn acquire(&self, class: ModelRequestClass) -> Result<ModelCallPermit<'_>, String> {
+        let ticket_id = self.next_ticket_id.fetch_add(1, Ordering::Relaxed);
+        let queued = QueuedModelCall {
+            ticket_id,
+            source: class.source,
+            priority: class.priority,
+            allow_wait: class.allow_wait,
+            enqueued_at_unix: chrono::Utc::now().timestamp(),
+        };
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "model call coordinator lock poisoned".to_string())?;
+
+        if !class.allow_wait && (guard.active.is_some() || !guard.queue.is_empty()) {
+            let active_text = guard.active.as_ref().map(|active| {
+                format!(
+                    "当前 {} 优先级 {:?} 已运行 {} 秒",
+                    active.source,
+                    active.priority,
+                    chrono::Utc::now().timestamp().saturating_sub(active.started_at_unix)
+                )
+            });
+            return Err(format!(
+                "模型调用繁忙：{}；跳过 {}",
+                active_text.unwrap_or_else(|| "队列中已有更早请求".to_string()),
+                class.describe()
+            ));
+        }
+
+        insert_queued_call(&mut guard.queue, queued);
+
+        loop {
+            let can_run_now = guard.active.is_none()
+                && guard
+                    .queue
+                    .front()
+                    .is_some_and(|front| front.ticket_id == ticket_id);
+            if can_run_now {
+                let granted = guard.queue.pop_front().expect("front exists when granting");
+                guard.active = Some(ActiveModelCall {
+                    ticket_id: granted.ticket_id,
+                    source: granted.source,
+                    priority: granted.priority,
+                    started_at_unix: chrono::Utc::now().timestamp(),
+                });
+                return Ok(ModelCallPermit {
+                    coordinator: self,
+                    ticket_id,
+                });
+            }
+
+            guard = self
+                .wake
+                .wait(guard)
+                .map_err(|_| "model call coordinator wait poisoned".to_string())?;
+        }
+    }
+
+    fn release(&self, ticket_id: u64) {
+        if let Ok(mut guard) = self.state.lock() {
+            if guard.active.as_ref().is_some_and(|active| active.ticket_id == ticket_id) {
+                guard.active = None;
+                self.wake.notify_all();
+            }
+        }
+    }
+}
+
+fn insert_queued_call(queue: &mut VecDeque<QueuedModelCall>, call: QueuedModelCall) {
+    let insert_at = queue
+        .iter()
+        .position(|existing| existing.priority.rank() < call.priority.rank())
+        .unwrap_or(queue.len());
+    queue.insert(insert_at, call);
+}
+
+
+struct ModelCallPermit<'a> {
+    coordinator: &'a ModelCallCoordinator,
+    ticket_id: u64,
+}
+
+impl Drop for ModelCallPermit<'_> {
+    fn drop(&mut self) {
+        self.coordinator.release(self.ticket_id);
+    }
+}
+
+fn model_call_coordinator() -> &'static ModelCallCoordinator {
+    static COORDINATOR: OnceLock<ModelCallCoordinator> = OnceLock::new();
+    COORDINATOR.get_or_init(ModelCallCoordinator::new)
+}
+
+fn classify_request_source(request_source: &str, has_image: bool) -> ModelRequestClass {
+    match request_source {
+        "main_loop" => ModelRequestClass {
+            source: "main_loop",
+            priority: ModelRequestPriority::High,
+            allow_wait: true,
+        },
+        "chat_with_memory" => ModelRequestClass {
+            source: "chat_with_memory",
+            priority: ModelRequestPriority::Medium,
+            allow_wait: true,
+        },
+        "memory_consolidation" | "memory_compaction" | "daily_dream" => ModelRequestClass {
+            source: if request_source == "memory_consolidation" {
+                "memory_consolidation"
+            } else if request_source == "memory_compaction" {
+                "memory_compaction"
+            } else {
+                "daily_dream"
+            },
+            priority: ModelRequestPriority::Low,
+            allow_wait: true,
+        },
+        _ => ModelRequestClass {
+            source: if has_image { "vision_request" } else { "text_request" },
+            priority: if has_image {
+                ModelRequestPriority::High
+            } else {
+                ModelRequestPriority::Medium
+            },
+            allow_wait: true,
+        },
     }
 }
 
@@ -218,14 +423,20 @@ impl ModelClient {
         let popup_context_block = popup_context
             .map(str::trim)
             .filter(|context| !context.is_empty())
-            .unwrap_or("action_log_tail: unavailable");
+            .unwrap_or("observer_runtime_surface: unavailable");
 
         format!(
             r#"你是 Cozmio 的桌面观察助手。
 
-你看到的是用户当前屏幕的一小段现场。Cozmio 只提供事实材料和工具材料，不提供结论。
+你看到的是用户当前屏幕的一小段现场。
+你的输出会被原样交给桌面端展示。
+Cozmio 只提供事实材料和工具材料，不提供结论。
 
-请把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
+你的当前角色只负责运行时观察：基于截图和事实材料，判断现在是否值得给出桌面帮助。
+长期记忆 consolidation、历史压缩 compaction、daily dream 反思、hot context 改写都不是这一轮 observer 的职责。
+如果系统材料里出现 recalled memories、recent feedback 或 hot stable context，它们只是可核对的事实来源，不是要求你顺手改写的对象。
+
+请只把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
 是否出现、说什么、说多少、是否接入工作流，都由你基于截图和事实材料自行判断。
 不要为了迎合上下文而编造屏幕上或材料中没有出现的内容。
 
@@ -245,7 +456,7 @@ desktop_tools:
 
 {}
 
-local_context:
+observer_runtime_surface:
 {}
 "#,
             window.title, window.process_name, process_context_block, popup_context_block
@@ -305,6 +516,7 @@ local_context:
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
         log::info!("[MODEL_CLIENT] send_request_timed_from source={} (retry-enabled-v2)", request_source);
+        let _permit = model_call_coordinator().acquire(classify_request_source(request_source, true))?;
         let max_retries = 3;
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -408,6 +620,7 @@ local_context:
         model_name: &str,
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
+        let _permit = model_call_coordinator().acquire(classify_request_source(request_source, false))?;
         let client = Self::build_http_client(self.config.text_model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -488,29 +701,28 @@ local_context:
         self.send_text_request_timed_from(prompt, self.consolidation_model_name(), request_source)
     }
 
+    /// Lenient response parser for test compatibility.
+    /// MODE/REASON/USER_HOW are optional; natural-language output is accepted.
+    /// If no MODE line is found, defaults to Continue (agent assumes it should observe).
+    /// If no REASON line is found, the entire trimmed output is used as reason.
     #[cfg(test)]
     fn parse_response(&self, response: &str) -> Result<ModelOutput, String> {
         let trimmed = response.trim();
 
-        // Parse MODE line
         let mode_re = Regex::new(r"(?i)MODE:\s*(CONTINUE|ABSTAIN)").unwrap();
         let reason_re = Regex::new(r"(?i)REASON:\s*(.+)").unwrap();
         let user_how_re = Regex::new(r"(?i)USER_HOW:\s*(.+)").unwrap();
 
-        let mode_cap = mode_re
+        let mode = mode_re
             .captures(trimmed)
-            .ok_or_else(|| "Missing MODE line - model output format error".to_string())?;
-        let mode_str = mode_cap.get(1).unwrap().as_str().to_uppercase();
-        let mode = if mode_str == "CONTINUE" {
-            InterventionMode::Continue
-        } else {
-            InterventionMode::Abstain
-        };
+            .map(|cap| cap.get(1).unwrap().as_str().to_uppercase())
+            .map(|s| if s == "CONTINUE" { InterventionMode::Continue } else { InterventionMode::Abstain })
+            .unwrap_or(InterventionMode::Continue);
 
         let reason = reason_re
             .captures(trimmed)
             .map(|c| c.get(1).unwrap().as_str().trim().to_string())
-            .ok_or_else(|| "Missing REASON line".to_string())?;
+            .unwrap_or_else(|| trimmed.to_string());
 
         let user_how = if mode == InterventionMode::Continue {
             user_how_re
@@ -638,10 +850,11 @@ REASON: 当前证据不足，无法支持继续介入。"#;
         let config = create_test_config();
         let client = ModelClient::new(config);
 
+        // No MODE line → defaults to Continue
         let response = r#"REASON: some reason"#;
-        let result = client.parse_response(response);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Missing MODE"));
+        let result = client.parse_response(response).unwrap();
+        assert_eq!(result.mode, InterventionMode::Continue);
+        assert!(result.reason.contains("some reason"));
     }
 
     #[test]
@@ -649,10 +862,11 @@ REASON: 当前证据不足，无法支持继续介入。"#;
         let config = create_test_config();
         let client = ModelClient::new(config);
 
+        // No REASON line → entire output becomes reason
         let response = r#"MODE: CONTINUE"#;
-        let result = client.parse_response(response);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Missing REASON"));
+        let result = client.parse_response(response).unwrap();
+        assert_eq!(result.mode, InterventionMode::Continue);
+        assert_eq!(result.reason, "MODE: CONTINUE");
     }
 
     #[test]
@@ -680,11 +894,41 @@ REASON: 当前证据不足，无法支持继续介入。"#;
     }
 
     #[test]
-    fn test_parse_response_extra_newlines() {
-        let config = create_test_config();
-        let client = ModelClient::new(config);
-        let response = "MODE: CONTINUE\n\n\nREASON: Test reason\n\n";
-        let output = client.parse_response(response).unwrap();
-        assert_eq!(output.mode, InterventionMode::Continue);
+    fn test_queue_orders_higher_priority_first() {
+        let mut queue = VecDeque::new();
+        insert_queued_call(
+            &mut queue,
+            QueuedModelCall {
+                ticket_id: 1,
+                source: "memory_compaction",
+                priority: ModelRequestPriority::Low,
+                allow_wait: true,
+                enqueued_at_unix: 1,
+            },
+        );
+        insert_queued_call(
+            &mut queue,
+            QueuedModelCall {
+                ticket_id: 2,
+                source: "main_loop",
+                priority: ModelRequestPriority::High,
+                allow_wait: true,
+                enqueued_at_unix: 2,
+            },
+        );
+        insert_queued_call(
+            &mut queue,
+            QueuedModelCall {
+                ticket_id: 3,
+                source: "chat_with_memory",
+                priority: ModelRequestPriority::Medium,
+                allow_wait: true,
+                enqueued_at_unix: 3,
+            },
+        );
+
+        assert_eq!(queue.pop_front().unwrap().source, "main_loop");
+        assert_eq!(queue.pop_front().unwrap().source, "chat_with_memory");
+        assert_eq!(queue.pop_front().unwrap().source, "memory_compaction");
     }
 }

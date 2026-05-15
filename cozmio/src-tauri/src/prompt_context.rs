@@ -265,7 +265,7 @@ fn build_popup_context_debug_with_recent_and_store(
 
 fn format_process_context(context: &ProcessContext) -> String {
     format!(
-        "process_context_facts: stay_duration_seconds={}, switches_last_minute={}",
+        "当前窗口已停留约 {} 秒，最近 1 分钟窗口切换约 {} 次。",
         context.stay_duration_seconds,
         context.switches_in_last_minute
     )
@@ -769,32 +769,11 @@ fn action_record_source_ref(record: &ActionRecord) -> String {
 fn format_recall_admission_block(admission: &RecallAdmissionResult) -> Option<String> {
     let has_feedback = !admission.feedback_facts.is_empty();
     let has_memory = !admission.memories.is_empty();
-    let has_memory_recall_facts = admission.memory_recall_facts.is_some();
-    if !has_feedback && !has_memory && !has_memory_recall_facts {
+    if !has_feedback && !has_memory {
         return None;
     }
 
-    let mut lines = vec![
-        String::from("recall_admission:"),
-        format!(
-            "- budget: max_memories={}, max_recent_feedback_facts={}, max_memory_chars={}, max_feedback_admission_chars={}, max_memory_admission_chars={}",
-            admission.budget.max_memories,
-            admission.budget.max_recent_feedback_facts,
-            admission.budget.max_memory_chars,
-            MAX_FEEDBACK_ADMISSION_BLOCK_CHARS,
-            MAX_MEMORY_ADMISSION_BLOCK_CHARS
-        ),
-    ];
-
-    if let Some(facts) = &admission.memory_recall_facts {
-        lines.push(format!(
-            "- memory_recall_facts: provider={}, vector_available={}, fallback_reason={}, result_count={}",
-            facts.provider,
-            facts.vector_available,
-            facts.fallback_reason.as_deref().unwrap_or("none"),
-            facts.result_count
-        ));
-    }
+    let mut lines = vec![String::from("这些是系统找回来的历史经验，只能当参考，不能覆盖你对当前屏幕的判断：")];
 
     if !admission.feedback_facts.is_empty() {
         lines.push(format_feedback_admission_section(
@@ -814,45 +793,27 @@ fn format_recall_admission_block(admission: &RecallAdmissionResult) -> Option<St
 }
 
 fn format_feedback_admission_section(facts: &[FeedbackFactAdmission], max_chars: usize) -> String {
-    let mut lines = vec![String::from("recent_feedback_facts:")];
+    let mut lines = vec![String::from("最近反馈：")];
     for fact in facts {
         lines.push(format!(
-            "- source_type={}, source_ref={}, event_kind={}, age_seconds={}, mechanical_score={}, mechanical_reason={}, factual_text=\"{}\"",
-            fact.source_type,
-            fact.source_ref,
-            fact.event_kind,
+            "- {}（{} 秒前，事件={}）",
+            clip(&fact.factual_text, MAX_FIELD_CHARS),
             fact.age_seconds,
-            fact.mechanical_score,
-            fact.mechanical_reason,
-            clip(&fact.factual_text, MAX_FIELD_CHARS)
+            fact.event_kind
         ));
     }
     clip(&lines.join("\n"), max_chars)
 }
 
 fn format_memory_admission_section(memories: &[MemoryAdmission], max_chars: usize) -> String {
-    let mut lines = vec![String::from("admitted_memories:")];
+    let mut lines = vec![String::from("相关历史经验：")];
     for memory in memories {
+        let last_used = memory.last_used_at.as_deref().unwrap_or("未知时间");
         lines.push(format!(
-            "- source_type={}, memory_id={}, layer={}, last_used_at={}, source_ref={}, source_refs={}, recall_source={}, provider={}, vector_available={}, score={:.4}, text_score={}, vector_score={}, fallback_reason={}, mechanical_reason={}, body=\"{}\"",
-            memory.source_type,
-            memory.memory_id,
+            "- [{}] {}（上次使用：{}）",
             memory.layer,
-            memory.last_used_at.as_deref().unwrap_or("none"),
-            memory.source_refs.first().map(String::as_str).unwrap_or("none"),
-            format_source_refs(&memory.source_refs),
-            memory.retrieval_source,
-            memory.provider,
-            memory.vector_available,
-            memory.score,
-            memory.text_score,
-            memory
-                .vector_score
-                .map(|score| format!("{score:.4}"))
-                .unwrap_or_else(|| "none".to_string()),
-            memory.fallback_reason.as_deref().unwrap_or("none"),
-            memory.mechanical_reason,
-            clip(&memory.body, MAX_MEMORY_CHARS)
+            clip(&memory.body, MAX_MEMORY_CHARS),
+            last_used
         ));
     }
     clip(&lines.join("\n"), max_chars)
