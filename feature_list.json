@@ -1070,16 +1070,133 @@
     },
     {
       "id": "BOX-DISPLAY",
-      "title": "Box Display — Raspberry Pi Kiosk 状态面板",
+      "title": "Box Display — Raspberry Pi Kiosk 内容首页",
       "type": "traditional_software",
       "status": "pass",
-      "verification_script": "cargo check -p cozmio-box-display && cargo check -p cozmio-box-worker",
+      "verification_script": "node --check cozmio-box-display/static/components/StatusPanel.js && node --check cozmio-box-display/static/main.js && cargo check --manifest-path D:/C_Projects/Agent/cozmio/cozmio/cozmio-box-display/Cargo.toml",
       "last_verification": {
         "status": "pass",
-        "timestamp": "2026-05-15",
-        "summary": "Both crates compile on Windows (Unix socket code gated with cfg(unix)). Static frontend files in place. systemd services and deploy script created."
+        "timestamp": "2026-05-16",
+        "summary": "Homepage-first hardware UI is now running on the real Raspberry Pi. cozmio-box-display.service is enabled+active on 192.168.77.87, http://127.0.0.1:8080 returns 200, chromium-browser --kiosk is running fullscreen against the homepage, lxpanel/pcmanfm desktop are hidden via LXDE-pi autostart, and an 800x480 screenshot was pulled to verification/box_kiosk/kiosk_2026-05-16T2339.png."
       },
-      "notes": "Chromium kiosk + Rust HTTP/WS server. Worker broadcasts via Unix socket to Display crate which serves static HTML/CSS/JS to Chromium kiosk on Raspberry Pi."
+      "notes": "Chromium kiosk + Rust HTTP/WS server. Native armv7 build deployed at /opt/cozmio/bin/box-display, kiosk launcher at /opt/cozmio/bin/cozmio-kiosk.sh, autostart from ~/.config/lxsession/LXDE-pi/autostart. SSH stabilized via ~/.ssh/config alias 'pi'/'cozmio-box' with cozmio_pi key and AddressFamily inet for pi.local. kiosk.sh now redirects Chromium stderr to /opt/cozmio/logs/chromium.log and clears stale SingletonLock before launch. Worker facts are rendered as a homepage-first hardware display with desktop agent sprite hero, primary content card, secondary cards, lightweight status rail, and footer rail. cozmio-box-worker is not yet deployed, so the Pi homepage currently runs against an empty state."
+    },
+    {
+      "id": "AUDIT-2026-05-16-HUMAN-CONTEXT-PATH",
+      "title": "human_context.md path unified to data_local_dir/cozmio/human_context.md",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #1",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms hot_context_path() at memory_consolidation.rs:779-781 returns base.join('cozmio').join('human_context.md'). Reused by memory_compaction.rs:302, prompt_context.rs:849-851, and exposed via memory_protocol.rs:185-186 human_context_path(). The old docs/context subdirectory path no longer exists in code. Closes deviation #1 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. Original deviation #1 said path was scattered between docs/context/ and data dir; current code consolidates on a single canonical path."
+    },
+    {
+      "id": "AUDIT-2026-05-16-PROMPT-SOURCE-LABELS",
+      "title": "Prompt source-channel labels (【当前屏幕】/【长期记忆】/【记忆召回】/【系统日志】) implemented",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #3",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms prompt_context.rs:231-255 emits four labelled channels: 【当前屏幕】/current_screen, 【长期记忆】/long_term_memory, 【记忆召回】/recall_memory, 【系统日志】/system_log. Closes deviation #3 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. PROMPT-DEBUG-OBSERVABILITY Phase 1 + provenance-channel upgrade landed without an explicit feature_list entry. This entry records that fact."
+    },
+    {
+      "id": "AUDIT-2026-05-16-FOUR-FIELD-REMOVAL",
+      "title": "Four-field MODE/REASON/USER_HOW forced rendering removed from runtime (prompt + backend + frontend)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #4",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms three layers cleaned: (1) Frontend StatusPanel.js:530-549 only renders channel/content + folded raw model output, no '看到什么/可能能帮' fields. (2) model_client.rs:712-714 MODE/REASON/USER_HOW regex lives only inside #[cfg(test)] fn parse_response at :708, not in runtime path. (3) main_loop.rs has zero matches for '看到什么|可能能帮|MODE:|REASON:'. Closes deviation #4 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. This is the most under-recorded fix: progress.txt only mentioned 'test-only parse_response relaxed' but in fact all three rendering layers were removed."
+    },
+    {
+      "id": "AUDIT-2026-05-16-DIAG-ERROR-FILTER",
+      "title": "Internal DIAG_ERROR records filtered from model context (action log tail)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #6",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms prompt_context.rs:315-317 explicitly skips DIAG_ERROR records inside format_action_log_tail: `if record.status_label == \"DIAG_ERROR\" { continue; }`. Closes deviation #6 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. The deviation document said 'needs confirmation that internal errors are not leaking'; code already filters them at the prompt-assembly boundary."
+    },
+    {
+      "id": "AUDIT-2026-05-16-ADAPTIVE-POLL-INTERVAL",
+      "title": "Adaptive sensing-gain poll interval (window activity → poll cadence)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #12",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms main_loop.rs:160-168 uses compute_effective_poll_interval() based on previous iteration's window activity. window_monitor.rs:185-215 defines SensingGainConfig + compute_effective_poll_interval. Tests at window_monitor.rs:502-560 cover at least 4 scenarios. Closes deviation #12 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. Deviation said 'fixed poll interval, no adaptation'; code now adapts cadence to window switching activity."
+    },
+    {
+      "id": "AUDIT-2026-05-16-SESSION-FEEDBACK-COMPLETE",
+      "title": "Session/episode feedback buttons fully wired (有用/没用/修正/转记忆候选/转评估样本)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #14",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms components/Sessions.js:422-446 renders the full episode-feedback set (有用/没用/转为记忆候选) and full session-feedback set (有用/没用/修正/转为记忆候选/转为评估样本). Sessions.js:592 wires invoke('create_eval_case'). Closes deviation #14 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. Deviation said 'only executor suggestion accept/ignore exists'; that statement is no longer accurate."
+    },
+    {
+      "id": "AUDIT-2026-05-16-REPLAY-COMPARISON",
+      "title": "Replay traces + comparison report end-to-end (backend + UI)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #16",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms memory_consolidation.rs:1713 pub fn replay_traces, :1750 build_replay_comparison_report, IPC registered at main.rs:202,210,313,314 (replay_traces, build_replay_comparison_report, run_suggestion_replay), and UI wired at MemoryInspector.js:14,26,109,114 with '对比选中来源' button → invoke('build_replay_comparison_report'). Closes deviation #16 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. Deviation said 'no replay comparison mechanism'; full chain now exists."
+    },
+    {
+      "id": "AUDIT-2026-05-16-CHAT-PAGE",
+      "title": "Chat page (validation surface for memory recall + consolidation model)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "audit grep: see docs/debug/2026-05-16-design-implementation-gaps-audit.md problem #18",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-16",
+        "summary": "Code audit confirms components/Chat.js exists, App.js:24,78 imports createChat and renders nav '聊天' tab, chat_commands.rs has full IPC backend including consolidation_model_name() routing and FastEmbed recall integration. Closes product-request item #18 from 2026-05-12-design-implementation-gaps.md."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. Originally listed as a new product request; implementation already shipped without explicit feature_list entry."
+    },
+    {
+      "id": "AUDIT-2026-05-16-DRIFT-LIVE-PRODUCT-PROOF",
+      "title": "LIVE-PRODUCT-PROOF model-quality attribution flagged as suspect (Pi undervoltage, not qwen3-vl)",
+      "type": "model_output_validated",
+      "status": "fail",
+      "verification_script": "audit drift section: see docs/debug/2026-05-16-design-implementation-gaps-audit.md flywheel-drift list",
+      "last_verification": {
+        "status": "fail",
+        "timestamp": "2026-05-16",
+        "summary": "Audit cross-references docs/debug/pi_vision_recovery.md against feature_list.json LIVE-PRODUCT-PROOF (status=blocked, attribution=qwen3-vl:4b model issues from 2026-05-12). pi_vision_recovery.md proves the 2026-05-12 empty-output / image-encode crash was caused by Raspberry Pi undervoltage → 600MHz throttling → 826-second jpeg encoding → triggering 300/600s software timeout. Root cause is hardware/timeout, not model quality. The blocked-on-model-quality conclusion has been carried forward 4 days without re-test."
+      },
+      "notes": "Backfilled from 2026-05-16 audit. This entry is the audit's 'attribution drift' record. Re-evaluation requires a separate model_output_validated brainstorming session — do not silently flip LIVE-PRODUCT-PROOF status."
     }
   ]
 }
