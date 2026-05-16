@@ -533,6 +533,18 @@ impl SelfIterationTrigger {
         self.unfavorable_feedback.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Read all three counters as a snapshot. Mechanical, no semantic interpretation.
+    pub fn counters_snapshot(&self) -> SelfIterationCounters {
+        SelfIterationCounters {
+            failed_evals: self.failed_evals.load(Ordering::Relaxed),
+            repeated_recoveries: self.repeated_recoveries.load(Ordering::Relaxed),
+            unfavorable_feedback: self.unfavorable_feedback.load(Ordering::Relaxed),
+            failed_eval_threshold: FAILED_EVAL_THRESHOLD,
+            repeated_recovery_threshold: REPEATED_RECOVERY_THRESHOLD,
+            unfavorable_feedback_threshold: UNFAVORABLE_FEEDBACK_THRESHOLD,
+        }
+    }
+
     /// Check if any threshold is reached. Returns the reason if triggered.
     pub fn should_propose(&self) -> Option<String> {
         let failed = self.failed_evals.load(Ordering::Relaxed);
@@ -590,6 +602,54 @@ pub fn check_self_iteration_proposal() -> Option<String> {
         "系统检测到需要自我改进：{}。建议运行 self-iteration session 来优化记忆和行为。",
         reason
     ))
+}
+
+/// Snapshot of trigger counters and their thresholds at a point in time.
+/// Pure mechanical facts; no semantic interpretation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelfIterationCounters {
+    pub failed_evals: u32,
+    pub repeated_recoveries: u32,
+    pub unfavorable_feedback: u32,
+    pub failed_eval_threshold: u32,
+    pub repeated_recovery_threshold: u32,
+    pub unfavorable_feedback_threshold: u32,
+}
+
+/// Persist a durable artifact for an auto-triggered self-iteration event.
+///
+/// Mechanical only: writes the trigger reason + counters snapshot + timestamp as a
+/// memory-protocol checkpoint, and updates the self_iteration phase status to Pending so
+/// downstream tooling can observe the open trigger. Does not perform semantic judgment,
+/// does not generate a proposal body, does not invoke a model.
+pub fn record_auto_trigger_artifact(
+    reason: &str,
+    counters: &SelfIterationCounters,
+) -> Result<crate::memory_protocol::ProtocolCheckpointRecord, String> {
+    let triggered_at = chrono::Utc::now().timestamp();
+    let trigger_id = format!("self_iter_auto_{}", Uuid::new_v4());
+    let payload = serde_json::json!({
+        "trigger_id": trigger_id,
+        "trigger_kind": "auto_threshold",
+        "reason": reason,
+        "counters": counters,
+        "triggered_at": triggered_at,
+    });
+    let checkpoint = crate::memory_protocol::write_protocol_checkpoint(
+        crate::memory_protocol::MemoryProtocolPhase::SelfIteration,
+        "auto_trigger",
+        &payload,
+    )?;
+    let status = crate::memory_protocol::ProtocolStatusRecord {
+        phase: crate::memory_protocol::MemoryProtocolPhase::SelfIteration,
+        status: crate::memory_protocol::ProtocolStatusKind::Pending,
+        updated_at: triggered_at,
+        run_id: Some(trigger_id.clone()),
+        checkpoint_id: Some(checkpoint.checkpoint_id.clone()),
+        detail: Some(format!("self_iteration auto-trigger: {}", reason)),
+    };
+    crate::memory_protocol::write_protocol_status(&status)?;
+    Ok(checkpoint)
 }
 
 #[cfg(test)]

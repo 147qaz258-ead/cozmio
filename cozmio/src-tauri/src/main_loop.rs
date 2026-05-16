@@ -229,6 +229,21 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             // Self-iteration auto-trigger: check thresholds on every idle tick
             if let Some(reason) = crate::self_iteration::self_iteration_trigger().should_propose() {
                 log::info!("[self-iteration] auto-triggered: {}", reason);
+                let counters = crate::self_iteration::self_iteration_trigger().counters_snapshot();
+                match crate::self_iteration::record_auto_trigger_artifact(&reason, &counters) {
+                    Ok(checkpoint) => {
+                        log::info!(
+                            "[self-iteration] durable artifact persisted: checkpoint_id={}",
+                            checkpoint.checkpoint_id
+                        );
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            "[self-iteration] failed to persist durable artifact: {}",
+                            err
+                        );
+                    }
+                }
                 crate::self_iteration::self_iteration_trigger().reset();
             }
         }

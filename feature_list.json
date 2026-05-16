@@ -1197,6 +1197,19 @@
         "summary": "Audit cross-references docs/debug/pi_vision_recovery.md against feature_list.json LIVE-PRODUCT-PROOF (status=blocked, attribution=qwen3-vl:4b model issues from 2026-05-12). pi_vision_recovery.md proves the 2026-05-12 empty-output / image-encode crash was caused by Raspberry Pi undervoltage → 600MHz throttling → 826-second jpeg encoding → triggering 300/600s software timeout. Root cause is hardware/timeout, not model quality. The blocked-on-model-quality conclusion has been carried forward 4 days without re-test."
       },
       "notes": "Backfilled from 2026-05-16 audit. This entry is the audit's 'attribution drift' record. Re-evaluation requires a separate model_output_validated brainstorming session — do not silently flip LIVE-PRODUCT-PROOF status."
+    },
+    {
+      "id": "SELF-ITERATION-DURABLE-ARTIFACT",
+      "title": "Self-iteration auto-trigger persists durable artifact (closes 2026-05-12 deviation #17)",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo check -p cozmio && cargo test -p cozmio self_iteration && cargo test -p cozmio memory_protocol",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-17",
+        "summary": "Added SelfIterationCounters snapshot struct + counters_snapshot() method on SelfIterationTrigger. Added free function record_auto_trigger_artifact(reason, counters) that calls memory_protocol::write_protocol_checkpoint (kind=auto_trigger) with payload {trigger_id, trigger_kind=auto_threshold, reason, counters, triggered_at} and then memory_protocol::write_protocol_status (phase=SelfIteration, status=Pending) carrying the checkpoint_id. main_loop.rs:230-249 idle-tick auto-trigger now snapshots counters, persists the artifact, logs success/failure, then resets counters as before. cargo check -p cozmio passes (pre-existing warnings only). cargo test -p cozmio self_iteration: 8 pass. cargo test -p cozmio memory_protocol: 4 pass."
+      },
+      "notes": "Mechanical-only fix. The durable artifact records the threshold-trigger fact (reason + counters + timestamp + checkpoint_id) but does NOT generate a proposal body, does NOT run a model, does NOT make any semantic judgment. Semantic interpretation of the trigger event remains the model's job downstream. This honors the language-boundary constraint stated by the user when authorising the fix."
     }
   ]
 }
