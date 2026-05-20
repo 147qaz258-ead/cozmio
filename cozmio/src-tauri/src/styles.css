@@ -574,6 +574,10 @@ body {
     background: #f8f4ec;
 }
 
+.monitor-cell-wide {
+    grid-column: 1 / -1;
+}
+
 .monitor-label {
     font-size: 11px;
     text-transform: uppercase;

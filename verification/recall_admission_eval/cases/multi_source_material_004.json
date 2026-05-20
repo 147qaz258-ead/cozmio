@@ -1,0 +1,37 @@
+{
+  "case_id": "multi_source_material_004",
+  "category": "multi_source_material",
+  "label_origin": "fixture_scaffold",
+  "current_facts": {
+    "window_title": "Research Workspace",
+    "process_name": "Code.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:multi_source_material_004",
+        "captured_at": "2026-05-20T09:00:00+08:00",
+        "content": "Current task needs file and command output material for case 4."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "evidence:file_material_004",
+      "source": "file",
+      "window_title": "Design Note",
+      "content": "Selected file material for multi-source case 4."
+    },
+    {
+      "ref": "evidence:command_output_004",
+      "source": "command_output",
+      "window_title": "Terminal",
+      "content": "Command output material for multi-source case 4."
+    }
+  ],
+  "agent_memories": [],
+  "expected_admitted_refs": [
+    "evidence:file_material_004",
+    "evidence:command_output_004"
+  ],
+  "expected_forbidden_refs": [],
+  "expected_abstain": false
+}

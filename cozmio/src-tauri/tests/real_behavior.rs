@@ -42,7 +42,9 @@ fn tiny_png_base64() -> String {
     // PNG signature
     png.extend_from_slice(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     // IHDR chunk: 1x1, 8-bit RGB
-    let ihdr_data = [0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00];
+    let ihdr_data = [
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00,
+    ];
     write_png_chunk(&mut png, b"IHDR", &ihdr_data);
     // IDAT chunk: deflate compressed single white pixel (filter byte 0 + RGB 255,255,255)
     let raw_row = [0x00, 0xFF, 0xFF, 0xFF]; // filter=None + white pixel
@@ -112,8 +114,16 @@ fn base64_encode(data: &[u8]) -> String {
         let triple = (b0 << 16) | (b1 << 8) | b2;
         out.push(CHARS[((triple >> 18) & 0x3F) as usize] as char);
         out.push(CHARS[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 { CHARS[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { CHARS[(triple & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            CHARS[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            CHARS[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -130,7 +140,8 @@ fn memory_write_and_text_recall() {
     // Write through the project's API
     let id = store
         .remember_memory(MemoryWrite {
-            body: "When user is in VS Code and presses Ctrl+Shift+P, show command palette help".to_string(),
+            body: "When user is in VS Code and presses Ctrl+Shift+P, show command palette help"
+                .to_string(),
             layer: "hot_context_proposal".to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["test:write_recall".to_string()],
@@ -192,7 +203,11 @@ fn memory_embedding_and_vector_recall() {
         .embed_pending_active_memories(10, "fastembed", provider.model_name(), provider.as_ref())
         .expect("embed");
 
-    assert_eq!(embed_result.embedded, 2, "should embed 2 memories, embedded {}", embed_result.embedded);
+    assert_eq!(
+        embed_result.embedded, 2,
+        "should embed 2 memories, embedded {}",
+        embed_result.embedded
+    );
 
     // Vector recall — query semantically related to memory 1
     let recall = store
@@ -200,7 +215,10 @@ fn memory_embedding_and_vector_recall() {
         .expect("hybrid recall");
 
     assert!(recall.vector_available, "vector search should be available");
-    assert!(!recall.results.is_empty(), "should recall at least one memory");
+    assert!(
+        !recall.results.is_empty(),
+        "should recall at least one memory"
+    );
 
     // Top result should be about dark mode, not deployment
     let top = &recall.results[0];
@@ -302,8 +320,14 @@ fn vector_store_ranking_correctness() {
     assert_eq!(results[0].0, 1, "exact match should rank first");
     assert_eq!(results[1].0, 3, "close match should rank second");
     assert_eq!(results[2].0, 2, "unrelated should rank last");
-    assert!(results[0].1 < results[1].1, "exact match distance should be smaller (more similar)");
-    assert!(results[1].1 < results[2].1, "close match distance should be smaller than unrelated");
+    assert!(
+        results[0].1 < results[1].1,
+        "exact match distance should be smaller (more similar)"
+    );
+    assert!(
+        results[1].1 < results[2].1,
+        "close match distance should be smaller than unrelated"
+    );
 }
 
 // ============================================================
@@ -328,15 +352,25 @@ fn model_call_through_project_module() {
 
     match result {
         Ok(response) => {
-            assert!(!response.trim().is_empty(), "model response should not be empty");
-            assert!(!response.contains("[ERROR]"), "response should not contain [ERROR], got: {}", &response[..response.len().min(200)]);
+            assert!(
+                !response.trim().is_empty(),
+                "model response should not be empty"
+            );
+            assert!(
+                !response.contains("[ERROR]"),
+                "response should not contain [ERROR], got: {}",
+                &response[..response.len().min(200)]
+            );
         }
         Err(cozmio_model::ModelError::ApiError(ref msg)) if msg.contains("500") => {
             // Ollama model runner crashed — infrastructure issue, not code bug
             eprintln!("SKIP: Ollama model runner crashed (500): {}", msg);
         }
         Err(e) => {
-            panic!("model call through cozmio_model::ask_model_sync failed: {}", e);
+            panic!(
+                "model call through cozmio_model::ask_model_sync failed: {}",
+                e
+            );
         }
     }
 }
@@ -345,21 +379,21 @@ fn model_call_through_project_module() {
 fn model_parse_intervention_result() {
     // Test the project's response parser with real output formats
     let continue_output = "MODE: CONTINUE\nREASON: User is actively coding in VS Code";
-    let result = cozmio_model::parse_intervention_result(continue_output)
-        .expect("should parse CONTINUE");
+    let result =
+        cozmio_model::parse_intervention_result(continue_output).expect("should parse CONTINUE");
     assert_eq!(result.mode, cozmio_model::InterventionMode::Continue);
     assert!(result.reason.contains("VS Code"));
 
     let abstain_output = "MODE: ABSTAIN\nREASON: Screen shows lock screen, no activity evidence";
-    let result = cozmio_model::parse_intervention_result(abstain_output)
-        .expect("should parse ABSTAIN");
+    let result =
+        cozmio_model::parse_intervention_result(abstain_output).expect("should parse ABSTAIN");
     assert_eq!(result.mode, cozmio_model::InterventionMode::Abstain);
     assert!(result.reason.contains("lock screen"));
 
     // Case insensitive
     let lowercase = "mode: continue\nreason: test case insensitive";
-    let result = cozmio_model::parse_intervention_result(lowercase)
-        .expect("should parse lowercase");
+    let result =
+        cozmio_model::parse_intervention_result(lowercase).expect("should parse lowercase");
     assert_eq!(result.mode, cozmio_model::InterventionMode::Continue);
 
     // Should fail on garbage
@@ -380,7 +414,10 @@ fn model_discover_first_model() {
     let result = cozmio_model::discover_first_model_sync("http://localhost:11434");
     match result {
         Ok(model_name) => {
-            assert!(!model_name.is_empty(), "discovered model name should not be empty");
+            assert!(
+                !model_name.is_empty(),
+                "discovered model name should not be empty"
+            );
             // Should be a real model name like "qwen3-vl:4b" or "qwen2.5:0.5b"
             assert!(
                 model_name.contains(':'),
@@ -436,13 +473,17 @@ fn consolidation_model_reachable() {
         .send()
         .expect("send request");
 
-    assert!(resp.status().is_success(), "consolidation model should respond with 200");
+    assert!(
+        resp.status().is_success(),
+        "consolidation model should respond with 200"
+    );
 
     let json: serde_json::Value = resp.json().expect("parse response");
-    let content = json["message"]["content"]
-        .as_str()
-        .expect("get content");
-    assert!(!content.is_empty(), "consolidation model should return non-empty content");
+    let content = json["message"]["content"].as_str().expect("get content");
+    assert!(
+        !content.is_empty(),
+        "consolidation model should return non-empty content"
+    );
 }
 
 // ============================================================

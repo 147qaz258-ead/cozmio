@@ -75,9 +75,12 @@ mod unix_impl {
     /// - Fire-and-forget: write failures are silently ignored
     /// - Runs socket accept in a background thread
     /// - Cheaply cloneable (shared inner state via Arc)
+    /// - Replays last worker_status + model_status to newly connected clients
     #[derive(Clone)]
     pub struct DisplayBroadcaster {
         client: Arc<Mutex<Option<UnixStream>>>,
+        /// Cached JSON lines for replay on new client connect
+        cached_status: Arc<Mutex<Vec<String>>>,
     }
 
     impl DisplayBroadcaster {
@@ -101,14 +104,23 @@ mod unix_impl {
                 .ok();
 
             let client: Arc<Mutex<Option<UnixStream>>> = Arc::new(Mutex::new(None));
+            let cached_status: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
             let client_clone = client.clone();
+            let cached_clone = cached_status.clone();
 
             thread::spawn(move || {
                 log::info!("Display broadcaster: listening on {}", SOCKET_PATH);
                 loop {
                     match listener.accept() {
-                        Ok((stream, _addr)) => {
+                        Ok((mut stream, _addr)) => {
                             log::info!("Display broadcaster: client connected");
+                            // Replay cached status events to the new client
+                            if let Ok(cached) = cached_clone.lock() {
+                                for line in cached.iter() {
+                                    let _ = stream.write_all(line.as_bytes());
+                                }
+                                log::info!("Display broadcaster: replayed {} cached events", cached.len());
+                            }
                             let mut guard = client_clone.lock().unwrap();
                             *guard = Some(stream);
                         }
@@ -124,12 +136,36 @@ mod unix_impl {
                 }
             });
 
-            Some(Self { client })
+            Some(Self { client, cached_status })
         }
 
         /// Broadcast an event to the connected display client.
         /// Fire-and-forget: failures are silently ignored.
+        /// Worker_status and model_status events are cached for replay on reconnect.
         pub fn broadcast(&self, event: DisplayEvent) {
+            let mut json = match serde_json::to_string(&event) {
+                Ok(j) => j,
+                Err(_) => return,
+            };
+            json.push('\n');
+
+            // Cache worker_status and model_status for replay on new client connect
+            match &event {
+                DisplayEvent::WorkerStatus { .. } | DisplayEvent::ModelStatus { .. } => {
+                    if let Ok(mut cached) = self.cached_status.lock() {
+                        // Replace existing entry of same type, or append
+                        let tag = match &event {
+                            DisplayEvent::WorkerStatus { .. } => "worker_status",
+                            DisplayEvent::ModelStatus { .. } => "model_status",
+                            _ => "",
+                        };
+                        cached.retain(|line| !line.contains(&format!("\"type\":\"{}\"", tag)));
+                        cached.push(json.clone());
+                    }
+                }
+                _ => {}
+            }
+
             let mut guard = match self.client.lock() {
                 Ok(g) => g,
                 Err(_) => return,
@@ -139,12 +175,6 @@ mod unix_impl {
                 Some(s) => s,
                 None => return, // No client connected
             };
-
-            let mut json = match serde_json::to_string(&event) {
-                Ok(j) => j,
-                Err(_) => return,
-            };
-            json.push('\n');
 
             if stream.write_all(json.as_bytes()).is_err() {
                 // Client disconnected, clear it

@@ -6,6 +6,12 @@ pub trait EmbeddingProvider: Send + Sync {
     fn embed(&self, text: &str) -> Result<Vec<f32>, MemoryError>;
     fn dimension(&self) -> usize;
     fn is_available(&self) -> bool;
+    fn is_compiled(&self) -> bool {
+        true
+    }
+    fn unavailable_reason(&self) -> Option<&str> {
+        None
+    }
     fn model_name(&self) -> &str {
         "unknown"
     }
@@ -28,13 +34,31 @@ pub fn create_provider(
     match provider_type {
         ProviderType::FastEmbed => {
             let fp = crate::embed_fastreembed::FastEmbedProvider::new()?;
-            if fp.is_available() {
-                Ok(Arc::new(fp))
-            } else {
-                Ok(Arc::new(crate::embed_disabled::DisabledProvider) as Arc<dyn EmbeddingProvider>)
-            }
+            Ok(Arc::new(fp))
         }
         ProviderType::Mock => Ok(Arc::new(crate::embed_mock::MockProvider::new(384))),
         ProviderType::Disabled => Ok(Arc::new(crate::embed_disabled::DisabledProvider)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fastembed_provider_reports_compile_availability_and_model_facts() {
+        let provider = create_provider(ProviderType::FastEmbed).unwrap();
+
+        assert_eq!(provider.model_name(), "fastembed-default");
+        assert_eq!(provider.dimension(), 384);
+        assert_eq!(provider.is_compiled(), cfg!(feature = "fastembed"));
+
+        if !cfg!(feature = "fastembed") {
+            assert!(!provider.is_available());
+            assert_eq!(
+                provider.unavailable_reason(),
+                Some("fastembed_feature_not_compiled")
+            );
+        }
     }
 }

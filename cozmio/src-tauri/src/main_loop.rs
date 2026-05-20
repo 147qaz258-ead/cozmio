@@ -8,27 +8,37 @@ use crate::model_client::ModelClient;
 use crate::prompt_context::build_popup_context_debug;
 use crate::tray::TrayState;
 use crate::ui_state::{
-    JudgmentInfo, PendingConfirmationInfo, PromptDebugChannel, PromptDebugInfo, WindowInfo,
+    JudgmentInfo, PendingConfirmationInfo, PromptDebugChannel, PromptDebugInfo, RuntimeSignalInfo,
+    WindowInfo,
 };
 use crate::updater::{load_update_state, save_update_state, UpdateChecker, UpdateState};
 use crate::window_monitor::WindowMonitor;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Tracks model health — logs consecutive errors but does NOT silently switch models.
 struct ModelHealth {
     consecutive_errors: u32,
     model_name: String,
+    cooldown_until: Option<Instant>,
+    last_error_text: Option<String>,
+    cooldown_signal_recorded: bool,
 }
 
 impl ModelHealth {
+    const COOLDOWN_AFTER_ERRORS: u32 = 3;
+    const COOLDOWN_SECS: u64 = 60;
+
     fn new(model_name: String) -> Self {
         ModelHealth {
             consecutive_errors: 0,
             model_name,
+            cooldown_until: None,
+            last_error_text: None,
+            cooldown_signal_recorded: false,
         }
     }
 
@@ -41,10 +51,28 @@ impl ModelHealth {
             );
         }
         self.consecutive_errors = 0;
+        self.cooldown_until = None;
+        self.last_error_text = None;
+        self.cooldown_signal_recorded = false;
     }
 
-    fn record_error(&mut self) {
-        self.consecutive_errors += 1;
+    fn record_error(&mut self, error_text: &str) {
+        self.record_error_at(error_text, Instant::now());
+    }
+
+    fn record_error_at(&mut self, error_text: &str, now: Instant) {
+        if is_model_cooldown_error(error_text) {
+            self.consecutive_errors += 1;
+        } else {
+            self.consecutive_errors = 0;
+        }
+        self.last_error_text = Some(error_text.to_string());
+
+        if self.consecutive_errors >= Self::COOLDOWN_AFTER_ERRORS {
+            self.cooldown_until = Some(now + Duration::from_secs(Self::COOLDOWN_SECS));
+            self.cooldown_signal_recorded = false;
+        }
+
         log::warn!(
             "[MODEL_HEALTH] {} consecutive errors on model {} — not degrading; user must change model in settings",
             self.consecutive_errors,
@@ -52,9 +80,42 @@ impl ModelHealth {
         );
     }
 
+    fn is_cooling_down(&self) -> bool {
+        self.is_cooling_down_at(Instant::now())
+    }
+
+    fn is_cooling_down_at(&self, now: Instant) -> bool {
+        self.cooldown_until
+            .map(|until| until > now)
+            .unwrap_or(false)
+    }
+
+    fn cooldown_remaining_secs(&self) -> u64 {
+        self.cooldown_remaining_secs_at(Instant::now())
+    }
+
+    fn cooldown_remaining_secs_at(&self, now: Instant) -> u64 {
+        self.cooldown_until
+            .map(|until| {
+                let remaining_ms = until.saturating_duration_since(now).as_millis();
+                ((remaining_ms + 999) / 1000).max(1) as u64
+            })
+            .unwrap_or(0)
+    }
+
+    fn mark_cooldown_signal_recorded(&mut self) {
+        self.cooldown_signal_recorded = true;
+    }
+
     fn current_model(&self) -> &str {
         &self.model_name
     }
+}
+
+fn is_model_cooldown_error(error_text: &str) -> bool {
+    error_text.contains("模型调用繁忙")
+        || error_text.contains("HTTP request failed")
+        || error_text.contains("timed out")
 }
 
 /// Queued popup output waiting for display/confirmation
@@ -225,6 +286,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             crate::memory_consolidation::schedule_idle_consolidation_if_due();
             crate::memory_compaction::schedule_runtime_compaction_if_due();
             crate::memory_commands::schedule_embedding_backfill_if_due();
+            crate::memory_commands::schedule_event_embedding_backfill_if_due();
 
             // Self-iteration auto-trigger: check thresholds on every idle tick
             if let Some(reason) = crate::self_iteration::self_iteration_trigger().should_propose() {
@@ -360,10 +422,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             if let Err(e) =
                 crate::notification_manager::send_confirmation_notification(&notification_pending)
             {
-                log::error!(
-                    "[OUTPUT_INBOX] Failed to send queued notification: {}",
-                    e
-                );
+                log::error!("[OUTPUT_INBOX] Failed to send queued notification: {}", e);
             }
             commands::emit_state_update(&app_handle);
             thread::sleep(poll_interval);
@@ -460,6 +519,42 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             snapshot.timestamp,
         );
 
+        if model_health.is_cooling_down() {
+            let remaining_secs = model_health.cooldown_remaining_secs();
+            let signal = build_model_cooldown_signal(
+                &model_health,
+                remaining_secs,
+                Some(&snapshot.window_info.title),
+                Some(&snapshot.window_info.process_name),
+            );
+            commands::store_runtime_signal(&app_handle, Some(signal));
+            store_model_cooldown_judgment(
+                &app_handle,
+                remaining_secs,
+                Some(process_context.clone()),
+            );
+            if !model_health.cooldown_signal_recorded {
+                log_model_cooldown_action(
+                    &logger,
+                    &snapshot.window_info.title,
+                    remaining_secs,
+                    model_health.current_model(),
+                    model_health.last_error_text.as_deref(),
+                );
+                model_health.mark_cooldown_signal_recorded();
+            }
+            set_tray_state(&app_handle, TrayState::Idle);
+            commands::emit_state_update(&app_handle);
+            monitor.push_snapshot(
+                snapshot.window_info.title.clone(),
+                snapshot.window_info.process_name.clone(),
+                snapshot.timestamp,
+            );
+            last_process_context = Some(process_context.clone());
+            thread::sleep(poll_interval);
+            continue;
+        }
+
         // Step 6: Build compact local context and call model - returns raw output without parsing
         let popup_debug = build_popup_context_debug(
             &logger,
@@ -486,11 +581,42 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         ) {
             Ok(output) => {
                 model_health.record_success();
+                commands::store_runtime_signal(&app_handle, None);
                 output
             }
             Err(e) => {
-                model_health.record_error();
+                model_health.record_error(&e);
                 log::error!("Model call failed: {}", e);
+                if model_health.is_cooling_down() {
+                    let remaining_secs = model_health.cooldown_remaining_secs();
+                    let signal = build_model_cooldown_signal(
+                        &model_health,
+                        remaining_secs,
+                        Some(&snapshot.window_info.title),
+                        Some(&snapshot.window_info.process_name),
+                    );
+                    commands::store_runtime_signal(&app_handle, Some(signal));
+                    if !model_health.cooldown_signal_recorded {
+                        log_model_cooldown_action(
+                            &logger,
+                            &snapshot.window_info.title,
+                            remaining_secs,
+                            model_health.current_model(),
+                            model_health.last_error_text.as_deref(),
+                        );
+                        model_health.mark_cooldown_signal_recorded();
+                    }
+                    set_tray_state(&app_handle, TrayState::Idle);
+                    commands::store_pending_confirmation(&app_handle, None);
+                    store_model_cooldown_judgment(
+                        &app_handle,
+                        remaining_secs,
+                        Some(process_context.clone()),
+                    );
+                    commands::emit_state_update(&app_handle);
+                    thread::sleep(poll_interval);
+                    continue;
+                }
                 // Recovery-to-decision bridge: classify failure, record recovery,
                 // and create a decision item for the user to resolve.
                 let recovery_trace_id =
@@ -1063,11 +1189,103 @@ fn store_error_judgment(
     }
 }
 
+fn build_model_cooldown_signal(
+    model_health: &ModelHealth,
+    remaining_secs: u64,
+    window_title: Option<&str>,
+    process_name: Option<&str>,
+) -> RuntimeSignalInfo {
+    let observed_at = chrono::Utc::now().timestamp();
+    let error_text = model_health.last_error_text.clone().unwrap_or_default();
+    RuntimeSignalInfo {
+        signal_id: format!("model-health-{observed_at}"),
+        source: "main_loop".to_string(),
+        observed_at,
+        window_title: window_title.map(|value| value.to_string()),
+        process_name: process_name.map(|value| value.to_string()),
+        facts: vec![
+            format!("same_error_count={}", model_health.consecutive_errors),
+            "request_source=main_loop".to_string(),
+            format!("model_name={}", model_health.current_model()),
+            format!("cooldown_remaining_seconds={remaining_secs}"),
+            format!("error_text={}", truncate_chars(&error_text, 240)),
+        ],
+        source_refs: vec!["main_loop:model_health".to_string()],
+        raw_excerpt: if error_text.is_empty() {
+            None
+        } else {
+            Some(truncate_chars(&error_text, 500))
+        },
+    }
+}
+
+fn store_model_cooldown_judgment(
+    app_handle: &AppHandle,
+    remaining_secs: u64,
+    process_context: Option<crate::window_monitor::ProcessContext>,
+) {
+    let text = format!("模型暂时不可用，观察暂停 {} 秒", remaining_secs);
+    commands::store_last_judgment(
+        app_handle,
+        Some(JudgmentInfo {
+            judgment: "MODEL_COOLDOWN".to_string(),
+            model_text: text.clone(),
+            status_label: text,
+            confidence_score: 0.0,
+            grounds: "request_source=main_loop".to_string(),
+            system_action: "model-cooldown".to_string(),
+            process_context,
+        }),
+    );
+}
+
+fn log_model_cooldown_action(
+    logger: &ActionLogger,
+    window_title: &str,
+    remaining_secs: u64,
+    model_name: &str,
+    error_text: Option<&str>,
+) {
+    let error_text = error_text.unwrap_or_default();
+    if let Err(error) = logger.log_factual(FactualActionRecord {
+        timestamp: chrono::Utc::now().timestamp(),
+        trace_id: None,
+        session_id: None,
+        window_title: window_title.to_string(),
+        event_type: FactualEventType::ModelError,
+        system_route: SystemRoute::Unknown,
+        original_judgment: "MODEL_COOLDOWN".to_string(),
+        execution_result_str: format!("model-cooldown:{remaining_secs}s"),
+        raw_model_text: None,
+        model_name: Some(model_name.to_string()),
+        captured_at: None,
+        call_started_at: None,
+        call_duration_ms: None,
+        execution_result: Some(format!("cooldown_remaining_seconds={remaining_secs}")),
+        error_text: Some(error_text.to_string()),
+        user_feedback: None,
+        request_source: Some("main_loop".to_string()),
+        has_image: None,
+        http_status: None,
+        transport_error: Some(error_text.to_string()),
+    }) {
+        log::error!("Failed to log model cooldown action: {}", error);
+    }
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    if value.chars().count() <= max_chars {
+        return value.to_string();
+    }
+    value.chars().take(max_chars).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::should_skip_unchanged_window;
-    use super::{OutputInbox, QueuedOutput};
+    use super::{ModelHealth, OutputInbox, QueuedOutput};
     use crate::config::Config;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn unchanged_window_skips_before_recheck_deadline() {
@@ -1129,6 +1347,44 @@ mod tests {
 
         assert!(inbox.dequeue().is_none());
     }
+
+    #[test]
+    fn model_health_enters_cooldown_after_three_transport_errors() {
+        let mut health = ModelHealth::new("qwen3-vl:4b".to_string());
+        let now = Instant::now();
+
+        health.record_error_at("模型调用繁忙：当前 memory_consolidation", now);
+        assert!(!health.is_cooling_down_at(now));
+        health.record_error_at(
+            "HTTP request failed while calling Ollama",
+            now + Duration::from_secs(1),
+        );
+        assert!(!health.is_cooling_down_at(now + Duration::from_secs(1)));
+        health.record_error_at("request timed out", now + Duration::from_secs(2));
+
+        assert!(health.is_cooling_down_at(now + Duration::from_secs(2)));
+        assert_eq!(
+            health.cooldown_remaining_secs_at(now + Duration::from_secs(2)),
+            60
+        );
+    }
+
+    #[test]
+    fn model_health_success_clears_error_count_and_cooldown() {
+        let mut health = ModelHealth::new("qwen3-vl:4b".to_string());
+        let now = Instant::now();
+
+        health.record_error_at("模型调用繁忙", now);
+        health.record_error_at("HTTP request failed", now + Duration::from_secs(1));
+        health.record_error_at("timed out", now + Duration::from_secs(2));
+        assert!(health.is_cooling_down_at(now + Duration::from_secs(2)));
+
+        health.record_success();
+
+        assert_eq!(health.consecutive_errors, 0);
+        assert!(!health.is_cooling_down_at(now + Duration::from_secs(3)));
+        assert!(health.last_error_text.is_none());
+    }
 }
 
 fn log_follow_up_action(
@@ -1180,7 +1436,6 @@ fn user_facing_error_text(error_kind: &str, message: &str) -> String {
     }
 }
 
-
 fn model_output_for_workbench(raw_text: &str, confirmation_message: Option<&str>) -> String {
     let mut display_text = strip_cozmio_tool_call_blocks(raw_text).trim().to_string();
     if display_text.is_empty() {
@@ -1188,8 +1443,10 @@ fn model_output_for_workbench(raw_text: &str, confirmation_message: Option<&str>
     }
 
     if let Some(message) = confirmation_message {
-        display_text.push_str("
-需要用户确认：");
+        display_text.push_str(
+            "
+需要用户确认：",
+        );
         display_text.push_str(message.trim());
     }
 

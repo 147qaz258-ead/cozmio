@@ -1,0 +1,45 @@
+{
+  "audit_name": "runtime_recall_trace_audit_2026_05_19",
+  "generated_at": "2026-05-19T18:46:30+08:00",
+  "trace_source_dir": "C:/Users/29913/AppData/Local/cozmio/memory/recall_traces",
+  "sample": {
+    "trace_count": 26,
+    "route_count": 48,
+    "route_fallback_or_error_count": 42,
+    "vector_unavailable_route_count": 42,
+    "admitted_count": 22,
+    "traces_with_admissions": 14
+  },
+  "top_fallbacks": [
+    {
+      "reason": "memory_db_unavailable",
+      "count": 24
+    },
+    {
+      "reason": "embedding_provider_not_configured",
+      "count": 14
+    },
+    {
+      "reason": "no_active_agent_memory_embeddings_for_model:live-proof-test-provider:dimension:3",
+      "count": 2
+    },
+    {
+      "reason": "memory_events_search_error:Database error: no such column: Claude",
+      "count": 2
+    }
+  ],
+  "quality_claim": {
+    "can_claim_98_percent": false,
+    "reason": "The available live traces are not labeled for semantic usefulness, and the retrieval routes are not consistently healthy. This audit can measure route health and trace completeness, but it cannot prove 98% useful recall precision.",
+    "minimum_required_for_98_claim": "At least 50 labeled runtime traces with expected useful and forbidden admissions, zero route errors for active sources, and precision >= 0.98."
+  },
+  "fixed_in_this_slice": [
+    "FTS query construction now mechanically tokenizes and quotes raw query text before SQLite FTS5 MATCH, so window titles such as 'Cozmio - Claude Code' are not parsed as FTS query syntax.",
+    "FTS bm25 is exposed as -bm25 so higher score means better match, matching the rest of the recall ranking convention."
+  ],
+  "remaining_blockers": [
+    "memory_db_unavailable appears in most audited live routes.",
+    "embedding_provider_not_configured appears in live traces, so vector recall cannot be assumed active.",
+    "The runtime trace set lacks human or fixture labels for usefulness, so semantic admission precision remains unknown."
+  ]
+}

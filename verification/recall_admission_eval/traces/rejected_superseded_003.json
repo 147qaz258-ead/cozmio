@@ -1,0 +1,47 @@
+{
+  "trace_id": "eval-rejected_superseded_003",
+  "captured_at": 1779277200000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:rejected_superseded_003",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Memory Lifecycle cozmio.exe Lifecycle debug case 3.",
+      "window_title": "Memory Lifecycle",
+      "process_name": "cozmio.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "agent_memory_lifecycle_filtered",
+      "source_table": "agent_memories",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 2,
+      "duration_ms": 2
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "agent_memory:active_memory_003",
+      "source_table": "agent_memories",
+      "source_type": "agent_memory",
+      "score_text": 3,
+      "score_vector": 0.9,
+      "score_final": 0.9,
+      "admission_reason": "mechanical_fixture_score=0.9",
+      "prompt_channel": "recall_memory",
+      "content_excerpt": "Active memory for lifecycle gate case 3.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": [
+    {
+      "candidate_ref": "agent_memory:rejected_memory_003",
+      "source_table": "agent_memories",
+      "reason": "fixture_lifecycle_rejected_not_admitted"
+    }
+  ]
+}

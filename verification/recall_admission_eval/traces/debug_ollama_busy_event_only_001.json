@@ -1,0 +1,40 @@
+{
+  "trace_id": "eval-debug-ollama-busy-event-only-001",
+  "captured_at": 1778848800000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:current_window",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Ollama service log powershell.exe local model service error log",
+      "window_title": "Ollama service log",
+      "process_name": "powershell.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "memory_events_hybrid_vector",
+      "source_table": "memory_events",
+      "provider": "model:test-provider;dimension:3",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 4
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "memory_event:ollama_502_2026_05_19",
+      "source_table": "memory_events",
+      "source_type": "window_snapshot",
+      "score_text": null,
+      "score_vector": 0.91,
+      "score_final": 0.91,
+      "admission_reason": "route=memory_events_hybrid_vector;score=0.9100;total_fts=0;total_vec=1",
+      "prompt_channel": "recall_memory",
+      "content_excerpt": "Earlier trace showed Ollama returned HTTP 502 during model generation.",
+      "window_title": "Ollama API monitor",
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": []
+}

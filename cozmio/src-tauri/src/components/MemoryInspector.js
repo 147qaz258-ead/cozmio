@@ -11,6 +11,13 @@ export function createMemoryInspector() {
             <button class="btn btn-secondary" data-action="build-packet">构建上下文包</button>
             <button class="btn btn-secondary" data-action="view-hot-context">稳定指南</button>
             <button class="btn btn-secondary" data-action="run-consolidation">运行整理</button>
+            <button class="btn btn-secondary" data-action="import-app-log-source">导入 App Log</button>
+            <button class="btn btn-secondary" data-action="import-file-source">导入文件事实</button>
+            <button class="btn btn-secondary" data-action="record-link-source">记录链接事实</button>
+            <button class="btn btn-secondary" data-action="record-command-source">记录命令输出</button>
+            <button class="btn btn-secondary" data-action="import-transcript-source">导入 Transcript</button>
+            <button class="btn btn-secondary" data-action="check-screenpipe">检查 Screenpipe</button>
+            <button class="btn btn-secondary" data-action="import-screenpipe">导入 Screenpipe</button>
             <button class="btn btn-secondary" data-action="replay-selected" style="display:none">对比选中来源</button>
         </div>
         <div id="memory-build-output" class="memory-build-output"></div>
@@ -106,6 +113,80 @@ export function createMemoryInspector() {
                 if (output) output.innerHTML = `<div class="empty-state">记忆整理失败：${escapeHtml(String(err))}</div>`;
             }
         }
+        if (action === 'import-file-source') {
+            const path = window.prompt('输入要导入的本地文件路径：', '');
+            if (!path) return;
+            await runBuiltInSourceImport(panel, 'import_file_path_to_memory', { path, maxChars: 4000 });
+        }
+        if (action === 'import-app-log-source') {
+            const path = window.prompt('可选：输入 action_log.jsonl 路径；留空使用默认路径：', '') || null;
+            await runBuiltInSourceImport(panel, 'import_app_log_to_memory', { path, limit: 100 });
+        }
+        if (action === 'import-transcript-source') {
+            const path = window.prompt('输入要导入的 agent transcript 文件路径：', '');
+            if (!path) return;
+            await runBuiltInSourceImport(panel, 'import_agent_transcript_file_to_memory', { path, maxChars: 4000 });
+        }
+        if (action === 'record-link-source') {
+            const url = window.prompt('输入链接 URL：', '');
+            if (!url) return;
+            const title = window.prompt('可选：链接标题：', '') || null;
+            const excerpt = window.prompt('可选：原文摘录/备注：', '') || null;
+            await runBuiltInSourceImport(panel, 'record_link_to_memory', {
+                input: { url, title, excerpt },
+            });
+        }
+        if (action === 'record-command-source') {
+            const command = window.prompt('输入命令：', '');
+            if (!command) return;
+            const exitCodeText = window.prompt('可选：exit_code：', '');
+            const outputText = window.prompt('粘贴命令输出事实：', '') || '';
+            const exitCode = exitCodeText && exitCodeText.trim() !== ''
+                ? Number(exitCodeText)
+                : null;
+            await runBuiltInSourceImport(panel, 'record_command_output_to_memory', {
+                input: {
+                    command,
+                    exit_code: Number.isFinite(exitCode) ? exitCode : null,
+                    output: outputText,
+                    trace_id: null,
+                },
+            });
+        }
+        if (action === 'check-screenpipe') {
+            const output = panel.querySelector('#memory-build-output');
+            if (output) output.textContent = '正在检查 Screenpipe 事实源...';
+            try {
+                const result = await invoke('check_screenpipe_health', { baseUrl: null });
+                if (output) output.innerHTML = renderScreenpipeHealth(result);
+            } catch (err) {
+                if (output) output.innerHTML = `<div class="empty-state">Screenpipe 检查失败：${escapeHtml(String(err))}</div>`;
+            }
+        }
+        if (action === 'import-screenpipe') {
+            const output = panel.querySelector('#memory-build-output');
+            if (output) output.textContent = '正在导入 Screenpipe 最近事实...';
+            const query = window.prompt('可选：关键词过滤（留空=最近事实）：', '') || null;
+            const appName = window.prompt('可选：应用名过滤，如 Code.exe（留空=不限）：', '') || null;
+            const startTime = window.prompt('可选：开始时间 ISO8601（留空=不限）：', '') || null;
+            const endTime = window.prompt('可选：结束时间 ISO8601（留空=不限）：', '') || null;
+            try {
+                const result = await invoke('import_screenpipe_search_to_memory', {
+                    query,
+                    limit: 20,
+                    appName,
+                    windowName: null,
+                    startTime,
+                    endTime,
+                    contentType: null,
+                    baseUrl: null,
+                });
+                if (output) output.innerHTML = renderScreenpipeImportResult(result);
+                await loadMemoryInspector(panel);
+            } catch (err) {
+                if (output) output.innerHTML = `<div class="empty-state">Screenpipe 导入失败：${escapeHtml(String(err))}</div>`;
+            }
+        }
         if (action === 'replay-selected') {
             if (selectedSources.size === 0) return;
             const output = panel.querySelector('#memory-build-output');
@@ -174,6 +255,33 @@ async function viewHotContext(panel) {
     } catch (err) {
         body.innerHTML = `<div class="empty-state">稳定指南读取失败：${escapeHtml(String(err))}</div>`;
     }
+}
+
+async function runBuiltInSourceImport(panel, command, payload) {
+    const output = panel.querySelector('#memory-build-output');
+    if (output) output.textContent = '正在记录内建事实源...';
+    try {
+        const result = await invoke(command, payload);
+        if (output) output.innerHTML = Array.isArray(result)
+            ? renderBuiltInSourceImportResults(result)
+            : renderBuiltInSourceImportResult(result);
+        await loadMemoryInspector(panel);
+    } catch (err) {
+        if (output) output.innerHTML = `<div class="empty-state">事实源记录失败：${escapeHtml(String(err))}</div>`;
+    }
+}
+
+function renderBuiltInSourceImportResults(results) {
+    if (!results.length) {
+        return '<div class="empty-state">没有导入新的事实源记录。</div>';
+    }
+    return `
+    <div class="module-card memory-preview">
+        <div class="memory-row-title">内建事实源批量导入结果</div>
+        <div class="memory-meta">count=${escapeHtml(String(results.length))}</div>
+        ${results.slice(0, 20).map(renderBuiltInSourceImportResult).join('')}
+    </div>
+    `;
 }
 
 function renderSnapshot(snapshot, privacyStatus, procedureStats) {
@@ -313,6 +421,127 @@ function renderSources(sources) {
             <div class="memory-meta">trace_id=${escapeHtml(source.trace_id || '-')} raw_ref=${escapeHtml(source.raw_ref || '-')}</div>
         </div>
     `).join(''));
+}
+
+function renderScreenpipeHealth(result) {
+    return `
+    <div class="module-card memory-preview">
+        <div class="memory-row-title">Screenpipe 事实源 health</div>
+        <div class="monitor-grid">
+            <div class="monitor-cell">
+                <div class="monitor-label">base_url</div>
+                <div class="monitor-value">${escapeHtml(result?.base_url || '-')}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">available</div>
+                <div class="monitor-value">${escapeHtml(String(result?.available ?? false))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">enabled</div>
+                <div class="monitor-value">${escapeHtml(String(result?.enabled ?? true))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">status_code</div>
+                <div class="monitor-value">${escapeHtml(String(result?.status_code ?? '-'))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">checked_at</div>
+                <div class="monitor-value">${escapeHtml(result?.checked_at || '-')}</div>
+            </div>
+            ${result?.error ? `
+            <div class="monitor-cell monitor-cell-wide">
+                <div class="monitor-label">error</div>
+                <div class="monitor-value monitor-break">${escapeHtml(result.error)}</div>
+            </div>
+            ` : ''}
+        </div>
+    </div>
+    `;
+}
+
+function renderScreenpipeImportResult(result) {
+    const errors = Array.isArray(result?.errors) ? result.errors : [];
+    return `
+    <div class="module-card memory-preview">
+        <div class="memory-row-title">Screenpipe 导入结果</div>
+        <div class="monitor-grid">
+            <div class="monitor-cell">
+                <div class="monitor-label">base_url</div>
+                <div class="monitor-value">${escapeHtml(result?.base_url || '-')}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">requested_limit</div>
+                <div class="monitor-value">${escapeHtml(String(result?.requested_limit ?? '-'))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">content_type</div>
+                <div class="monitor-value">${escapeHtml(result?.content_type || '-')}</div>
+            </div>
+            <div class="monitor-cell monitor-cell-wide">
+                <div class="monitor-label">filters</div>
+                <div class="monitor-value monitor-break">${escapeHtml([
+                    result?.query ? `q=${result.query}` : null,
+                    result?.app_name ? `app=${result.app_name}` : null,
+                    result?.window_name ? `window=${result.window_name}` : null,
+                    result?.start_time ? `start=${result.start_time}` : null,
+                    result?.end_time ? `end=${result.end_time}` : null,
+                ].filter(Boolean).join(' · ') || 'none')}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">fetched</div>
+                <div class="monitor-value">${escapeHtml(String(result?.fetched ?? 0))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">imported</div>
+                <div class="monitor-value">${escapeHtml(String(result?.imported ?? 0))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">skipped</div>
+                <div class="monitor-value">${escapeHtml(String(result?.skipped ?? 0))}</div>
+            </div>
+            ${errors.length ? `
+            <div class="monitor-cell monitor-cell-wide">
+                <div class="monitor-label">errors</div>
+                <div class="monitor-value monitor-break">${escapeHtml(errors.join('\n'))}</div>
+            </div>
+            ` : ''}
+        </div>
+    </div>
+    `;
+}
+
+function renderBuiltInSourceImportResult(result) {
+    return `
+    <div class="module-card memory-preview">
+        <div class="memory-row-title">内建事实源导入结果</div>
+        <div class="monitor-grid">
+            <div class="monitor-cell">
+                <div class="monitor-label">source_type</div>
+                <div class="monitor-value">${escapeHtml(result?.source_type || '-')}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">event_id</div>
+                <div class="monitor-value">${escapeHtml(String(result?.event_id ?? '-'))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">raw_chars</div>
+                <div class="monitor-value">${escapeHtml(String(result?.raw_chars ?? 0))}</div>
+            </div>
+            <div class="monitor-cell">
+                <div class="monitor-label">stored_chars</div>
+                <div class="monitor-value">${escapeHtml(String(result?.stored_chars ?? 0))}</div>
+            </div>
+            <div class="monitor-cell monitor-cell-wide">
+                <div class="monitor-label">source_ref</div>
+                <div class="monitor-value monitor-break">${escapeHtml(result?.source_ref || '-')}</div>
+            </div>
+            <div class="monitor-cell monitor-cell-wide">
+                <div class="monitor-label">content_hash</div>
+                <div class="monitor-value monitor-break">${escapeHtml(result?.content_hash || '-')}</div>
+            </div>
+        </div>
+    </div>
+    `;
 }
 
 function renderRuns(runs) {

@@ -1,5 +1,6 @@
 use crate::db::Database;
 use crate::error::MemoryError;
+use crate::search::encode_embedding_blob;
 use rusqlite::params;
 
 #[derive(Debug, Clone)]
@@ -70,6 +71,53 @@ impl<'a> MemoryEventsStore<'a> {
         let count: i64 =
             conn.query_row("SELECT COUNT(*) FROM memory_events", [], |row| row.get(0))?;
         Ok(count)
+    }
+
+    pub fn embedding_counts(&self) -> Result<(i64, i64), MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let total: i64 =
+            conn.query_row("SELECT COUNT(*) FROM memory_events", [], |row| row.get(0))?;
+        let embedded: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM memory_events WHERE embedding IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((total, embedded))
+    }
+
+    pub fn pending_embedding_rows(&self, limit: usize) -> Result<Vec<MemoryEvent>, MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, timestamp, source, window_title, content, raw_ref, embedding, thread_id, evidence_source
+             FROM memory_events
+             WHERE embedding IS NULL AND TRIM(content) <> ''
+             ORDER BY id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(MemoryEvent {
+                id: Some(row.get(0)?),
+                timestamp: row.get(1)?,
+                source: row.get(2)?,
+                window_title: row.get(3)?,
+                content: row.get(4)?,
+                raw_ref: row.get(5)?,
+                embedding: row.get(6)?,
+                thread_id: row.get(7)?,
+                evidence_source: row.get(8)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(MemoryError::from)
+    }
+
+    pub fn set_event_embedding(&self, event_id: i64, embedding: &[f32]) -> Result<(), MemoryError> {
+        let conn = self.0.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE memory_events SET embedding = ?1 WHERE id = ?2",
+            params![encode_embedding_blob(embedding), event_id],
+        )?;
+        Ok(())
     }
 
     pub fn count_by_source(&self, source: &str) -> Result<i64, MemoryError> {

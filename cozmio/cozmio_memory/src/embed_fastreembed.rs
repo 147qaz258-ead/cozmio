@@ -11,6 +11,7 @@ pub struct FastEmbedProvider {
     model: Option<RwLock<TextEmbedding>>,
     dimension: usize,
     available: bool,
+    unavailable_reason: Option<String>,
 }
 
 impl FastEmbedProvider {
@@ -23,6 +24,7 @@ impl FastEmbedProvider {
                         model: Some(RwLock::new(model)),
                         dimension: 384,
                         available: true,
+                        unavailable_reason: None,
                     });
                 }
                 Err(e) => {
@@ -31,6 +33,7 @@ impl FastEmbedProvider {
                         model: None,
                         dimension: 384,
                         available: false,
+                        unavailable_reason: Some(format!("fastembed_initialization_failed:{e}")),
                     });
                 }
             }
@@ -41,6 +44,7 @@ impl FastEmbedProvider {
             Ok(Self {
                 dimension: 384,
                 available: false,
+                unavailable_reason: Some("fastembed_feature_not_compiled".to_string()),
             })
         }
     }
@@ -85,6 +89,14 @@ impl crate::embed_provider::EmbeddingProvider for FastEmbedProvider {
 
     fn is_available(&self) -> bool {
         self.available
+    }
+
+    fn is_compiled(&self) -> bool {
+        cfg!(feature = "fastembed")
+    }
+
+    fn unavailable_reason(&self) -> Option<&str> {
+        self.unavailable_reason.as_deref()
     }
 
     fn model_name(&self) -> &str {

@@ -1,0 +1,33 @@
+{
+  "trace_id": "eval-should_abstain_008",
+  "captured_at": 1779277200000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:should_abstain_008",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Blank Desktop explorer.exe No current task token should match case 8.",
+      "window_title": "Blank Desktop",
+      "process_name": "explorer.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "memory_events_hybrid_vector",
+      "source_table": "memory_events",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    }
+  ],
+  "admitted": [],
+  "not_admitted": [
+    {
+      "candidate_ref": "memory_event:unrelated_noise_008",
+      "source_table": "memory_events",
+      "reason": "fixture_abstain_no_candidate_required"
+    }
+  ]
+}

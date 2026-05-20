@@ -9,6 +9,11 @@ pub const HUMAN_CONTEXT_METADATA_FILE_NAME: &str = "human_context.meta.json";
 pub const MEMORY_PROTOCOL_DIR_NAME: &str = "memory_protocol";
 pub const CHECKPOINTS_DIR_NAME: &str = "checkpoints";
 pub const STABLE_GUIDE_SEMANTICS: &str = "long_term_stable_guide";
+pub const COMPACTION_ARTIFACTS_DIR_NAME: &str = "compaction";
+pub const LATEST_PACKET_FILE_NAME: &str = "latest_packet.json";
+pub const LATEST_PROMPT_FILE_NAME: &str = "latest_prompt.md";
+pub const LATEST_RUN_FILE_NAME: &str = "latest_run.json";
+pub const LATEST_EXECUTION_FILE_NAME: &str = "latest_execution.txt";
 
 /// Cozmio memory protocol is intentionally file-oriented.
 ///
@@ -90,8 +95,12 @@ pub struct StableGuideMetadata {
     pub updated_at: i64,
     pub semantics: String,
     pub update_source: String,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
     pub source_memory_id: Option<String>,
     pub source_refs: Vec<String>,
+    pub promoted_from_memory_id: Option<String>,
+    pub producer: Option<String>,
     pub previous_content_sha256: Option<String>,
     pub content_sha256: String,
 }
@@ -100,8 +109,48 @@ pub struct StableGuideMetadata {
 pub struct StableGuideWriteRequest {
     pub content: String,
     pub update_source: String,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
     pub source_memory_id: Option<String>,
     pub source_refs: Vec<String>,
+    pub promoted_from_memory_id: Option<String>,
+    pub producer: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryProtocolStateSummary {
+    pub stable_guide_metadata_path: String,
+    pub latest_stable_guide_metadata: Option<StableGuideMetadata>,
+    pub synthesis_status: Option<ProtocolStatusRecord>,
+    pub compaction_status: Option<ProtocolStatusRecord>,
+    pub self_iteration_status: Option<ProtocolStatusRecord>,
+    pub latest_packet_path: String,
+    pub latest_prompt_path: String,
+    pub latest_run_path: String,
+    pub latest_execution_path: String,
+    pub latest_packet_exists: bool,
+    pub latest_prompt_exists: bool,
+    pub latest_run_exists: bool,
+    pub latest_execution_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompactionPromptArtifact<'a> {
+    pub packet_id: &'a str,
+    pub prompt_markdown: &'a str,
+    pub packet_json: &'a str,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompactionRunArtifact<'a> {
+    pub run_id: &'a str,
+    pub trigger_kind: &'a str,
+    pub route: &'a str,
+    pub status: &'a str,
+    pub packet_id: Option<&'a str>,
+    pub model_name: Option<&'a str>,
+    pub output_text: Option<&'a str>,
+    pub error_text: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,10 +190,48 @@ pub fn stable_guide_metadata_path() -> Option<PathBuf> {
     data_root_dir().map(|base| base.join(HUMAN_CONTEXT_METADATA_FILE_NAME))
 }
 
+pub fn latest_compaction_packet_path() -> Option<PathBuf> {
+    data_root_dir().map(|base| {
+        base.join(MEMORY_PROTOCOL_DIR_NAME)
+            .join(COMPACTION_ARTIFACTS_DIR_NAME)
+            .join(LATEST_PACKET_FILE_NAME)
+    })
+}
+
+pub fn latest_compaction_prompt_path() -> Option<PathBuf> {
+    data_root_dir().map(|base| {
+        base.join(MEMORY_PROTOCOL_DIR_NAME)
+            .join(COMPACTION_ARTIFACTS_DIR_NAME)
+            .join(LATEST_PROMPT_FILE_NAME)
+    })
+}
+
+pub fn latest_compaction_run_path() -> Option<PathBuf> {
+    data_root_dir().map(|base| {
+        base.join(MEMORY_PROTOCOL_DIR_NAME)
+            .join(COMPACTION_ARTIFACTS_DIR_NAME)
+            .join(LATEST_RUN_FILE_NAME)
+    })
+}
+
+pub fn latest_compaction_execution_path() -> Option<PathBuf> {
+    data_root_dir().map(|base| {
+        base.join(MEMORY_PROTOCOL_DIR_NAME)
+            .join(COMPACTION_ARTIFACTS_DIR_NAME)
+            .join(LATEST_EXECUTION_FILE_NAME)
+    })
+}
+
 pub fn load_stable_guide_content() -> String {
     human_context_path()
         .and_then(|path| fs::read_to_string(path).ok())
         .unwrap_or_default()
+}
+
+pub fn load_stable_guide_metadata() -> Option<StableGuideMetadata> {
+    let path = stable_guide_metadata_path()?;
+    let content = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&content).ok()
 }
 
 pub fn load_stable_guide_for_prompt() -> String {
@@ -154,7 +241,9 @@ pub fn load_stable_guide_for_prompt() -> String {
     load_stable_guide_for_prompt_from_path(&path)
 }
 
-pub fn write_stable_guide(request: &StableGuideWriteRequest) -> Result<StableGuideMetadata, String> {
+pub fn write_stable_guide(
+    request: &StableGuideWriteRequest,
+) -> Result<StableGuideMetadata, String> {
     let Some(content_path) = human_context_path() else {
         return Err("failed to resolve human_context.md path".to_string());
     };
@@ -162,6 +251,37 @@ pub fn write_stable_guide(request: &StableGuideWriteRequest) -> Result<StableGui
         return Err("failed to resolve human_context metadata path".to_string());
     };
     write_stable_guide_at_paths(&content_path, &metadata_path, request)
+}
+
+pub fn load_protocol_status(phase: MemoryProtocolPhase) -> Option<ProtocolStatusRecord> {
+    let root = data_root_dir()?;
+    let path = status_file_path(&root, phase);
+    let content = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&content).ok()
+}
+
+pub fn load_memory_protocol_state_summary() -> Option<MemoryProtocolStateSummary> {
+    let stable_guide_metadata_path = stable_guide_metadata_path()?;
+    let latest_packet_path = latest_compaction_packet_path()?;
+    let latest_prompt_path = latest_compaction_prompt_path()?;
+    let latest_run_path = latest_compaction_run_path()?;
+    let latest_execution_path = latest_compaction_execution_path()?;
+
+    Some(MemoryProtocolStateSummary {
+        stable_guide_metadata_path: stable_guide_metadata_path.display().to_string(),
+        latest_stable_guide_metadata: load_stable_guide_metadata(),
+        synthesis_status: load_protocol_status(MemoryProtocolPhase::Synthesis),
+        compaction_status: load_protocol_status(MemoryProtocolPhase::Compaction),
+        self_iteration_status: load_protocol_status(MemoryProtocolPhase::SelfIteration),
+        latest_packet_path: latest_packet_path.display().to_string(),
+        latest_prompt_path: latest_prompt_path.display().to_string(),
+        latest_run_path: latest_run_path.display().to_string(),
+        latest_execution_path: latest_execution_path.display().to_string(),
+        latest_packet_exists: latest_packet_path.exists(),
+        latest_prompt_exists: latest_prompt_path.exists(),
+        latest_run_exists: latest_run_path.exists(),
+        latest_execution_exists: latest_execution_path.exists(),
+    })
 }
 
 pub fn write_protocol_status(record: &ProtocolStatusRecord) -> Result<(), String> {
@@ -180,6 +300,102 @@ pub fn write_protocol_checkpoint<T: Serialize>(
         return Err("failed to resolve local data directory".to_string());
     };
     write_protocol_checkpoint_at_root(&root, phase, kind, payload)
+}
+
+pub fn record_compaction_prompt(artifact: CompactionPromptArtifact<'_>) -> Result<(), String> {
+    let root =
+        data_root_dir().ok_or_else(|| "failed to resolve local data directory".to_string())?;
+    let artifacts_dir = protocol_root_dir(&root).join(COMPACTION_ARTIFACTS_DIR_NAME);
+    let packet_path = artifacts_dir.join(LATEST_PACKET_FILE_NAME);
+    let prompt_path = artifacts_dir.join(LATEST_PROMPT_FILE_NAME);
+    let checkpoint = write_protocol_checkpoint_at_root(
+        &root,
+        MemoryProtocolPhase::Compaction,
+        "prompt_artifact",
+        &serde_json::json!({
+            "packet_id": artifact.packet_id,
+            "packet_json": artifact.packet_json,
+            "prompt_markdown": artifact.prompt_markdown,
+        }),
+    )?;
+    let status = ProtocolStatusRecord {
+        phase: MemoryProtocolPhase::Compaction,
+        status: ProtocolStatusKind::Pending,
+        updated_at: Utc::now().timestamp(),
+        run_id: None,
+        checkpoint_id: Some(checkpoint.checkpoint_id),
+        detail: Some(format!(
+            "compaction prompt prepared packet_id={}",
+            artifact.packet_id
+        )),
+    };
+    commit_atomic_writes(&[
+        PendingAtomicWrite::new(packet_path, artifact.packet_json.as_bytes().to_vec()),
+        PendingAtomicWrite::new(prompt_path, artifact.prompt_markdown.as_bytes().to_vec()),
+        PendingAtomicWrite::new(
+            status_file_path(&root, MemoryProtocolPhase::Compaction),
+            serde_json::to_vec_pretty(&status).map_err(|error| error.to_string())?,
+        ),
+    ])
+}
+
+pub fn record_compaction_run(artifact: CompactionRunArtifact<'_>) -> Result<(), String> {
+    let root =
+        data_root_dir().ok_or_else(|| "failed to resolve local data directory".to_string())?;
+    let artifacts_dir = protocol_root_dir(&root).join(COMPACTION_ARTIFACTS_DIR_NAME);
+    let run_path = artifacts_dir.join(LATEST_RUN_FILE_NAME);
+    let execution_path = artifacts_dir.join(LATEST_EXECUTION_FILE_NAME);
+    let run_payload = serde_json::json!({
+        "run_id": artifact.run_id,
+        "trigger_kind": artifact.trigger_kind,
+        "route": artifact.route,
+        "status": artifact.status,
+        "packet_id": artifact.packet_id,
+        "model_name": artifact.model_name,
+        "output_text": artifact.output_text,
+        "error_text": artifact.error_text,
+    });
+    let checkpoint = write_protocol_checkpoint_at_root(
+        &root,
+        MemoryProtocolPhase::Compaction,
+        "run_artifact",
+        &run_payload,
+    )?;
+    let protocol_status = match artifact.status {
+        "completed" | "succeeded" | "success" => ProtocolStatusKind::Succeeded,
+        "failed" | "error" => ProtocolStatusKind::Failed,
+        "updated" => ProtocolStatusKind::Updated,
+        "pending" => ProtocolStatusKind::Pending,
+        _ => ProtocolStatusKind::Running,
+    };
+    let status = ProtocolStatusRecord {
+        phase: MemoryProtocolPhase::Compaction,
+        status: protocol_status,
+        updated_at: Utc::now().timestamp(),
+        run_id: Some(artifact.run_id.to_string()),
+        checkpoint_id: Some(checkpoint.checkpoint_id),
+        detail: Some(format!(
+            "compaction run {} route={} trigger={} packet_id={}",
+            artifact.status,
+            artifact.route,
+            artifact.trigger_kind,
+            artifact.packet_id.unwrap_or("-")
+        )),
+    };
+    commit_atomic_writes(&[
+        PendingAtomicWrite::new(
+            run_path,
+            serde_json::to_vec_pretty(&run_payload).map_err(|error| error.to_string())?,
+        ),
+        PendingAtomicWrite::new(
+            execution_path,
+            artifact.output_text.unwrap_or_default().as_bytes().to_vec(),
+        ),
+        PendingAtomicWrite::new(
+            status_file_path(&root, MemoryProtocolPhase::Compaction),
+            serde_json::to_vec_pretty(&status).map_err(|error| error.to_string())?,
+        ),
+    ])
 }
 
 pub fn write_json_file_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -245,8 +461,12 @@ fn write_stable_guide_at_paths(
         updated_at: Utc::now().timestamp(),
         semantics: STABLE_GUIDE_SEMANTICS.to_string(),
         update_source: request.update_source.trim().to_string(),
+        source_kind: request.source_kind.clone(),
+        source_ref: request.source_ref.clone(),
         source_memory_id: request.source_memory_id.clone(),
         source_refs: normalize_source_refs(&request.source_refs),
+        promoted_from_memory_id: request.promoted_from_memory_id.clone(),
+        producer: request.producer.clone(),
         previous_content_sha256,
         content_sha256: digest(&normalized_content),
     };
@@ -302,7 +522,10 @@ fn write_stable_guide_at_paths(
     Ok(metadata)
 }
 
-fn write_protocol_status_at_root(base_dir: &Path, record: &ProtocolStatusRecord) -> Result<(), String> {
+fn write_protocol_status_at_root(
+    base_dir: &Path,
+    record: &ProtocolStatusRecord,
+) -> Result<(), String> {
     let path = status_file_path(base_dir, record.phase);
     write_json_pretty(&path, record)
 }
@@ -313,7 +536,8 @@ fn write_protocol_checkpoint_at_root<T: Serialize>(
     kind: &str,
     payload: &T,
 ) -> Result<ProtocolCheckpointRecord, String> {
-    let (record, payload_json) = build_protocol_checkpoint_record_and_payload(base_dir, phase, kind, payload)?;
+    let (record, payload_json) =
+        build_protocol_checkpoint_record_and_payload(base_dir, phase, kind, payload)?;
     fs::create_dir_all(checkpoints_dir(base_dir, phase))
         .map_err(|error| format!("failed to create checkpoint directory: {error}"))?;
     fs::write(&record.payload_path, payload_json)
@@ -344,7 +568,8 @@ fn build_protocol_checkpoint_record_and_payload<T: Serialize>(
             String::from_utf8_lossy(&payload_json)
         ))[..16]
     );
-    let payload_path = checkpoints_dir(base_dir, phase).join(format!("{}_{}.json", created_at, kind_trimmed));
+    let payload_path =
+        checkpoints_dir(base_dir, phase).join(format!("{}_{}.json", created_at, kind_trimmed));
 
     Ok((
         ProtocolCheckpointRecord {
@@ -386,7 +611,11 @@ fn commit_atomic_writes_with_failpoint(
         return Ok(());
     }
 
-    let transaction_id = format!("{}_{}", std::process::id(), Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    let transaction_id = format!(
+        "{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    );
     let mut prepared = Vec::with_capacity(writes.len());
     for (index, write) in writes.iter().enumerate() {
         let parent = write
@@ -399,7 +628,8 @@ fn commit_atomic_writes_with_failpoint(
                 parent.display()
             )
         })?;
-        let temp_path = unique_sibling_path(&write.target_path, &format!("tmp_{transaction_id}_{index}"));
+        let temp_path =
+            unique_sibling_path(&write.target_path, &format!("tmp_{transaction_id}_{index}"));
         fs::write(&temp_path, &write.contents)
             .map_err(|error| format!("failed to stage {}: {error}", temp_path.display()))?;
         prepared.push(PreparedAtomicWrite {
@@ -455,12 +685,16 @@ fn commit_prepared_writes(
             if let Some(backup_path) = &prepared[index].backup_path {
                 let _ = fs::rename(backup_path, &target_path);
             }
-            return Err(format!("failed to commit {}: {error}", target_path.display()));
+            return Err(format!(
+                "failed to commit {}: {error}",
+                target_path.display()
+            ));
         }
 
         committed_count += 1;
         #[cfg(test)]
-        if matches!(_failpoint, AtomicCommitFailpoint::AfterCommit(step) if step == committed_count) {
+        if matches!(_failpoint, AtomicCommitFailpoint::AfterCommit(step) if step == committed_count)
+        {
             rollback_prepared_writes(&prepared[..committed_count]);
             return Err("simulated atomic commit failure".to_string());
         }
@@ -552,16 +786,33 @@ mod tests {
             &StableGuideWriteRequest {
                 content: "Long-term guide text".to_string(),
                 update_source: "proposal_memory".to_string(),
+                source_kind: Some("hot_context_proposal_promotion".to_string()),
+                source_ref: Some("memory:42".to_string()),
                 source_memory_id: Some("42".to_string()),
                 source_refs: vec!["source-b".to_string(), "source-a".to_string()],
+                promoted_from_memory_id: Some("42".to_string()),
+                producer: Some("memory_inspector".to_string()),
             },
         )
         .unwrap();
 
         assert_eq!(metadata.semantics, STABLE_GUIDE_SEMANTICS);
         assert_eq!(metadata.source_memory_id.as_deref(), Some("42"));
-        assert_eq!(metadata.source_refs, vec!["source-a".to_string(), "source-b".to_string()]);
-        assert_eq!(fs::read_to_string(&content_path).unwrap(), "Long-term guide text");
+        assert_eq!(
+            metadata.source_kind.as_deref(),
+            Some("hot_context_proposal_promotion")
+        );
+        assert_eq!(metadata.source_ref.as_deref(), Some("memory:42"));
+        assert_eq!(metadata.promoted_from_memory_id.as_deref(), Some("42"));
+        assert_eq!(metadata.producer.as_deref(), Some("memory_inspector"));
+        assert_eq!(
+            metadata.source_refs,
+            vec!["source-a".to_string(), "source-b".to_string()]
+        );
+        assert_eq!(
+            fs::read_to_string(&content_path).unwrap(),
+            "Long-term guide text"
+        );
 
         let metadata_json = fs::read_to_string(&metadata_path).unwrap();
         assert!(metadata_json.contains("proposal_memory"));
@@ -572,7 +823,8 @@ mod tests {
         assert!(synthesis_status.contains("stable guide updated"));
 
         let self_iteration_status =
-            fs::read_to_string(status_file_path(&root, MemoryProtocolPhase::SelfIteration)).unwrap();
+            fs::read_to_string(status_file_path(&root, MemoryProtocolPhase::SelfIteration))
+                .unwrap();
         assert!(self_iteration_status.contains("future iteration"));
     }
 

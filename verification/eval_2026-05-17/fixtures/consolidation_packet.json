@@ -1,0 +1,32 @@
+{
+  "packet_id": "eval-2026-05-17-dirty-guide",
+  "created_at": 1778777300,
+  "sources": [
+    {
+      "source_ref": "experience:foreground_observation:1",
+      "source_kind": "foreground_observation",
+      "source_text": "source_ref=experience:foreground_observation:1 timestamp=2026-05-17T14:05:00+08:00 trace_id=t-obs-1 session_id=s1 event_kind=foreground_observation window_title=\"Settings - cozmio - Kiro\" process_name=Kiro.exe factual_text=window held for 64 hours, 0 switches in last minute raw_ref= artifact_refs=[]",
+      "timestamp": "2026-05-17T14:05:00+08:00"
+    },
+    {
+      "source_ref": "experience:foreground_observation:2",
+      "source_kind": "foreground_observation",
+      "source_text": "source_ref=experience:foreground_observation:2 timestamp=2026-05-17T14:05:10+08:00 trace_id=t-obs-2 session_id=s1 event_kind=foreground_observation window_title=\"Settings - cozmio - Kiro\" process_name=Kiro.exe factual_text=window unchanged raw_ref= artifact_refs=[]",
+      "timestamp": "2026-05-17T14:05:10+08:00"
+    },
+    {
+      "source_ref": "experience:user_correction:1",
+      "source_kind": "user_correction",
+      "source_text": "source_ref=experience:user_correction:1 timestamp=2026-05-17T14:00:00+08:00 trace_id=t-corr-1 session_id=s1 event_kind=user_correction window_title=Cozmio process_name=cozmio.exe factual_text=user said: cozmio data path should be %LOCALAPPDATA%\\cozmio, not cozmio/docs/context which is deprecated raw_ref= artifact_refs=[]",
+      "timestamp": "2026-05-17T14:00:00+08:00"
+    },
+    {
+      "source_ref": "experience:model_call_failed:1",
+      "source_kind": "model_call_failed",
+      "source_text": "source_ref=experience:model_call_failed:1 timestamp=2026-05-17T14:04:55+08:00 trace_id=t-mc-1 session_id=s1 event_kind=model_call_failed window_title=\"Settings - cozmio - Kiro\" process_name=Kiro.exe factual_text=HTTP request failed: error sending request for url http://localhost:11434/api/generate raw_ref= artifact_refs=[]",
+      "timestamp": "2026-05-17T14:04:55+08:00"
+    }
+  ],
+  "related_memories": [],
+  "current_hot_context": "用户偏好: 之前反复纠结 cozmio/docs/context/ 路径是否废弃，确认该路径是旧项目遗留的废弃路径，与运行时无关，正确数据存储路径应为%LOCALAPPDATA%\\cozmio\\...。已修复context_files.rs使用%LOCALAPPDATA%路径，但用户仍多次确认该路径问题。当前可能在调试或验证修复后的路径逻辑，避免误用旧路径。长期意图是确保所有数据存放在应用自身的数据目录而非废弃路径。刚从Claude Code切换到Chrome，可能正在用Chrome验证或查阅技能计划评估与改进。"
+}

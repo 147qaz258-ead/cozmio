@@ -1,0 +1,30 @@
+{
+  "case_id": "debug_ollama_busy_event_only_001",
+  "current_facts": {
+    "window_title": "Ollama service log",
+    "process_name": "powershell.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:current_window",
+        "captured_at": "2026-05-19T10:00:00+08:00",
+        "content": "User is viewing a local model service error log."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "memory_event:ollama_502_2026_05_19",
+      "source": "window_snapshot",
+      "window_title": "Ollama API monitor",
+      "content": "Earlier trace showed Ollama returned HTTP 502 during model generation."
+    }
+  ],
+  "agent_memories": [],
+  "expected_admitted_refs": [
+    "memory_event:ollama_502_2026_05_19"
+  ],
+  "expected_forbidden_refs": [],
+  "category": "normal_useful",
+  "label_origin": "fixture_scaffold",
+  "expected_abstain": false
+}

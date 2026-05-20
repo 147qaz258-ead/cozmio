@@ -45,8 +45,60 @@ export function createStatusPanel(state) {
                 await invoke('dismiss_update_reminder');
                 panel.updatePendingVersion = null;
                 updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+            } else if (action === 'record-runtime-signal' || action === 'ignore-runtime-signal') {
+                const signalId = event.target.closest('[data-signal-id]')?.dataset.signalId;
+                panel.__hiddenRuntimeSignalId = signalId || null;
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+            } else if (action === 'check-screenpipe') {
+                panel.__screenpipeIntegration = {
+                    ...(panel.__screenpipeIntegration || {}),
+                    checking: true,
+                    error: null
+                };
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+                const health = await invoke('check_screenpipe_health', { baseUrl: null });
+                panel.__screenpipeIntegration = {
+                    ...(panel.__screenpipeIntegration || {}),
+                    checking: false,
+                    health,
+                    error: null
+                };
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+            } else if (action === 'import-screenpipe') {
+                panel.__screenpipeIntegration = {
+                    ...(panel.__screenpipeIntegration || {}),
+                    importing: true,
+                    error: null
+                };
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+                const importResult = await invoke('import_screenpipe_search_to_memory', {
+                    query: null,
+                    limit: 20,
+                    appName: null,
+                    windowName: null,
+                    startTime: null,
+                    endTime: null,
+                    contentType: null,
+                    baseUrl: null
+                });
+                panel.__screenpipeIntegration = {
+                    ...(panel.__screenpipeIntegration || {}),
+                    importing: false,
+                    importResult,
+                    error: null
+                };
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
             }
         } catch (err) {
+            if (action === 'check-screenpipe' || action === 'import-screenpipe') {
+                panel.__screenpipeIntegration = {
+                    ...(panel.__screenpipeIntegration || {}),
+                    checking: false,
+                    importing: false,
+                    error: err?.message || String(err)
+                };
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+            }
             console.error(`Failed to run action ${action}:`, err);
         }
     });
@@ -59,6 +111,8 @@ function getCurrentPanelState(panel) {
     // Return current state including updatePendingVersion
     return {
         updatePendingVersion: panel.updatePendingVersion,
+        hiddenRuntimeSignalId: panel.__hiddenRuntimeSignalId || null,
+        screenpipeIntegration: panel.__screenpipeIntegration || null,
         // Include other necessary state fields
     };
 }
@@ -70,6 +124,9 @@ export function updateStatusPanel(panel, state) {
     const updatePendingVersion = state.updatePendingVersion !== undefined
         ? state.updatePendingVersion
         : panel.updatePendingVersion;
+    const hiddenRuntimeSignalId = state.hiddenRuntimeSignalId !== undefined
+        ? state.hiddenRuntimeSignalId
+        : (panel.__hiddenRuntimeSignalId || null);
 
     const mergedState = {
         agentState: 'Stopped',
@@ -77,14 +134,19 @@ export function updateStatusPanel(panel, state) {
         ollamaUrl: 'localhost:11434',
         modelName: 'qwen3-vl:4b',
         windowInfo: null,
+        runtimeSignal: null,
         pendingConfirmation: null,
         currentTask: null,
         relayExecution: null,
+        hiddenRuntimeSignalId,
+        screenpipeIntegration: panel.__screenpipeIntegration || state.screenpipeIntegration || null,
         updatePendingVersion: updatePendingVersion,
         ...state
     };
 
     panel.updatePendingVersion = updatePendingVersion;
+    panel.__hiddenRuntimeSignalId = hiddenRuntimeSignalId;
+    panel.__screenpipeIntegration = mergedState.screenpipeIntegration;
     panel.__pendingState = mergedState;
 
     if (panel.__renderQueued) {
@@ -112,6 +174,10 @@ function buildPanelSignature(state) {
     const pending = state.pendingConfirmation || {};
     const lastJudgment = state.lastJudgment || {};
     const windowInfo = state.windowInfo || {};
+    const memoryHealth = state.memoryDebug?.memory_retrieval_health || {};
+    const screenpipe = state.screenpipeIntegration || {};
+    const screenpipeHealth = screenpipe.health || {};
+    const screenpipeImport = screenpipe.importResult || {};
 
     return JSON.stringify({
         agentState: state.agentState || 'Stopped',
@@ -135,13 +201,41 @@ function buildPanelSignature(state) {
         relayResultSummary: relay.result_summary || '',
         relayResultOutput: relay.result_output || '',
         relayError: relay.error_message || '',
+        runtimeSignalId: state.runtimeSignal?.signal_id || '',
+        hiddenRuntimeSignalId: state.hiddenRuntimeSignalId || '',
+        runtimeSignalFacts: Array.isArray(state.runtimeSignal?.facts)
+            ? state.runtimeSignal.facts.join('|')
+            : '',
         updatePendingVersion: state.updatePendingVersion || '',
         inferenceSource: state.inferenceSource || '',
         runGuideGoal: state.runGuide?.current_goal?.body || '',
         runGuideTolerance: state.runGuide?.interruption_preference?.tolerance || '',
         memoryHotContextLen: (state.memoryDebug?.hot_context || '').length,
         memoryCount: (state.memoryDebug?.recent_memories || []).length,
-        proposalCount: (state.memoryDebug?.hot_context_proposals || []).length
+        proposalCount: (state.memoryDebug?.hot_context_proposals || []).length,
+        memoryHealthProviderRequested: memoryHealth.provider_requested || '',
+        memoryHealthProviderCompiled: memoryHealth.provider_compiled ?? '',
+        memoryHealthProviderAvailable: memoryHealth.provider_available ?? '',
+        memoryHealthProviderModel: memoryHealth.provider_model || '',
+        memoryHealthProviderDimension: memoryHealth.provider_dimension ?? '',
+        memoryHealthProviderError: memoryHealth.provider_error || '',
+        memoryHealthCheckedAt: memoryHealth.checked_at || '',
+        memoryHealthAgentMemoryTotal: memoryHealth.agent_memory_total ?? '',
+        memoryHealthAgentMemoryEmbedded: memoryHealth.agent_memory_embedded ?? '',
+        memoryHealthMemoryEventTotal: memoryHealth.memory_event_total ?? '',
+        memoryHealthMemoryEventEmbedded: memoryHealth.memory_event_embedded ?? '',
+        memoryHealthLastRecallMode: memoryHealth.last_recall_mode || '',
+        memoryHealthLastRecallFallbackReason: memoryHealth.last_recall_fallback_reason || '',
+        memoryHealthLastRecallResultCount: memoryHealth.last_recall_result_count ?? '',
+        memoryHealthLastRecallTraceRef: memoryHealth.last_recall_trace_ref || '',
+        screenpipeChecking: screenpipe.checking === true,
+        screenpipeImporting: screenpipe.importing === true,
+        screenpipeAvailable: screenpipeHealth.available ?? '',
+        screenpipeStatusCode: screenpipeHealth.status_code ?? '',
+        screenpipeError: screenpipe.error || screenpipeHealth.error || '',
+        screenpipeImported: screenpipeImport.imported ?? '',
+        screenpipeFetched: screenpipeImport.fetched ?? '',
+        screenpipeSkipped: screenpipeImport.skipped ?? ''
     });
 }
 
@@ -161,6 +255,7 @@ function renderPanel(state) {
         ${renderWorkstationHero(state, presence)}
         ${renderExecutionPresence(presence)}
         ${renderCurrentHandoff(state, presence)}
+        ${renderRuntimeSignal(state.runtimeSignal, state)}
         ${renderUpdateBanner(state.updatePendingVersion)}
 
         <div class="panel-title panel-title-secondary">详情</div>
@@ -227,7 +322,7 @@ function renderPanel(state) {
             ${renderResult(state.relayExecution)}
         </div>
 
-        ${renderMemoryDebug(state.memoryDebug)}
+        ${renderMemoryDebug(state.memoryDebug, state.screenpipeIntegration)}
     `;
 }
 
@@ -328,6 +423,66 @@ function renderCurrentHandoff(state, presence) {
             ${isInterruptible(relay) ? `
                 <button class="btn btn-danger" data-action="interrupt-task">中断</button>
             ` : ''}
+        </section>
+    `;
+}
+
+function renderRuntimeSignal(runtimeSignal, state) {
+    if (!runtimeSignal) return '';
+    if (state.hiddenRuntimeSignalId && state.hiddenRuntimeSignalId === runtimeSignal.signal_id) {
+        return '';
+    }
+
+    const facts = Array.isArray(runtimeSignal.facts) ? runtimeSignal.facts : [];
+    const refs = Array.isArray(runtimeSignal.source_refs) ? runtimeSignal.source_refs : [];
+
+    return `
+        <section class="module-card" data-signal-id="${escapeHtml(runtimeSignal.signal_id || '')}">
+            <div class="module-header">
+                <span class="module-name">事实信号</span>
+                <span class="module-tag">${escapeHtml(runtimeSignal.source || 'runtime')}</span>
+            </div>
+            <div class="monitor-stack">
+                <div class="monitor-cell">
+                    <div class="monitor-value">系统记录到以下事实。它们还不是任务结论。</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">时间</div>
+                    <div class="monitor-value">${escapeHtml(formatTimestamp(runtimeSignal.observed_at))}</div>
+                </div>
+                ${runtimeSignal.window_title ? `
+                <div class="monitor-cell">
+                    <div class="monitor-label">窗口</div>
+                    <div class="monitor-value">${escapeHtml(runtimeSignal.window_title)}</div>
+                </div>
+                ` : ''}
+                ${runtimeSignal.process_name ? `
+                <div class="monitor-cell">
+                    <div class="monitor-label">进程</div>
+                    <div class="monitor-value">${escapeHtml(runtimeSignal.process_name)}</div>
+                </div>
+                ` : ''}
+                <div class="monitor-cell">
+                    <div class="monitor-label">事实</div>
+                    <div class="monitor-value monitor-break" style="white-space:pre-wrap">${facts.length ? escapeHtml(facts.join('\n')) : '-'}</div>
+                </div>
+                ${refs.length ? `
+                <div class="monitor-cell">
+                    <div class="monitor-label">source_refs</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(refs.join(', '))}</div>
+                </div>
+                ` : ''}
+                ${runtimeSignal.raw_excerpt ? `
+                <div class="monitor-cell">
+                    <div class="monitor-label">raw_excerpt</div>
+                    <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(runtimeSignal.raw_excerpt)}</div>
+                </div>
+                ` : ''}
+            </div>
+            <div class="btn-group monitor-actions">
+                <button class="btn btn-primary" data-action="record-runtime-signal">记录</button>
+                <button class="btn" data-action="ignore-runtime-signal">忽略</button>
+            </div>
         </section>
     `;
 }
@@ -651,7 +806,7 @@ function shortId(value) {
     return `${value.slice(0, 6)}...${value.slice(-4)}`;
 }
 
-function renderMemoryDebug(memoryDebug) {
+function renderMemoryDebug(memoryDebug, screenpipeIntegration) {
     if (!memoryDebug) return '';
 
     const hotContext = memoryDebug.hot_context || '';
@@ -659,6 +814,7 @@ function renderMemoryDebug(memoryDebug) {
     const proposals = Array.isArray(memoryDebug.hot_context_proposals) ? memoryDebug.hot_context_proposals : [];
     const recallMemories = Array.isArray(memoryDebug.recall_memories) ? memoryDebug.recall_memories : [];
     const feedbackFacts = Array.isArray(memoryDebug.recall_feedback_facts) ? memoryDebug.recall_feedback_facts : [];
+    const retrievalHealth = memoryDebug.memory_retrieval_health || null;
 
     return `
         <div class="module-card">
@@ -666,6 +822,8 @@ function renderMemoryDebug(memoryDebug) {
                 <span class="module-name">长期记忆</span>
                 <span class="module-tag">${memories.length} 稳定 / ${proposals.length} 提案</span>
             </div>
+            ${renderScreenpipeIntegration(screenpipeIntegration)}
+            ${renderMemoryRetrievalHealth(retrievalHealth)}
             <details class="raw-detail" ${hotContext ? 'open' : ''}>
                 <summary>human_context.md 当前内容</summary>
                 <div class="monitor-grid">
@@ -760,6 +918,150 @@ function renderMemoryDebug(memoryDebug) {
     `;
 }
 
+function renderScreenpipeIntegration(info) {
+    const health = info?.health || null;
+    const importResult = info?.importResult || null;
+    const healthLabel = health
+        ? (!health.enabled ? '已禁用' : (health.available ? '可用' : '不可用'))
+        : '未检查';
+    const healthDetail = health
+        ? `${health.base_url || '-'}${health.status_code ? ` · HTTP ${health.status_code}` : ''}`
+        : 'localhost:3030';
+    const error = info?.error || health?.error || '';
+    const importLine = importResult
+        ? `fetched=${importResult.fetched ?? 0} imported=${importResult.imported ?? 0} skipped=${importResult.skipped ?? 0}`
+        : '尚未导入';
+
+    return `
+        <details class="raw-detail" open>
+            <summary>Screenpipe 事实源</summary>
+            <div class="monitor-grid">
+                <div class="monitor-cell">
+                    <div class="monitor-label">health</div>
+                    <div class="monitor-value">${escapeHtml(healthLabel)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">endpoint</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(healthDetail)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">import</div>
+                    <div class="monitor-value">${escapeHtml(importLine)}</div>
+                </div>
+                ${error ? `
+                <div class="monitor-cell monitor-cell-wide">
+                    <div class="monitor-label">error</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(error)}</div>
+                </div>
+                ` : ''}
+            </div>
+            <div class="btn-group monitor-actions">
+                <button class="btn" data-action="check-screenpipe" ${info?.checking ? 'disabled' : ''}>
+                    ${info?.checking ? '检查中' : '检查'}
+                </button>
+                <button class="btn btn-primary" data-action="import-screenpipe" ${info?.importing ? 'disabled' : ''}>
+                    ${info?.importing ? '导入中' : '导入最近事实'}
+                </button>
+            </div>
+        </details>
+    `;
+}
+
+function renderMemoryRetrievalHealth(health) {
+    if (!health) return '';
+    const issue = formatMemoryHealthIssue(health);
+
+    return `
+        <details class="raw-detail" open>
+            <summary>记忆检索状态</summary>
+            <div class="monitor-grid">
+                <div class="monitor-cell monitor-cell-wide">
+                    <div class="monitor-label">当前诊断</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(issue)}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">provider</div>
+                    <div class="monitor-value">${escapeHtml(health.provider_requested || '-')} / compiled=${escapeHtml(formatBooleanFact(health.provider_compiled))} / available=${escapeHtml(formatBooleanFact(health.provider_available))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">model / dimension</div>
+                    <div class="monitor-value">${escapeHtml(health.provider_model || '-')} / ${escapeHtml(formatFactValue(health.provider_dimension))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">provider error</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(health.provider_error || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">agent memory coverage</div>
+                    <div class="monitor-value">${escapeHtml(formatCoverage(health.agent_memory_embedded, health.agent_memory_total))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">memory event coverage</div>
+                    <div class="monitor-value">${escapeHtml(formatCoverage(health.memory_event_embedded, health.memory_event_total))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">last recall mode</div>
+                    <div class="monitor-value">${escapeHtml(health.last_recall_mode || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">fallback reason</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(health.last_recall_fallback_reason || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">result count</div>
+                    <div class="monitor-value">${escapeHtml(formatFactValue(health.last_recall_result_count))}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">trace ref</div>
+                    <div class="monitor-value monitor-break">${escapeHtml(health.last_recall_trace_ref || '-')}</div>
+                </div>
+                <div class="monitor-cell">
+                    <div class="monitor-label">checked at</div>
+                    <div class="monitor-value">${escapeHtml(formatBackendTimestamp(health.checked_at))}</div>
+                </div>
+            </div>
+        </details>
+    `;
+}
+
+function formatMemoryHealthIssue(health) {
+    const reason = health.last_recall_fallback_reason || '';
+    const providerError = health.provider_error || '';
+    const providerCompiled = health.provider_compiled === true;
+    const providerAvailable = health.provider_available === true;
+    const agentTotal = Number(health.agent_memory_total || 0);
+    const agentEmbedded = Number(health.agent_memory_embedded || 0);
+    const eventTotal = Number(health.memory_event_total || 0);
+    const eventEmbedded = Number(health.memory_event_embedded || 0);
+    const resultCount = Number(health.last_recall_result_count || 0);
+
+    if (reason.includes('memory_db_unavailable')) {
+        return '记忆库没有接上；当前召回只能用屏幕和临时事实。';
+    }
+    if (reason.includes('memory_events_search_error')) {
+        return '事实事件检索报错；需要看 trace ref 对应的召回记录。';
+    }
+    if (!providerCompiled || reason.includes('fastembed_feature_not_compiled') || providerError.includes('fastembed_feature_not_compiled')) {
+        return 'fastembed 没有编进当前桌面端；当前只能走关键词检索。';
+    }
+    if (!providerAvailable || reason.includes('fastembed_initialization_failed') || providerError.includes('fastembed_initialization_failed') || reason.includes('embedding_provider_unavailable')) {
+        return 'fastembed 已编译但初始化失败或模型不可用；当前主要靠关键词检索。';
+    }
+    if (reason.includes('embedding_provider_not_configured')) {
+        return '召回调用没有拿到 embedding provider；当前主要靠关键词检索。';
+    }
+    if ((agentTotal > 0 && agentEmbedded === 0) || (eventTotal > 0 && eventEmbedded === 0)) {
+        return '已有记忆还没完成向量化；召回质量还不能评估。';
+    }
+    if (reason.includes('no_vector_memory_event_hits') || reason.includes('no_active_agent_memory_embeddings')) {
+        return '向量通道已尝试，但这次没有命中可用向量。';
+    }
+    if (resultCount === 0) {
+        return '本次没有召回到候选材料。';
+    }
+    return '召回链路已返回候选；是否有用仍需要标注样本验证。';
+}
+
 export async function initStateUpdateListener(panel) {
     const unlisten = await listen('state-update', (event) => {
         updateStatusPanel(panel, transformBackendState(event.payload));
@@ -810,6 +1112,10 @@ function transformBackendState(payload) {
     const agentState = payload.tray_state === 'processing'
         ? 'Processing'
         : (payload.running_state || 'Stopped');
+    const memoryDebug = payload.memory_debug || null;
+    const memoryRetrievalHealth = payload.memory_retrieval_health
+        || memoryDebug?.memory_retrieval_health
+        || null;
 
     return {
         agentState,
@@ -825,10 +1131,48 @@ function transformBackendState(payload) {
             promptDebug: payload.prompt_debug || null
         } : { promptDebug: payload.prompt_debug || null },
         lastJudgment: payload.last_judgment || null,
-        memoryDebug: payload.memory_debug || null,
+        runtimeSignal: payload.runtime_signal || null,
+        memoryDebug: memoryDebug || memoryRetrievalHealth
+            ? { ...(memoryDebug || {}), memory_retrieval_health: memoryRetrievalHealth }
+            : null,
         pendingConfirmation: payload.pending_confirmation || null,
         currentTask: payload.current_task || null,
         relayExecution: payload.relay_execution || null,
         inferenceSource: payload.inference_source || null
     };
+}
+
+function formatCoverage(embedded, total) {
+    return `${formatFactValue(embedded)} / ${formatFactValue(total)}`;
+}
+
+function formatFactValue(value) {
+    if (value === null || value === undefined || value === '') {
+        return '-';
+    }
+    return String(value);
+}
+
+function formatBooleanFact(value) {
+    if (value === true) return 'available';
+    if (value === false) return 'unavailable';
+    return '-';
+}
+
+function formatBackendTimestamp(value) {
+    if (value === null || value === undefined || value === '') {
+        return '-';
+    }
+    if (typeof value === 'number') {
+        return formatTimestamp(value);
+    }
+    const asNumber = Number(value);
+    if (Number.isFinite(asNumber) && String(value).trim() !== '') {
+        return formatTimestamp(asNumber);
+    }
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleString();
+    }
+    return String(value);
 }

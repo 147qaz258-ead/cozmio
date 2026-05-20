@@ -516,6 +516,9 @@ mod tests {
     use super::*;
 
     fn with_temp_store<T>(test: impl FnOnce() -> T) -> T {
+        let _lock = crate::trace_ledger::DISK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("recovery-records.jsonl");
         let trace_dir = temp.path().join("trace");

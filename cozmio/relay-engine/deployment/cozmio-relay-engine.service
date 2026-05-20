@@ -1,0 +1,18 @@
+[Unit]
+Description=Cozmio Relay Engine (loopback dispatcher / worker registry)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/opt/cozmio
+ExecStart=/opt/cozmio/bin/relay-engine
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/opt/cozmio/logs/relay-engine.log
+StandardError=append:/opt/cozmio/logs/relay-engine.log
+
+[Install]
+WantedBy=multi-user.target

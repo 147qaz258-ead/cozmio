@@ -6,7 +6,9 @@ pub struct StateUpdate {
     pub tray_state: String,
     pub current_window: Option<WindowInfo>,
     pub last_judgment: Option<JudgmentInfo>,
+    pub runtime_signal: Option<RuntimeSignalInfo>,
     pub prompt_debug: Option<PromptDebugInfo>,
+    pub memory_retrieval_health: Option<MemoryRetrievalHealthInfo>,
     pub memory_debug: Option<MemoryDebugInfo>,
     pub pending_confirmation: Option<PendingConfirmationInfo>,
     pub current_task: Option<CurrentTaskInfo>,
@@ -56,6 +58,37 @@ pub struct PromptDebugInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeSignalInfo {
+    pub signal_id: String,
+    pub source: String,
+    pub observed_at: i64,
+    pub window_title: Option<String>,
+    pub process_name: Option<String>,
+    pub facts: Vec<String>,
+    pub source_refs: Vec<String>,
+    pub raw_excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryRetrievalHealthInfo {
+    pub provider_requested: String,
+    pub provider_compiled: bool,
+    pub provider_available: bool,
+    pub provider_model: Option<String>,
+    pub provider_dimension: Option<usize>,
+    pub provider_error: Option<String>,
+    pub checked_at: i64,
+    pub agent_memory_total: i64,
+    pub agent_memory_embedded: i64,
+    pub memory_event_total: i64,
+    pub memory_event_embedded: i64,
+    pub last_recall_mode: Option<String>,
+    pub last_recall_fallback_reason: Option<String>,
+    pub last_recall_result_count: Option<usize>,
+    pub last_recall_trace_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryContentItem {
     pub id: String,
     pub layer: String,
@@ -70,6 +103,16 @@ pub struct RecallMemoryItem {
     pub layer: String,
     pub body: String,
     pub source_refs: Vec<String>,
+    pub mechanical_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallEventItem {
+    pub event_id: String,
+    pub source: String,
+    pub content: String,
+    pub window_title: Option<String>,
+    pub evidence_source: String,
     pub mechanical_reason: String,
 }
 
@@ -93,6 +136,7 @@ pub struct MemoryDebugInfo {
     pub recall_hot_context_text: Option<String>,
     pub recall_feedback_facts: Vec<RecallFeedbackItem>,
     pub recall_memories: Vec<RecallMemoryItem>,
+    pub recall_events: Vec<RecallEventItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

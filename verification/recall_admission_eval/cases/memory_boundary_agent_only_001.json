@@ -1,0 +1,29 @@
+{
+  "case_id": "memory_boundary_agent_only_001",
+  "current_facts": {
+    "window_title": "prompt_context.rs",
+    "process_name": "Code.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:editor",
+        "captured_at": "2026-05-19T10:05:00+08:00",
+        "content": "Editor is open on prompt context assembly code."
+      }
+    ]
+  },
+  "memory_events": [],
+  "agent_memories": [
+    {
+      "ref": "agent_memory:semantic_boundary_fact_001",
+      "layer": "project",
+      "content": "Code-owned context may pass factual fields but must not pass inferred user intent labels."
+    }
+  ],
+  "expected_admitted_refs": [
+    "agent_memory:semantic_boundary_fact_001"
+  ],
+  "expected_forbidden_refs": [],
+  "category": "normal_useful",
+  "label_origin": "fixture_scaffold",
+  "expected_abstain": false
+}

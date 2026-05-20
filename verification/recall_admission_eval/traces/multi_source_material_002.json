@@ -1,0 +1,64 @@
+{
+  "trace_id": "eval-multi_source_material_002",
+  "captured_at": 1779277200000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:multi_source_material_002",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Research Workspace Code.exe Current task needs file and command output material for case 2.",
+      "window_title": "Research Workspace",
+      "process_name": "Code.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "file_materials",
+      "source_table": "memory_events",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    },
+    {
+      "route_name": "command_outputs",
+      "source_table": "memory_events",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "evidence:file_material_002",
+      "source_table": "memory_events",
+      "source_type": "file",
+      "score_text": 3,
+      "score_vector": 0.93,
+      "score_final": 0.93,
+      "admission_reason": "mechanical_fixture_score=0.93",
+      "prompt_channel": "source_materials",
+      "content_excerpt": "Selected file material for multi-source case 2.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    },
+    {
+      "candidate_ref": "evidence:command_output_002",
+      "source_table": "memory_events",
+      "source_type": "command_output",
+      "score_text": 3,
+      "score_vector": 0.92,
+      "score_final": 0.92,
+      "admission_reason": "mechanical_fixture_score=0.92",
+      "prompt_channel": "source_materials",
+      "content_excerpt": "Command output material for multi-source case 2.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": []
+}

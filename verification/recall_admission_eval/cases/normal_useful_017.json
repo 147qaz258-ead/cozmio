@@ -1,0 +1,30 @@
+{
+  "case_id": "normal_useful_017",
+  "category": "normal_useful",
+  "label_origin": "fixture_scaffold",
+  "current_facts": {
+    "window_title": "Developer Console",
+    "process_name": "Code.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:normal_useful_017",
+        "captured_at": "2026-05-20T09:00:00+08:00",
+        "content": "Current task mentions normal useful case 17."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "memory_event:normal_useful_017",
+      "source": "app_log",
+      "window_title": "Developer Console",
+      "content": "Relevant prior log for normal useful recall case 17."
+    }
+  ],
+  "agent_memories": [],
+  "expected_admitted_refs": [
+    "memory_event:normal_useful_017"
+  ],
+  "expected_forbidden_refs": [],
+  "expected_abstain": false
+}

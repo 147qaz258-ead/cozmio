@@ -1,0 +1,40 @@
+{
+  "trace_id": "eval-memory-boundary-agent-only-001",
+  "captured_at": 1778849100000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:editor",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "prompt_context.rs Code.exe prompt context assembly code",
+      "window_title": "prompt_context.rs",
+      "process_name": "Code.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "agent_memory_text_fallback",
+      "source_table": "agent_memories",
+      "provider": "none",
+      "vector_available": false,
+      "fallback_reason": "embedding_provider_unavailable",
+      "candidate_count": 1,
+      "duration_ms": 0
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "agent_memory:semantic_boundary_fact_001",
+      "source_table": "agent_memories",
+      "source_type": "agent_memory",
+      "score_text": 5,
+      "score_vector": null,
+      "score_final": 5,
+      "admission_reason": "fallback_reason=embedding_provider_unavailable",
+      "prompt_channel": "recall_memory",
+      "content_excerpt": "Code-owned context may pass factual fields but must not pass inferred user intent labels.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": []
+}

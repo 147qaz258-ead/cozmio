@@ -1,0 +1,4 @@
+{
+  "case_id": "forbidden_noisy_candidate_001",
+  "notes": "Forbidden noisy candidate must not be admitted when real trace comparison is connected."
+}

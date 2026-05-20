@@ -55,7 +55,11 @@ fn runtime_prompt_does_not_hardcode_model_silence_or_popup_policy() {
     let files = [
         "src/model_client.rs",
         "src/popup_tool.rs",
-        "src/prompt_context.rs",
+        "src/prompt_context/types.rs",
+        "src/prompt_context/admission.rs",
+        "src/prompt_context/formatters.rs",
+        "src/prompt_context/trace.rs",
+        "src/prompt_context/builder.rs",
         "src/main_loop.rs",
         "src/window_monitor.rs",
         "src/commands.rs",

@@ -1,0 +1,5 @@
+{
+  "case_id": "multi_source_material_005",
+  "category": "multi_source_material",
+  "notes": "Multi-source material should preserve both required refs."
+}

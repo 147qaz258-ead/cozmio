@@ -22,4 +22,7 @@ pub enum MemoryError {
 
     #[error("Invalid input: {0}")]
     InvalidInput(String),
+
+    #[error("Invalid lifecycle transition: {0}")]
+    InvalidLifecycle(String),
 }

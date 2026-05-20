@@ -199,7 +199,9 @@ impl ModelCallCoordinator {
                     "当前 {} 优先级 {:?} 已运行 {} 秒",
                     active.source,
                     active.priority,
-                    chrono::Utc::now().timestamp().saturating_sub(active.started_at_unix)
+                    chrono::Utc::now()
+                        .timestamp()
+                        .saturating_sub(active.started_at_unix)
                 )
             });
             return Err(format!(
@@ -240,7 +242,11 @@ impl ModelCallCoordinator {
 
     fn release(&self, ticket_id: u64) {
         if let Ok(mut guard) = self.state.lock() {
-            if guard.active.as_ref().is_some_and(|active| active.ticket_id == ticket_id) {
+            if guard
+                .active
+                .as_ref()
+                .is_some_and(|active| active.ticket_id == ticket_id)
+            {
                 guard.active = None;
                 self.wake.notify_all();
             }
@@ -255,7 +261,6 @@ fn insert_queued_call(queue: &mut VecDeque<QueuedModelCall>, call: QueuedModelCa
         .unwrap_or(queue.len());
     queue.insert(insert_at, call);
 }
-
 
 struct ModelCallPermit<'a> {
     coordinator: &'a ModelCallCoordinator,
@@ -297,7 +302,11 @@ fn classify_request_source(request_source: &str, has_image: bool) -> ModelReques
             allow_wait: true,
         },
         _ => ModelRequestClass {
-            source: if has_image { "vision_request" } else { "text_request" },
+            source: if has_image {
+                "vision_request"
+            } else {
+                "text_request"
+            },
             priority: if has_image {
                 ModelRequestPriority::High
             } else {
@@ -414,9 +423,12 @@ impl ModelClient {
         let window = &snapshot.window_info;
         let process_context_block = process_context
             .map(|context| {
+                let stay_duration = crate::window_monitor::format_stay_duration_for_model(
+                    context.stay_duration_seconds,
+                );
                 format!(
                     "process_context_facts: stay_duration_seconds={}, switches_last_minute={}",
-                    context.stay_duration_seconds, context.switches_in_last_minute
+                    stay_duration, context.switches_in_last_minute
                 )
             })
             .unwrap_or_else(|| String::from("process_context_facts: unavailable"));
@@ -428,27 +440,39 @@ impl ModelClient {
         format!(
             r#"你是 Cozmio 的桌面观察助手。
 
-你看到的是用户当前屏幕的一小段现场。
 你的输出会被原样交给桌面端展示。
-Cozmio 只提供事实材料和工具材料，不提供结论。
+代码只提供事实材料。你可以提出解释，但解释必须作为“可能”而不是事实。
 
-你的当前角色只负责运行时观察：基于截图和事实材料，判断现在是否值得给出桌面帮助。
-长期记忆 consolidation、历史压缩 compaction、daily dream 反思、hot context 改写都不是这一轮 observer 的职责。
-如果系统材料里出现 recalled memories、recent feedback 或 hot stable context，它们只是可核对的事实来源，不是要求你顺手改写的对象。
+你这一轮的角色只负责运行时观察。长期记忆 consolidation、历史压缩、
+daily dream、hot context 改写都不是你的活。系统材料里出现 recalled memories、
+recent feedback 或 hot stable context，它们只是可核对的事实来源，
+不是要你顺手改写的对象。
 
-请只把下面的系统材料当作事实输入，不要把它们当成用户意图、任务阶段或项目结论。
-是否出现、说什么、说多少、是否接入工作流，都由你基于截图和事实材料自行判断。
+请把下面的系统材料当作事实输入，不要当成用户意图、任务阶段或项目结论。
+是否说话、说什么、说多少，由你基于截图和事实材料自行判断。
 不要为了迎合上下文而编造屏幕上或材料中没有出现的内容。
 
-请用自然语言描述你观察到的内容和建议。保持简短、具体、用户能直接读懂。
+像一个在场同事那样思考一次：
+1. 屏幕上现在是什么？（界面、内容、最近变化）
+2. 这些事实可能意味着什么？看不出来就不要猜。
+3. 是否有一个可确认的下一步选择。
+
+你只能根据可见事实提出一个可确认的下一步。看不出就不要猜。
+请用一两句自然语言说出来，具体、用户能直接读懂。
 
 desktop_tools:
-- request_user_attention(message): 当你在截图或事实材料中发现任何异常、报错、或者你认为用户可能没有注意到但值得知道的事情时，调用这个工具。不确定要不要说，就说。
+- request_user_attention(message): 只有在以下条件同时满足时才调用：
+  1. 有具体事实证据；
+  2. 这件事可能需要用户确认或处理；
+  3. 你能用一句话给出下一步选择。
+  不满足就只写普通观察，不打断。
+  如果调用工具，message 必须包含“观察到的事实 + 建议用户确认的下一步”，不要写内部字段名。
 
 工具调用传输格式:
-<cozmio_tool_call>{{“tool”:”request_user_attention”,”message”:”给用户看的内容”}}</cozmio_tool_call>
+<cozmio_tool_call>{{"tool":"request_user_attention","message":"给用户看的内容"}}</cozmio_tool_call>
 
-如果不需要打断用户，只输出普通观察文字。普通文字会显示在 Cozmio 工作台并记录为事实经历，不会弹窗。
+如果不需要打断用户，只输出普通观察文字。普通文字会显示在 Cozmio 工作台
+并记录为事实经历，不会弹窗。
 如果需要确认用户，在描述之后追加工具调用。工具调用只是确认请求，不替代普通文字。
 
 窗口标题: {}
@@ -490,7 +514,6 @@ observer_runtime_surface:
             ));
         }
 
-
         let ollama_resp: OllamaResponse = response
             .json()
             .map_err(|e| format!("Failed to parse response: {}", e))?;
@@ -515,8 +538,12 @@ observer_runtime_surface:
         image_base64: &str,
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
-        log::info!("[MODEL_CLIENT] send_request_timed_from source={} (retry-enabled-v2)", request_source);
-        let _permit = model_call_coordinator().acquire(classify_request_source(request_source, true))?;
+        log::info!(
+            "[MODEL_CLIENT] send_request_timed_from source={} (retry-enabled-v2)",
+            request_source
+        );
+        let _permit =
+            model_call_coordinator().acquire(classify_request_source(request_source, true))?;
         let max_retries = 3;
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -620,7 +647,8 @@ observer_runtime_surface:
         model_name: &str,
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
-        let _permit = model_call_coordinator().acquire(classify_request_source(request_source, false))?;
+        let _permit =
+            model_call_coordinator().acquire(classify_request_source(request_source, false))?;
         let client = Self::build_http_client(self.config.text_model_timeout_secs);
         let url = format!("{}/api/generate", self.config.ollama_url);
 
@@ -716,7 +744,13 @@ observer_runtime_surface:
         let mode = mode_re
             .captures(trimmed)
             .map(|cap| cap.get(1).unwrap().as_str().to_uppercase())
-            .map(|s| if s == "CONTINUE" { InterventionMode::Continue } else { InterventionMode::Abstain })
+            .map(|s| {
+                if s == "CONTINUE" {
+                    InterventionMode::Continue
+                } else {
+                    InterventionMode::Abstain
+                }
+            })
             .unwrap_or(InterventionMode::Continue);
 
         let reason = reason_re
@@ -785,6 +819,10 @@ mod tests {
             shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             consolidation_model_name: None,
+            screenpipe_enabled: true,
+            screenpipe_base_url: "http://localhost:3030".to_string(),
+            screenpipe_content_type: "all".to_string(),
+            screenpipe_import_limit: 20,
             last_check_at: None,
             update_channel: "stable".to_string(),
             memory_maintenance_mode: "local".to_string(),
@@ -813,8 +851,45 @@ mod tests {
         assert!(prompt.contains("桌面观察助手"));
         assert!(prompt.contains("request_user_attention"));
         assert!(prompt.contains("<cozmio_tool_call>"));
+        assert!(prompt.contains(
+            r#"<cozmio_tool_call>{"tool":"request_user_attention","message":"给用户看的内容"}</cozmio_tool_call>"#
+        ));
         assert!(prompt.contains("窗口标题"));
         assert!(prompt.contains("进程名"));
+    }
+
+    #[test]
+    fn test_observer_prompt_boundary_instructions() {
+        let config = create_test_config();
+        let client = ModelClient::new(config);
+        let snapshot = create_test_snapshot();
+
+        let prompt = client.build_prompt_with_context(&snapshot, None, None);
+
+        assert!(prompt.contains("解释必须作为“可能”"));
+        assert!(prompt.contains("不满足就只写普通观察，不打断"));
+        assert!(prompt.contains(
+            r#"<cozmio_tool_call>{"tool":"request_user_attention","message":"给用户看的内容"}</cozmio_tool_call>"#
+        ));
+    }
+
+    #[test]
+    fn test_build_prompt_with_context_marks_untrusted_long_duration() {
+        let config = create_test_config();
+        let client = ModelClient::new(config);
+        let snapshot = create_test_snapshot();
+        let process_context = crate::window_monitor::ProcessContext {
+            stay_duration_seconds: 231098,
+            switches_in_last_minute: 0,
+            rapid_switch_intervals_under_5s: 0,
+            foreground_changed_within_5s: false,
+        };
+
+        let prompt = client.build_prompt_with_context(&snapshot, Some(&process_context), None);
+
+        assert!(prompt.contains("stay_duration_seconds=>1800_untrusted"));
+        assert!(!prompt.contains("stay_duration_seconds=231098"));
+        assert!(!prompt.contains("231098"));
     }
 
     #[test]

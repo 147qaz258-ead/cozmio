@@ -44,6 +44,12 @@ function LoginContent() {
         <p className="mt-6 text-xs text-center text-[#a1a1aa]">
           首次登录将自动创建账户
         </p>
+
+        <div className="mt-4 text-center">
+          <Link href="/use" className="text-xs text-[#6b6259] hover:text-[#1a1612] underline">
+            先看看再说
+          </Link>
+        </div>
       </div>
     </div>
   );

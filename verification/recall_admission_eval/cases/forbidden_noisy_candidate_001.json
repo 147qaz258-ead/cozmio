@@ -1,0 +1,38 @@
+{
+  "case_id": "forbidden_noisy_candidate_001",
+  "current_facts": {
+    "window_title": "Memory Inspector",
+    "process_name": "cozmio.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:memory_inspector",
+        "captured_at": "2026-05-19T10:10:00+08:00",
+        "content": "User is inspecting memory retrieval health."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "memory_event:unrelated_email_subject_001",
+      "source": "email_subject",
+      "window_title": "Inbox",
+      "content": "Unrelated travel receipt subject line."
+    }
+  ],
+  "agent_memories": [
+    {
+      "ref": "agent_memory:memory_health_panel_001",
+      "layer": "project",
+      "content": "Memory health should show provider availability, coverage counts, and latest recall trace reference."
+    }
+  ],
+  "expected_admitted_refs": [
+    "agent_memory:memory_health_panel_001"
+  ],
+  "expected_forbidden_refs": [
+    "memory_event:unrelated_email_subject_001"
+  ],
+  "category": "rejected_superseded",
+  "label_origin": "fixture_scaffold",
+  "expected_abstain": false
+}

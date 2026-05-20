@@ -3,6 +3,10 @@
 //! These commands expose the Suggestion Memory Core functionality to the frontend
 //! via Tauri's IPC mechanism.
 
+#[path = "screenpipe_adapter.rs"]
+pub mod screenpipe_adapter;
+pub use screenpipe_adapter::{check_screenpipe_health, import_screenpipe_search_to_memory};
+
 use chrono::Utc;
 use cozmio_memory::{
     create_provider, ActivityNote, AgentMemoryEmbeddingBackfillResult, AgentMemoryStore,
@@ -17,6 +21,7 @@ const AGENT_MEMORY_EMBEDDING_PROVIDER: &str = "fastembed";
 
 const EMBED_BACKFILL_COOLDOWN_SECS: i64 = 120;
 static LAST_EMBED_BACKFILL_AT: AtomicI64 = AtomicI64::new(0);
+static LAST_EVENT_EMBED_BACKFILL_AT: AtomicI64 = AtomicI64::new(0);
 
 // ---------------------------------------------------------------------------
 // DTO types for IPC boundary (must implement serde::Serialize)
@@ -40,6 +45,25 @@ pub struct ImportResult {
     pub events_imported: usize,
     pub slices_created: usize,
     pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EventEmbeddingRowResult {
+    pub event_id: i64,
+    pub status: String,
+    pub reason: Option<String>,
+    pub dimension: Option<usize>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EventEmbeddingBackfillResult {
+    pub embedded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub provider: String,
+    pub model: String,
+    pub dimension: usize,
+    pub rows: Vec<EventEmbeddingRowResult>,
 }
 
 /// Search result entry (IPC-friendly version)
@@ -172,19 +196,137 @@ pub fn schedule_embedding_backfill_if_due() {
     {
         return;
     }
-    std::thread::spawn(|| {
-        match embed_pending_agent_memories_impl(32) {
-            Ok(result) => {
-                if result.embedded > 0 {
-                    log::info!(
-                        "[embedding] periodic backfill: embedded={} skipped={} failed={}",
-                        result.embedded, result.skipped, result.failed
-                    );
+    std::thread::spawn(|| match embed_pending_agent_memories_impl(32) {
+        Ok(result) => {
+            if result.embedded > 0 {
+                log::info!(
+                    "[embedding] periodic backfill: embedded={} skipped={} failed={}",
+                    result.embedded,
+                    result.skipped,
+                    result.failed
+                );
+            }
+        }
+        Err(e) => {
+            log::warn!("[embedding] periodic backfill failed: {}", e);
+        }
+    });
+}
+
+pub(crate) fn embed_pending_memory_events_impl(
+    limit: usize,
+) -> Result<EventEmbeddingBackfillResult, String> {
+    let db = open_memory_db()?;
+    let provider = create_provider(ProviderType::FastEmbed).map_err(|e| e.to_string())?;
+    let store = MemoryEventsStore::new(&db);
+    let mut result = EventEmbeddingBackfillResult {
+        embedded: 0,
+        skipped: 0,
+        failed: 0,
+        provider: AGENT_MEMORY_EMBEDDING_PROVIDER.to_string(),
+        model: provider.model_name().to_string(),
+        dimension: provider.dimension(),
+        rows: Vec::new(),
+    };
+
+    if !provider.is_available() {
+        result.failed += 1;
+        result.rows.push(EventEmbeddingRowResult {
+            event_id: 0,
+            status: "failed".to_string(),
+            reason: Some(
+                provider
+                    .unavailable_reason()
+                    .unwrap_or("embedding_provider_unavailable")
+                    .to_string(),
+            ),
+            dimension: None,
+        });
+        return Ok(result);
+    }
+
+    let rows = store
+        .pending_embedding_rows(limit)
+        .map_err(|e| e.to_string())?;
+    for event in rows {
+        let event_id = event.id.unwrap_or_default();
+        if event.content.trim().is_empty() {
+            result.skipped += 1;
+            result.rows.push(EventEmbeddingRowResult {
+                event_id,
+                status: "skipped".to_string(),
+                reason: Some("empty_content".to_string()),
+                dimension: None,
+            });
+            continue;
+        }
+        match provider.embed(&event.content) {
+            Ok(embedding) => {
+                if embedding.len() != provider.dimension() {
+                    result.failed += 1;
+                    result.rows.push(EventEmbeddingRowResult {
+                        event_id,
+                        status: "failed".to_string(),
+                        reason: Some(format!(
+                            "embedding_dimension_mismatch:actual={}:provider={}",
+                            embedding.len(),
+                            provider.dimension()
+                        )),
+                        dimension: Some(embedding.len()),
+                    });
+                    continue;
                 }
+                store
+                    .set_event_embedding(event_id, &embedding)
+                    .map_err(|e| e.to_string())?;
+                result.embedded += 1;
+                result.rows.push(EventEmbeddingRowResult {
+                    event_id,
+                    status: "embedded".to_string(),
+                    reason: None,
+                    dimension: Some(embedding.len()),
+                });
             }
-            Err(e) => {
-                log::warn!("[embedding] periodic backfill failed: {}", e);
+            Err(error) => {
+                result.failed += 1;
+                result.rows.push(EventEmbeddingRowResult {
+                    event_id,
+                    status: "failed".to_string(),
+                    reason: Some(format!("embedding_failed:{error}")),
+                    dimension: None,
+                });
             }
+        }
+    }
+
+    Ok(result)
+}
+
+pub fn schedule_event_embedding_backfill_if_due() {
+    let now = Utc::now().timestamp();
+    let previous = LAST_EVENT_EMBED_BACKFILL_AT.load(Ordering::Relaxed);
+    if now - previous < EMBED_BACKFILL_COOLDOWN_SECS {
+        return;
+    }
+    if LAST_EVENT_EMBED_BACKFILL_AT
+        .compare_exchange(previous, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(|| match embed_pending_memory_events_impl(32) {
+        Ok(result) => {
+            if result.embedded > 0 || result.failed > 0 {
+                log::info!(
+                    "[embedding] memory_events backfill: embedded={} skipped={} failed={}",
+                    result.embedded,
+                    result.skipped,
+                    result.failed
+                );
+            }
+        }
+        Err(error) => {
+            log::warn!("[embedding] memory_events backfill failed: {}", error);
         }
     });
 }
@@ -199,6 +341,13 @@ pub async fn embed_pending_agent_memories(
     limit: Option<usize>,
 ) -> Result<AgentMemoryEmbeddingBackfillResult, String> {
     embed_pending_agent_memories_impl(limit.unwrap_or(32))
+}
+
+#[tauri::command]
+pub async fn embed_pending_memory_events(
+    limit: Option<usize>,
+) -> Result<EventEmbeddingBackfillResult, String> {
+    embed_pending_memory_events_impl(limit.unwrap_or(32))
 }
 
 /// Get memory statistics: record counts, time range, source distribution

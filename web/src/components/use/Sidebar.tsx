@@ -148,7 +148,7 @@ export function Sidebar() {
         )}
 
         {/* User footer */}
-        {user && (
+        {user ? (
           <div className="use-sidebar-footer">
             <div className="use-sidebar-avatar">
               {(user.name || user.email || "U").charAt(0).toUpperCase()}
@@ -159,6 +159,16 @@ export function Sidebar() {
                 {user.role === "admin" ? "Admin" : "Free Plan"}
               </div>
             </div>
+          </div>
+        ) : (
+          <div className="use-sidebar-footer">
+            <Link
+              href="/use/login"
+              className="flex items-center gap-3 w-full px-3 py-2 rounded-xl bg-[#1a1612] text-white text-sm font-medium hover:bg-[#2d2620] transition-colors"
+            >
+              <User className="h-4 w-4" />
+              <span>登录</span>
+            </Link>
           </div>
         )}
       </aside>

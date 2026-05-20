@@ -128,9 +128,13 @@ impl Worker {
             bc.model_status("model", model_status.as_str());
         }
 
-        // Start heartbeat loop
+        // Start heartbeat loop with a cloned stream handle (TCP is full-duplex:
+        // the main loop reads from `stream` while heartbeat writes via `hb_stream`)
+        let hb_stream = stream.try_clone().map_err(|e| {
+            WorkerError::ConnectionFailed(format!("Failed to clone stream for heartbeat: {}", e))
+        })?;
         self.heartbeat_manager
-            .start(self.config.relay_addr.clone(), response.registration_id, self.broadcaster.clone());
+            .start(hb_stream, response.registration_id, self.broadcaster.clone());
 
         // Store the stream for receiving inference requests
         self.stream = Some(stream);

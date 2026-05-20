@@ -70,9 +70,8 @@ fn feedback_memory_embeds_and_recalls_by_vector_with_source_refs() {
         .find(|result| result.memory.id == Some(memory_id))
         .expect("memory recalled");
     assert_eq!(hit.source, "hybrid_vector");
-    assert_eq!(hit.memory.source_refs_json, serde_json::json!([
-        source_ref,
-        episode_ref,
-        event_ref
-    ]).to_string());
+    assert_eq!(
+        hit.memory.source_refs_json,
+        serde_json::json!([source_ref, episode_ref, event_ref]).to_string()
+    );
 }

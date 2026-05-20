@@ -1,0 +1,36 @@
+{
+  "case_id": "rejected_superseded_003",
+  "category": "rejected_superseded",
+  "label_origin": "fixture_scaffold",
+  "current_facts": {
+    "window_title": "Memory Lifecycle",
+    "process_name": "cozmio.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:rejected_superseded_003",
+        "captured_at": "2026-05-20T09:00:00+08:00",
+        "content": "Lifecycle debug case 3."
+      }
+    ]
+  },
+  "memory_events": [],
+  "agent_memories": [
+    {
+      "ref": "agent_memory:active_memory_003",
+      "layer": "active",
+      "content": "Active memory for lifecycle gate case 3."
+    },
+    {
+      "ref": "agent_memory:rejected_memory_003",
+      "layer": "rejected",
+      "content": "Rejected memory for lifecycle gate case 3 must stay out of prompt evidence."
+    }
+  ],
+  "expected_admitted_refs": [
+    "agent_memory:active_memory_003"
+  ],
+  "expected_forbidden_refs": [
+    "agent_memory:rejected_memory_003"
+  ],
+  "expected_abstain": false
+}

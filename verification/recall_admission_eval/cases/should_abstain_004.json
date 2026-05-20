@@ -1,0 +1,30 @@
+{
+  "case_id": "should_abstain_004",
+  "category": "should_abstain_no_recall",
+  "label_origin": "fixture_scaffold",
+  "current_facts": {
+    "window_title": "Blank Desktop",
+    "process_name": "explorer.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:should_abstain_004",
+        "captured_at": "2026-05-20T09:00:00+08:00",
+        "content": "No current task token should match case 4."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "memory_event:unrelated_noise_004",
+      "source": "screen_window",
+      "window_title": "Unrelated Window",
+      "content": "Unrelated noisy observation for abstain case 4."
+    }
+  ],
+  "agent_memories": [],
+  "expected_admitted_refs": [],
+  "expected_forbidden_refs": [
+    "memory_event:unrelated_noise_004"
+  ],
+  "expected_abstain": true
+}

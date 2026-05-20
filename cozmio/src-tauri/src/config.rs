@@ -26,6 +26,14 @@ pub struct Config {
     pub memory_maintenance_mode: String, // "local" | "cloud" | "executor"
     #[serde(default)]
     pub consolidation_model_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub screenpipe_enabled: bool,
+    #[serde(default = "default_screenpipe_base_url")]
+    pub screenpipe_base_url: String,
+    #[serde(default = "default_screenpipe_content_type")]
+    pub screenpipe_content_type: String,
+    #[serde(default = "default_screenpipe_import_limit")]
+    pub screenpipe_import_limit: usize,
     #[serde(default)]
     pub last_check_at: Option<String>, // 新增: ISO8601 时间戳
     #[serde(default = "default_update_channel")]
@@ -42,6 +50,18 @@ fn default_memory_mode() -> String {
 
 fn default_update_channel() -> String {
     "stable".to_string()
+}
+
+fn default_screenpipe_base_url() -> String {
+    "http://localhost:3030".to_string()
+}
+
+fn default_screenpipe_content_type() -> String {
+    "all".to_string()
+}
+
+fn default_screenpipe_import_limit() -> usize {
+    20
 }
 
 fn default_same_window_recheck_secs() -> u64 {
@@ -73,6 +93,10 @@ impl Default for Config {
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
+            screenpipe_enabled: true,
+            screenpipe_base_url: "http://localhost:3030".to_string(),
+            screenpipe_content_type: "all".to_string(),
+            screenpipe_import_limit: 20,
             last_check_at: None,                  // 新增
             update_channel: "stable".to_string(), // 新增
         }
@@ -169,6 +193,10 @@ mod tests {
         assert_eq!(config.text_model_timeout_secs, 30);
         assert!(!config.shadow_mode_enabled);
         assert!(config.memory_flywheel_enabled);
+        assert!(config.screenpipe_enabled);
+        assert_eq!(config.screenpipe_base_url, "http://localhost:3030");
+        assert_eq!(config.screenpipe_content_type, "all");
+        assert_eq!(config.screenpipe_import_limit, 20);
         assert!(config.last_check_at.is_none());
         assert_eq!(config.update_channel, "stable");
     }
@@ -214,6 +242,10 @@ mod tests {
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
+            screenpipe_enabled: true,
+            screenpipe_base_url: "http://localhost:3030".to_string(),
+            screenpipe_content_type: "all".to_string(),
+            screenpipe_import_limit: 20,
             last_check_at: Some("2024-01-01T00:00:00Z".to_string()),
             update_channel: "beta".to_string(),
         };

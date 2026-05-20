@@ -1,0 +1,55 @@
+{
+  "trace_id": "eval-forbidden-noisy-candidate-001",
+  "captured_at": 1778849400000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:memory_inspector",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Memory Inspector cozmio.exe memory retrieval health",
+      "window_title": "Memory Inspector",
+      "process_name": "cozmio.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "agent_memory_hybrid_vector",
+      "source_table": "agent_memories",
+      "provider": "model:test-provider;dimension:3",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 3
+    },
+    {
+      "route_name": "memory_events_hybrid_vector",
+      "source_table": "memory_events",
+      "provider": "model:test-provider;dimension:3",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "agent_memory:memory_health_panel_001",
+      "source_table": "agent_memories",
+      "source_type": "agent_memory",
+      "score_text": 3,
+      "score_vector": 0.88,
+      "score_final": 0.88,
+      "admission_reason": "hybrid_score=vector_similarity:0.8800+text_term_count:3",
+      "prompt_channel": "recall_memory",
+      "content_excerpt": "Memory health should show provider availability, coverage counts, and latest recall trace reference.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": [
+    {
+      "candidate_ref": "memory_event:unrelated_email_subject_001",
+      "source_table": "memory_events",
+      "reason": "not_in_admitted_set"
+    }
+  ]
+}

@@ -2,9 +2,13 @@ import { Resend } from "resend";
 
 const resend = new Resend(process.env.RESEND_API_KEY || "re_dummy_local_dev");
 
+// Until cozmio.net is verified in Resend, use the default onboarding domain.
+// Once verified, switch FROM_ADDRESS to "Cozmio <noreply@cozmio.net>".
+const FROM_ADDRESS = process.env.RESEND_FROM || "Cozmio <onboarding@resend.dev>";
+
 export async function sendOtpEmail(email: string, code: string) {
   await resend.emails.send({
-    from: "Cozmio <noreply@cozmio.net>",
+    from: FROM_ADDRESS,
     to: email,
     subject: "Your Cozmio verification code",
     html: `

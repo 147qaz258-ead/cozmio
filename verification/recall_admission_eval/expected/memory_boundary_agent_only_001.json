@@ -1,0 +1,4 @@
+{
+  "case_id": "memory_boundary_agent_only_001",
+  "notes": "Agent-memory-only useful fact should remain eligible for admission."
+}

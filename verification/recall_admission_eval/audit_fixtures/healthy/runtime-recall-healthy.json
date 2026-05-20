@@ -1,0 +1,36 @@
+{
+  "trace_id": "runtime-recall-healthy",
+  "captured_at": 1779185000001,
+  "query_facts": [
+    {
+      "source_ref": "runtime_observer_query",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "healthy query",
+      "window_title": "Cozmio - Claude Code",
+      "process_name": "Code.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "memory_events_fts_only",
+      "source_table": "memory_events",
+      "provider": "model:fastembed-default;dimension:384",
+      "vector_available": false,
+      "fallback_reason": "no_vector_memory_event_hits",
+      "candidate_count": 1,
+      "duration_ms": 4
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "memory_event:1",
+      "source_table": "memory_events",
+      "source_type": "desktop_observation",
+      "score_final": 0.5,
+      "admission_reason": "route=memory_events_fts_only;score=0.5000;total_fts=1;total_vec=0",
+      "prompt_channel": "recall_memory",
+      "content_excerpt": "healthy trace fixture"
+    }
+  ],
+  "not_admitted": []
+}

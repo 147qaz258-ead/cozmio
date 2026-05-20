@@ -59,10 +59,10 @@ impl Config {
 #[cfg(target_os = "linux")]
 pub fn get_deployment_paths() -> Paths {
     Paths {
-        binary: "/home/pi/cozmio/box-worker",
-        config: "/home/pi/cozmio/config/box-worker.toml",
-        logs: "/home/pi/cozmio/logs/box-worker.log",
-        service: "/home/pi/cozmio/cozmio-box-worker.service",
+        binary: "/home/pi/cozmio/box-worker".to_string(),
+        config: "/home/pi/cozmio/config/box-worker.toml".to_string(),
+        logs: "/home/pi/cozmio/logs/box-worker.log".to_string(),
+        service: "/home/pi/cozmio/cozmio-box-worker.service".to_string(),
     }
 }
 

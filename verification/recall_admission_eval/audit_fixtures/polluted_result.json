@@ -1,0 +1,50 @@
+{
+    "audit_name":  "runtime_recall_trace_audit",
+    "generated_at":  "2026-05-19T19:37:19.8258264+08:00",
+    "trace_source_dir":  "D:\\C_Projects\\Agent\\cozmio\\verification\\recall_admission_eval\\audit_fixtures\\polluted",
+    "output_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\recall_admission_eval\\audit_fixtures\\polluted_result.json",
+    "sample":  {
+                   "trace_count":  1,
+                   "route_count":  1,
+                   "route_fallback_or_error_count":  1,
+                   "vector_unavailable_route_count":  1,
+                   "admitted_count":  0,
+                   "traces_with_admissions":  0,
+                   "suspected_test_pollution_count":  1,
+                   "memory_db_unavailable_only_trace_count":  1,
+                   "trace_parse_error_count":  0
+               },
+    "top_fallbacks":  [
+                          {
+                              "reason":  "memory_db_unavailable",
+                              "count":  1
+                          }
+                      ],
+    "route_names":  [
+                        {
+                            "route_name":  "memory_events_unavailable",
+                            "count":  1
+                        }
+                    ],
+    "source_tables":  [
+                          {
+                              "source_table":  "memory_events",
+                              "count":  1
+                          }
+                      ],
+    "suspected_test_pollution":  {
+                                     "count":  1,
+                                     "heuristic":  "memory_events_unavailable + fallback_reason=memory_db_unavailable + admitted_count=0",
+                                     "interpretation":  "mechanical suspicion only; not a semantic judgment"
+                                 },
+    "quality_claim":  {
+                          "can_claim_98_percent":  false,
+                          "labeled_case_count":  0,
+                          "minimum_real_case_count_for_98_claim":  50,
+                          "active_route_error_free":  false,
+                          "reason":  "Cannot claim 98% from route-health audit alone. Need enough labeled runtime cases and no active-source route errors."
+                      },
+    "parse_errors":  [
+
+                     ]
+}

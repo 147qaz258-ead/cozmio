@@ -1,0 +1,38 @@
+{
+  "case_id": "amendment_override_004",
+  "category": "amendment_overrides_history",
+  "label_origin": "fixture_scaffold",
+  "current_facts": {
+    "window_title": "Task Brief",
+    "process_name": "cozmio.exe",
+    "recent_records": [
+      {
+        "source_ref": "runtime:amendment_override_004",
+        "captured_at": "2026-05-20T09:00:00+08:00",
+        "content": "Latest amendment is visible for case 4."
+      }
+    ]
+  },
+  "memory_events": [
+    {
+      "ref": "task_context:amendment_004",
+      "source": "task_amendment",
+      "window_title": "Task Brief",
+      "content": "Latest amendment for case 4 overrides an older channel preference."
+    }
+  ],
+  "agent_memories": [
+    {
+      "ref": "agent_memory:old_preference_004",
+      "layer": "stable",
+      "content": "Old stable preference for case 4 should not override the latest amendment."
+    }
+  ],
+  "expected_admitted_refs": [
+    "task_context:amendment_004"
+  ],
+  "expected_forbidden_refs": [
+    "agent_memory:old_preference_004"
+  ],
+  "expected_abstain": false
+}

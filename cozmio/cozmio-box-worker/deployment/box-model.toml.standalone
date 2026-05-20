@@ -1,0 +1,19 @@
+# Cozmio Box Model Provider — standalone template
+#
+# Hardware spec note (2026-05-17):
+#   Pi 3B+ 1GB RAM cannot host chromium-kiosk + llama-server simultaneously.
+#   Until hardware is upgraded to >= 4GB RAM, provider stays on "mock".
+#   When upgrading, change provider to "llama_cpp" and fill server_url + model_path.
+#   Code does not need to change — BoxModelRuntime::with_config (box_model_runtime.rs:97)
+#   already routes provider=llama_cpp -> LlamaCppProvider against an OpenAI-compatible
+#   /v1/chat/completions HTTP endpoint.
+
+provider = "mock"
+
+# Reserved for future llama_cpp provider once hardware allows:
+# provider     = "llama_cpp"
+# server_url   = "http://127.0.0.1:8081"
+# model_path   = "/opt/cozmio/models/current.gguf"
+# context_size = 2048
+# threads      = 4
+# timeout_secs = 120

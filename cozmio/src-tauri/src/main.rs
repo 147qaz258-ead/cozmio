@@ -2,10 +2,12 @@
 
 mod app_running;
 mod autonomy;
+mod built_in_source_adapter;
 mod chat_commands;
 mod claude_code_observer;
 mod commands;
 mod config;
+mod context_compiler;
 mod daily_dream;
 mod daily_dream_commands;
 mod decision_queue;
@@ -39,6 +41,8 @@ mod scene_packet;
 mod self_iteration;
 mod session_episode;
 mod shadow_mode;
+mod task_context_protocol;
+mod task_proposal_commands;
 mod toast_verification;
 mod trace_ledger;
 mod tray;
@@ -197,17 +201,22 @@ mod cozmio {
         import_eval_case_fixtures, list_eval_cases, mark_evaluation_feedback_reviewed,
         save_evaluation_sample, score_eval_case_run,
     };
+    use built_in_source_adapter::{
+        import_agent_transcript_file_to_memory, import_app_log_to_memory, import_file_path_to_memory,
+        record_command_output_to_memory, record_link_to_memory,
+    };
     use memory_commands::{
-        add_decision, archive_memory, build_activity_context, embed_pending_agent_memories,
-        get_decision_memory, get_memory_stats, get_skill_memory, get_task_threads,
-        import_existing_logs, reject_memory, run_suggestion_replay, search_memory,
+        add_decision, archive_memory, build_activity_context, check_screenpipe_health,
+        embed_pending_agent_memories, embed_pending_memory_events, get_decision_memory,
+        get_memory_stats, get_skill_memory, get_task_threads, import_existing_logs,
+        import_screenpipe_search_to_memory, reject_memory, run_suggestion_replay, search_memory,
         update_task_thread,
     };
     use memory_consolidation::{
-        apply_hot_context_proposal, apply_memory_operation, build_memory_consolidation_prompt, build_replay_comparison_report,
-        get_hot_context, get_memory_inspector_snapshot, get_privacy_routing_status,
-        get_procedure_recall_stats, increment_procedure_use_count, list_agent_memories,
-        prepare_memory_consolidation, reject_agent_memory, replay_traces,
+        apply_hot_context_proposal, apply_memory_operation, build_memory_consolidation_prompt,
+        build_replay_comparison_report, get_hot_context, get_memory_inspector_snapshot,
+        get_privacy_routing_status, get_procedure_recall_stats, increment_procedure_use_count,
+        list_agent_memories, prepare_memory_consolidation, reject_agent_memory, replay_traces,
         run_manual_memory_consolidation,
     };
     use shadow_mode::{
@@ -215,6 +224,10 @@ mod cozmio {
         create_eval_case_from_shadow_rejection, get_shadow_mode_state, get_shadow_proposal_command,
         list_decision_items, list_shadow_proposals, reject_shadow_proposal_command,
         resolve_decision_item, run_shadow_behavior_evals,
+    };
+    use task_proposal_commands::{
+        accept_task_proposal, create_task_proposal, defer_task_proposal, edit_accept_task_proposal,
+        list_task_proposals, reject_task_proposal,
     };
     use tauri::Manager;
     use tauri_plugin_deep_link::DeepLinkExt;
@@ -291,7 +304,16 @@ mod cozmio {
                 cancel_pending_task_by_token,
                 get_memory_stats,
                 embed_pending_agent_memories,
+                embed_pending_memory_events,
                 import_existing_logs,
+                import_app_log_to_memory,
+                import_file_path_to_memory,
+                import_agent_transcript_file_to_memory,
+                record_link_to_memory,
+                record_command_output_to_memory,
+                import_screenpipe_search_to_memory,
+                check_screenpipe_health,
+                memory_commands::screenpipe_adapter::get_screenpipe_integration_status,
                 search_memory,
                 build_activity_context,
                 run_suggestion_replay,
@@ -343,6 +365,12 @@ mod cozmio {
                 list_decision_items,
                 resolve_decision_item,
                 run_shadow_behavior_evals,
+                create_task_proposal,
+                list_task_proposals,
+                accept_task_proposal,
+                edit_accept_task_proposal,
+                reject_task_proposal,
+                defer_task_proposal,
                 autonomy::get_autonomy_config,
                 autonomy::set_autonomy_mode,
                 autonomy::update_autonomy_budget,

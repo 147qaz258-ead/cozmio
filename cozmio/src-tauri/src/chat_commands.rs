@@ -20,9 +20,7 @@ pub async fn chat_with_memory(question: String) -> Result<String, String> {
     let config = crate::config::Config::load().unwrap_or_default();
     let client = crate::model_client::ModelClient::new(config.clone());
 
-    let model_name = client
-        .consolidation_model_name()
-        .to_string();
+    let model_name = client.consolidation_model_name().to_string();
 
     let (response, _model, _duration_ms) = client
         .send_text_request_timed_from(&prompt, &model_name, "chat_with_memory")

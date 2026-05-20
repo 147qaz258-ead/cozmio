@@ -1,0 +1,26 @@
+{
+  "trace_id": "runtime-recall-test-pollution",
+  "captured_at": 1779185000000,
+  "query_facts": [
+    {
+      "source_ref": "runtime_observer_query",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "unit test query",
+      "window_title": "unit test",
+      "process_name": "test.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "memory_events_unavailable",
+      "source_table": "memory_events",
+      "provider": "none",
+      "vector_available": false,
+      "fallback_reason": "memory_db_unavailable",
+      "candidate_count": 0,
+      "duration_ms": 0
+    }
+  ],
+  "admitted": [],
+  "not_admitted": []
+}

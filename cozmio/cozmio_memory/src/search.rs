@@ -68,6 +68,31 @@ fn sanitize_term(term: &str) -> String {
     result.trim().to_string()
 }
 
+fn quote_fts_token(token: &str) -> Option<String> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!("\"{}\"", trimmed.replace('"', "\"\"")))
+}
+
+fn build_fts_query(text: &str) -> String {
+    let mut tokens = Vec::new();
+
+    for query in expand_query(text) {
+        let sanitized = sanitize_term(&query);
+        for token in sanitized.split_whitespace() {
+            if let Some(quoted) = quote_fts_token(token) {
+                if !tokens.contains(&quoted) {
+                    tokens.push(quoted);
+                }
+            }
+        }
+    }
+
+    tokens.join(" OR ")
+}
+
 /// Search query with optional filters
 pub struct SearchQuery {
     /// Keyword or semantic query text
@@ -167,22 +192,12 @@ impl<'a> SearchEngine<'a> {
 
         // 1. FTS5 keyword search
         if let Some(ref text) = query.text {
-            let expanded = expand_query(text);
-            // Use OR expansion if we have aliases, otherwise use original text
-            let fts_query = if expanded.len() > 1 {
-                // Build OR query from expanded terms
-                let sanitized: Vec<String> = expanded
-                    .iter()
-                    .map(|s| sanitize_term(s))
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                sanitized.join(" OR ")
-            } else {
-                text.clone()
-            };
-            let fts_results = self.search_fts(&fts_query, query.thread_id, query.limit * 2)?;
-            total_fts = fts_results.len();
-            all_events.extend(fts_results);
+            let fts_query = build_fts_query(text);
+            if !fts_query.is_empty() {
+                let fts_results = self.search_fts(&fts_query, query.thread_id, query.limit * 2)?;
+                total_fts = fts_results.len();
+                all_events.extend(fts_results);
+            }
         }
 
         // 2. Vector semantic search (if provider available and we have text)
@@ -233,7 +248,7 @@ impl<'a> SearchEngine<'a> {
         if let Some(tid) = thread_id {
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.timestamp, m.source, m.content, m.window_title,
-                        bm25(memory_events_fts) as score, m.evidence_source, m.thread_id
+                        -bm25(memory_events_fts) as score, m.evidence_source, m.thread_id
                  FROM memory_events_fts fts
                  JOIN memory_events m ON fts.rowid = m.id
                  WHERE memory_events_fts MATCH ?1 AND m.thread_id = ?2
@@ -257,7 +272,7 @@ impl<'a> SearchEngine<'a> {
         } else {
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.timestamp, m.source, m.content, m.window_title,
-                        bm25(memory_events_fts) as score, m.evidence_source, m.thread_id
+                        -bm25(memory_events_fts) as score, m.evidence_source, m.thread_id
                  FROM memory_events_fts fts
                  JOIN memory_events m ON fts.rowid = m.id
                  WHERE memory_events_fts MATCH ?1
@@ -448,5 +463,81 @@ impl<'a> SearchEngine<'a> {
             .take(limit)
             .collect();
         Ok(filtered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory_events::MemoryEvent;
+    use crate::schema::run_migrations;
+    use tempfile::tempdir;
+
+    fn test_db() -> (tempfile::TempDir, Database) {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("memory.db");
+        let db = Database::new(&db_path).unwrap();
+        run_migrations(&db).unwrap();
+        (dir, db)
+    }
+
+    #[test]
+    fn build_fts_query_quotes_raw_window_title_tokens() {
+        let query = build_fts_query("Cozmio - Claude Code Code.exe 项目迭代建议 ui_closed");
+
+        assert!(query.contains("\"Cozmio\""));
+        assert!(query.contains("\"Claude\""));
+        assert!(query.contains("\"Code.exe\""));
+        assert!(!query.contains(" - "));
+        assert!(!query.contains("Claude Code Code.exe"));
+    }
+
+    #[test]
+    fn search_survives_window_title_query_with_fts_symbols() {
+        let (_dir, db) = test_db();
+        let store = MemoryEventsStore::new(&db);
+        store
+            .insert(&MemoryEvent {
+                id: None,
+                timestamp: "2026-05-19T10:00:00Z".to_string(),
+                source: "desktop_observation".to_string(),
+                window_title: Some("Cozmio - Claude Code".to_string()),
+                content: "Claude Code command path memory and model call error".to_string(),
+                raw_ref: Some("test://trace/fts-symbols".to_string()),
+                embedding: None,
+                thread_id: None,
+                evidence_source: "test".to_string(),
+            })
+            .unwrap();
+
+        let search = SearchEngine::new(&db, None);
+        let results = search
+            .search(&SearchQuery {
+                text: Some("Cozmio - Claude Code Code.exe 项目迭代建议 ui_closed".to_string()),
+                time_range: None,
+                thread_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.total_fts, 1);
+        assert_eq!(results.events[0].source, "desktop_observation");
+    }
+
+    #[test]
+    fn search_returns_no_fts_error_for_empty_punctuation_query() {
+        let (_dir, db) = test_db();
+        let search = SearchEngine::new(&db, None);
+        let results = search
+            .search(&SearchQuery {
+                text: Some("- ( ) * : ^ { } [ ] ~".to_string()),
+                time_range: None,
+                thread_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.total_fts, 0);
+        assert!(results.events.is_empty());
     }
 }

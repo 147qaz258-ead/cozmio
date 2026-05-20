@@ -10,17 +10,26 @@ interface AuthGuardProps {
 }
 
 // Routes inside /use that don't require authentication
-const PUBLIC_USE_ROUTES = ["/use/login"];
+// Users can browse agents and read pages without logging in.
+// Login is only required for /use/tasks (their own tasks) and /use/profile.
+const PUBLIC_USE_ROUTES = ["/use/login", "/use", "/use/agents"];
+
+function isPublicRoute(pathname: string): boolean {
+  // Exact match for /use root
+  if (pathname === "/use" || pathname === "/use/") return true;
+  // Exact match for /use/login or /use/login/...
+  return PUBLIC_USE_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+}
 
 export function AuthGuard({ children, requireAdmin = false }: AuthGuardProps) {
   const { user, loading, isAdmin } = useUser();
   const router = useRouter();
   const pathname = usePathname();
 
-  const isPublicRoute = PUBLIC_USE_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+  const publicRoute = isPublicRoute(pathname);
 
   useEffect(() => {
-    if (isPublicRoute) return;
+    if (publicRoute) return;
     if (!loading) {
       if (!user) {
         // Not logged in, redirect to appropriate login page
@@ -31,9 +40,9 @@ export function AuthGuard({ children, requireAdmin = false }: AuthGuardProps) {
         router.push("/admin/login?error=not_admin");
       }
     }
-  }, [user, loading, isAdmin, requireAdmin, router, pathname, isPublicRoute]);
+  }, [user, loading, isAdmin, requireAdmin, router, pathname, publicRoute]);
 
-  if (isPublicRoute) {
+  if (publicRoute) {
     return <>{children}</>;
   }
 

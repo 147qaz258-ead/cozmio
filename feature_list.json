@@ -1,5 +1,5 @@
 {
-  "current_task_id": "MEMORY-PROTOCOL-STATE-LAYER",
+  "current_task_id": "RP8-REAL-RUNTIME-LABELED-CASES",
   "features": [
     {
       "id": "WINDOW-MONITOR",
@@ -1210,6 +1210,209 @@
         "summary": "Added SelfIterationCounters snapshot struct + counters_snapshot() method on SelfIterationTrigger. Added free function record_auto_trigger_artifact(reason, counters) that calls memory_protocol::write_protocol_checkpoint (kind=auto_trigger) with payload {trigger_id, trigger_kind=auto_threshold, reason, counters, triggered_at} and then memory_protocol::write_protocol_status (phase=SelfIteration, status=Pending) carrying the checkpoint_id. main_loop.rs:230-249 idle-tick auto-trigger now snapshots counters, persists the artifact, logs success/failure, then resets counters as before. cargo check -p cozmio passes (pre-existing warnings only). cargo test -p cozmio self_iteration: 8 pass. cargo test -p cozmio memory_protocol: 4 pass."
       },
       "notes": "Mechanical-only fix. The durable artifact records the threshold-trigger fact (reason + counters + timestamp + checkpoint_id) but does NOT generate a proposal body, does NOT run a model, does NOT make any semantic judgment. Semantic interpretation of the trigger event remains the model's job downstream. This honors the language-boundary constraint stated by the user when authorising the fix."
+    },
+    {
+      "id": "PROMPT-PERSONA-REWRITE-EVAL-2026-05-17",
+      "title": "A/B eval of 2026-05-17 prompt rewrite (observer persona + consolidation stable-guide write policy)",
+      "type": "model_output_validated",
+      "status": "pass_with_caveat",
+      "verification_script": "manual via project-agent-eval skill — see verification/eval_2026-05-17/eval_result.json",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-17",
+        "summary": "6-dim rubric: variant 24 vs baseline 18 (+6, 5/6 dimensions won). Variant correctly applies new prompt rules in thinking trace (4 section headings used; [src: experience:user_correction:1] cited; transient prefixes '刚从' / '当前可能' explicitly excluded; 4 paraphrases of %LOCALAPPDATA% collapsed into 2 cleaner lines). Observer variant uses 3-step thought chain and weighs 'rather stay silent' guard before calling attention; produces shorter tool-call message with ASCII quotes parseable as JSON. CAVEAT: qwen3-vl:4b thinking-mode exhausts num_predict before emitting final JSON in 'response' field — both baseline and variant fail to produce parseable consolidation output. Decision = revise (keep prompt, fix routing). Next-action options: ollama option think=false, or route consolidation to non-thinking model."
+      },
+      "notes": "Validation of feature SELF-MAINTAINING-MEMORY's prompt-only branch. Full trace evidence in verification/eval_2026-05-17/. Run type = real_run (Ollama localhost:11434, qwen3-vl:4b, temp=0, seed=42). Fixtures reuse user's actual dirty live agent context (4-paraphrase %LOCALAPPDATA% duplication + 2 inferred-intent lines + 64h stale window + HTTP failure error). Identified non-prompt blocker: model routing — see eval_result.json next_actions[0]/[1]. Layer 4 human-experience claim NOT verified — single fixture, single model, all-error scenario."
+    },
+    {
+      "id": "BOX-STANDALONE-AUTONOMY",
+      "title": "Box 独立自洽 — Pi 3B+ 三服务冷启动自治",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "ssh pi 'systemctl is-active cozmio-relay-engine cozmio-box-worker cozmio-box-display && ss -tlnp | grep -E 7890.*7891.*7892.*8080'",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-17",
+        "summary": "Cold-boot validated: sudo reboot → 60s → all 3 systemd services active, relay-engine LISTEN on 7890/7891/7892, box-worker registered (mock provider, model ready), box-display LISTEN 8080, chromium kiosk showing 'online/ready' UI with cached-event replay. Total RSS ~5MB for 3 services. Memory: 209MB used / 645MB available on Pi 3B+ 1GB."
+      },
+      "notes": "Three-process standalone autonomy on Pi 3B+ 1GB: relay-engine (loopback dispatcher) → box-worker (inference worker, mock provider, config-driven swap to llama_cpp via box-model.toml) → box-display (HTTP+WS kiosk). Systemd dependency chain: relay-engine (multi-user.target) → box-worker (Requires relay-engine) → box-display (graphical.target, Wants by worker). IPC via /tmp/cozmio-display.sock (unix socket, no PrivateTmp). Bugs fixed in this session: config.rs &str→String, relay tokio runtime context for heartbeat monitor, heartbeat new-connection→stream-reuse, display broadcaster cached-event replay. Future hardware upgrade path: change provider in /opt/cozmio/config/box-model.toml from mock to llama_cpp + rebuild binary."
+    },
+    {
+      "id": "RESEARCH-2026-05-18-AGENT-MEMORY-PRACTICES",
+      "title": "Agent 长期记忆实践调研：文件记忆、上下文编译、梦境整理与 Cozmio 方向",
+      "type": "model_output_validated",
+      "status": "pass",
+      "verification_script": "manual source review + markdown sanity check",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-18",
+        "summary": "Added docs/superpowers/research/2026-05-18-agent-memory-practices-and-cozmio-direction.md. The report compares Claude Code, OpenClaw, Letta/MemGPT, LangGraph/LangMem, Mem0, Zep/Graphiti and related papers (CoALA, Generative Agents, Reflexion, Voyager, MemoryBank, LOCOMO, MemoryAgentBench, LongMemEval, StructMemEval). Main conclusion: long-term memory should be framed as file-first, provenance-aware personal context infrastructure, not as a vague memory feature."
+      },
+      "notes": "Research-only artifact. Recommended next product slice: Memory-as-file protocol v0 + Task Proposal Queue + Context Compiler, preserving Cozmio's semantic-boundary rule that code stores facts and agents synthesize meaning."
+    },
+    {
+      "id": "OBSERVER-CONTEXT-BOUNDARY-STABILITY",
+      "title": "Observer context boundary and model stability cleanup",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio prompt_context model_client window_monitor main_loop popup_tool && cargo check -p cozmio && node --check StatusPanel.js",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-19",
+        "summary": "Split observer prompt sources so diagnostic action logs are no longer sent to the model, restricted recall admission to agent memory/factual feedback rather than raw foreground observations, capped long stay-duration values as untrusted, rewrote observer instructions so code supplies facts and the agent may only propose possible interpretation, and added model-health cooldown/runtime factual signal UI for repeated transport/busy failures. Targeted Rust tests, cargo check, JS syntax check, fixtures, and JSON validation pass. Caveat: semantic scan still finds pre-existing user-facing text 'dispatch blocked' in main_loop.rs; no new code-side task-stage/user-intent semantic router was added."
+      },
+      "notes": "Implements the user's boundary requirement: code should not decide semantics. Code now exposes time/source/window/error facts, provenance, diagnostic channels, model-health counters, and factual runtime signals. It does not turn raw recall hits or system logs into task conclusions. Live three-error desktop behavior was covered by unit tests, not by manually breaking Ollama during this session."
+    },
+    {
+      "id": "MEMORY-RECALL-OBSERVABILITY-MULTISOURCE",
+      "title": "Memory retrieval observability and multi-source factual recall first slice",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio_memory search && cargo test -p cozmio_memory && cargo check -p cozmio && verification/recall_admission_eval/run_recall_admission_eval.ps1 && runtime trace audit",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-19",
+        "summary": "98% remains unproven. Fixture eval remains needs_more_cases (3 labeled trace-shaped cases). Live audit over 26 runtime recall traces found unhealthy routes, but follow-up found part of the memory_db_unavailable noise came from test paths persisting db=None traces into the real runtime trace directory. Fixed trace hygiene by disabling runtime trace persistence under cfg(test). Added a user-facing '当前诊断' row to the memory retrieval panel that explains mechanical retrieval state in plain language. Search FTS tests pass (3/3), prompt_context tests pass (13/13), node syntax check passes, cargo check -p cozmio passes with existing warnings. Full cargo fmt was blocked by a Windows file lock on commands.rs; touched Rust files were formatted with rustfmt."
+      },
+      "notes": "Implements the first construction slice from docs/superpowers/plans/2026-05-19-memory-observability-and-multisource-recall-plan.md. Runtime trace is written under the app memory dir recall_traces/latest_runtime_recall_trace.json during real runtime only; unit tests no longer write those traces. StatusPanel exposes provider/model/dim, agent memory and memory_events embedding coverage, last route/fallback/count/trace ref, plus a plain-language diagnostic. verification/recall_admission_eval reads traces/<case_id>.json and computes admitted refs, forbidden count, and trace completeness from runtime-trace-shaped data. Empty routes alone are not injected into observer prompt. Latest audit artifact: verification/recall_admission_eval/runtime_trace_audit_2026-05-19.json. No 98% useful-recall claim is allowed until there are at least 50 labeled runtime trace cases and active source routes are error-free."
+    },
+    {
+      "id": "DESIGN-2026-05-19-CONTEXT-MEMORY-OPERATING",
+      "title": "Cozmio context memory operating design anchor",
+      "type": "model_output_validated",
+      "status": "pass_with_caveat",
+      "verification_script": "manual source review + markdown/json sanity check",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-19",
+        "summary": "Added docs/superpowers/specs/2026-05-19-cozmio-context-memory-operating-design.md and docs/superpowers/plans/2026-05-19-context-memory-operating-plan.md. The design anchors Cozmio around Task Context, factual evidence ingestion, provenance-rich context compilation, task proposals, memory lifecycle, and a 50+ labeled-case gate before any 98% recall claim. Caveat: this is a design/plan artifact, not an implementation of the new source registry or task context protocol."
+      },
+      "notes": "Uses external reference directions from MIRIX, Graphiti/Zep, Mem0, Swarm/AutoGen, and MemPalace while preserving the project semantic-boundary rule: code stores facts and route diagnostics; agents synthesize interpretation as proposal text; users confirm task-state mutation. The exact iFlow MemFly workflow-memory description was not verified from first-party sources in this pass."
+    },
+    {
+      "id": "PLAN-2026-05-19-CONTEXT-MEMORY-LOCKED",
+      "title": "Locked implementation plan for Context Memory and open-source reuse",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "manual source review + JSON validation",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-19",
+        "summary": "Added docs/superpowers/plans/2026-05-19-context-memory-locked-implementation-plan.md. The plan locks the next engineering order: EvidenceEnvelope, Task Context protocol, Context Compiler, built-in source adapters, optional screenpipe adapter spike, proposal queue, memory lifecycle, 50-case recall eval, then vector/graph/executor backend decisions. Caveat: it is a locked implementation plan, not code execution."
+      },
+      "notes": "Open-source reuse policy: use screenpipe as optional factual source adapter, consider Qdrant/LanceDB only after eval proves backend need, defer Graphiti until Task Context/lifecycle/eval exist, borrow Mem0 API/eval concepts without blindly adopting auto-extraction, and use Bytebot only as an executor for accepted proposals. Cozmio keeps ownership of current-task amendment priority, proposal-before-action, provenance, and semantic-boundary enforcement."
+    },
+    {
+      "id": "RP1-RP2-EVIDENCE-TASK-CONTEXT-PROTOCOL",
+      "title": "RP-1 EvidenceEnvelope and RP-2 Task Context file protocol first implementation",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio_memory evidence && cargo test -p cozmio task_context_protocol && cargo check -p cozmio_memory && cargo check -p cozmio",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-19",
+        "summary": "Added cozmio_memory::evidence with EvidenceEnvelope, SourceType, mechanical metadata, validation, and forbidden semantic metadata keys. Added src-tauri task_context_protocol module with Task Context file protocol v0: brief.md, amendments.md, materials.md, decisions.md, open_questions.md, manifest.json, and proposal status buckets. Evidence tests passed 4/4, task_context_protocol tests passed 4/4, cargo check -p cozmio_memory passed, cargo check -p cozmio passed with existing warnings."
+      },
+      "notes": "Subagent spawning was requested but failed because the thread reached the agent limit, so implementation continued in the main session. No large open-source dependency was downloaded in this slice because RP-1/RP-2 are Cozmio-owned core protocol. memory_protocol.rs was locked by Windows mapped-file state, so Task Context was implemented in a separate task_context_protocol.rs module and registered in main.rs. Code stores facts and proposal records only; it does not infer user intent/task stage/stuck/importance/relevance."
+    },
+    {
+      "id": "RP3-CONTEXT-COMPILER-FIRST-SLICE",
+      "title": "RP-3 Context Compiler first slice: current task before stable memory and recall",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio current_task_context_is_compiled_before_long_term_memory_and_recall && cargo check -p cozmio",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-20",
+        "summary": "Context Compiler is now wired into prompt_context.rs live observer context assembly. Tests prove 【当前任务】 renders before 【长期记忆】 and 【记忆召回】, so newest task amendments can outrank older stable memory and recall. cargo check -p cozmio passes with existing warnings."
+      },
+      "notes": "Live observer context now compiles factual channels in order: current screen, current task, long-term memory, recall memory. Code only orders factual channels and source provenance; semantic interpretation remains with the agent/user. Caveat: needs live desktop tick screenshot/artifact to prove the UI-visible runtime experience."
+    },
+    {
+      "id": "RP4-BUILTIN-SOURCE-ADAPTERS",
+      "title": "RP-4 Built-in factual source adapters: app log, command output, file, link, transcript",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio built_in_source_adapter && cargo test -p cozmio_memory evidence && cargo test -p cozmio_memory importer && cargo check -p cozmio && node --check MemoryInspector.js",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-20",
+        "summary": "Added built_in_source_adapter.rs with factual imports for app_log, command_output, file, link, and agent_transcript. Registered Tauri IPC commands in main.rs and added MemoryInspector controls. Tests pass: built_in_source_adapter 5/5, cozmio_memory evidence 4/4, importer 3/3. cargo check -p cozmio passes with existing warnings and JS syntax checks pass."
+      },
+      "notes": "Each adapter constructs an EvidenceEnvelope and projects it into memory_events as a factual source row. Stored content includes source_type/source_ref/captured_at/content_hash/raw_excerpt/mechanical metadata only. Code does not write intent, relevant, important, stuck, task_stage, or should_notify. Caveat: EvidenceEnvelope is not yet persisted as its own structured table; source-count UI is still mostly in MemoryInspector/import results rather than a full StatusPanel source distribution card."
+    },
+    {
+      "id": "RP5-SCREENPIPE-FACT-SOURCE-ADAPTER",
+      "title": "RP-5 Screenpipe optional factual source adapter spike",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio screenpipe_adapter && cargo test -p cozmio config && cargo check -p cozmio && node --check StatusPanel.js && node --check MemoryInspector.js",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-20",
+        "summary": "Screenpipe remains an optional factual source adapter, now with config fields, health/search IPC, integration status IPC, mechanical import filters, UI filter prompts, and duplicate raw_ref/content skipping. Adapter tests pass 7/7, config tests pass 9/9, cargo check passes with existing warnings, and JS syntax checks pass. Local 127.0.0.1:3030 /health is still unavailable, so live import remains unverified."
+      },
+      "notes": "Open-source integration status: integrated_as_optional_source_adapter, live_import_verified=false. Cozmio imports bounded factual rows into memory_events with source=screenpipe and evidence_source=screenpipe_adapter. Config includes screenpipe_enabled/base_url/content_type/import_limit; command inputs support query/content_type/app_name/window_name/start_time/end_time/limit/base_url. Code does not infer intent, relevance, importance, stuck state, task stage, or should_notify. Caveat: no dedicated settings UI toggle yet and no live sidecar import proof because localhost:3030 refused connection."
+    },
+    {
+      "id": "RP6-TASK-PROPOSAL-QUEUE",
+      "title": "RP-6 Task Proposal Queue with user-confirmed task-state mutation",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "cargo test -p cozmio task_proposal_commands && cargo check -p cozmio",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-20",
+        "summary": "Added task_proposal_commands.rs and registered Tauri IPC commands for create/list/accept/edit_accept/reject/defer. Proposals are persisted through task_context_protocol.rs buckets. create/reject/defer do not mutate decisions.md; accept/edit_accept require confirmed_by=\"user\" and append to decisions.md. Tests pass 6/6 and cargo check passes with existing warnings."
+      },
+      "notes": "Implements the first RP-6 backend slice. Code stores proposal records and mechanical confirmation provenance; it does not decide task semantics, dispatch executors, or label relevance/importance/stuck/task_stage. Rollback restores pending proposal if appending the confirmed decision fails. Caveat: no dedicated frontend task-change card yet; old decision_queue remains registered separately and should not be used as RP-6 proposal truth source."
+    },
+    {
+      "id": "RP7-MEMORY-LIFECYCLE-GATE",
+      "title": "RP-7 Memory Lifecycle Gate with transition state machine and trace",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio_memory agent_memory && cargo test -p cozmio prompt_context && cargo check -p cozmio",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-20",
+        "summary": "Added lifecycle state machine to agent_memory.rs: transition_lifecycle() validates legal transitions (Draft→Active/Rejected, Active→Superseded/Expired, Superseded/Rejected/Expired→Archived), records actor+reason in memory_operations. Added list_by_lifecycle() and list_non_archived() for debugger/eval. Added lifecycle_skipped_count to MemoryRecallFacts and RecallTrace so runtime recall traces show how many memories were excluded by lifecycle filter. 25 agent_memory tests pass (7 new lifecycle tests), 14 prompt_context tests pass, cargo check passes with existing warnings."
+      },
+      "notes": "Implements RP-7 memory lifecycle gate. Legal transitions: Draft→Active, Draft→Rejected, Active→Superseded, Active→Expired, Superseded→Archived, Rejected→Archived, Expired→Archived. Only 'active' enters normal prompt evidence. Draft appears only in review/proposal surfaces. Rejected/Superseded/Expired/Archived can appear in debugger/eval via list_by_lifecycle(). Every transition records actor/source/time/reason in memory_operations. Runtime recall trace now includes lifecycle_skipped_count. Code does not invent semantic truth — reason text is caller-provided."
+    },
+    {
+      "id": "LARGE-FILE-MODULE-SPLIT",
+      "title": "Large File Module Split — 8 files into 55 sub-modules",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "cargo test -p cozmio && cargo test -p cozmio_memory",
+      "notes": "Split agent_memory.rs, evaluation.rs, claude_code_observer.rs, memory_consolidation.rs, prompt_context.rs, distill_commands.rs, commands.rs, Sessions.js into directory modules. 384+50 tests pass. Fixed 10 pre-existing test failures (env race, classification, config)."
+    },
+    {
+      "id": "RP8-RECALL-EVAL-DATASET",
+      "title": "RP-8 Recall Eval Dataset and 98 Percent Gate",
+      "type": "traditional_software",
+      "status": "pass_with_caveat",
+      "verification_script": "powershell -ExecutionPolicy Bypass -File verification/recall_admission_eval/run_recall_admission_eval.ps1 && cargo test -p cozmio context_compiler && cargo test -p cozmio prompt_context && cargo check -p cozmio",
+      "last_verification": {
+        "status": "pass_with_caveat",
+        "timestamp": "2026-05-20",
+        "summary": "RP-8 eval scaffold now has 50 labeled trace-shaped fixture cases across required categories and an expanded runner measuring admission precision, required-ref recall, forbidden admissions, abstention correctness, trace completeness, route health, and runtime-labeled case count. Eval result is needs_real_runtime_cases: fixture metrics are 1.0, but runtime_labeled_case_count=0, so no 98% claim is allowed."
+      },
+      "notes": "The 50-case dataset is fixture_scaffold, not runtime_human_labeled. The 98% gate intentionally remains blocked until 50 human-labeled runtime traces exist. Code does not add semantic labels; cases use source refs, expected refs, forbidden refs, category, label origin, and expected_abstain."
+    },
+    {
+      "id": "OPEN-SOURCE-LIGHTWEIGHT-IDEA-ADOPTION",
+      "title": "Open-source reuse as lightweight idea adoption, not heavy dependency integration",
+      "type": "model_output_validated",
+      "status": "pass",
+      "verification_script": "manual subagent review + markdown/json validation",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-20",
+        "summary": "Locked open-source reuse direction update: do not add Qdrant/LanceDB/Graphiti/Zep/MIRIX/Mem0/Bytebot/OpenClaw heavy runtime dependencies now. Borrow mechanisms locally: hybrid retrieval, mechanical payload filters, temporal validity, provenance-first memory, typed memory roles, normalized executor events, proposal-before-action. Direct dependency adoption is gated by 50 runtime_human_labeled RP-8 cases and reproducible A/B improvement."
+      },
+      "notes": "Decision record: docs/superpowers/plans/2026-05-20-lightweight-open-source-idea-adoption.md. Screenpipe remains the only direct optional source adapter. Other projects are mechanism references unless RP-8 real runtime eval proves a bottleneck."
     }
   ]
 }

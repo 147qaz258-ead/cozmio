@@ -1,0 +1,4 @@
+{
+  "case_id": "debug_ollama_busy_event_only_001",
+  "notes": "Event-only useful fact should be eligible for admission once runtime recall traces are connected."
+}

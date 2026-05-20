@@ -2,6 +2,16 @@ use cozmio_core::{capture_all, CaptureAllResult, WindowInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub const MAX_TRUSTED_STAY_DURATION_SECS: u32 = 30 * 60;
+
+pub fn format_stay_duration_for_model(seconds: u32) -> String {
+    if seconds <= MAX_TRUSTED_STAY_DURATION_SECS {
+        seconds.to_string()
+    } else {
+        format!(">{}_untrusted", MAX_TRUSTED_STAY_DURATION_SECS)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BufferedEntry {
     pub window_title: String,
@@ -74,17 +84,24 @@ impl WindowMonitor {
     ) -> ProcessContext {
         // Calculate using OLD buffer (before current entry is added)
 
-        // stay_duration_seconds: find last entry for current window in buffer (NOT current), compute diff
-        let stay_duration_seconds = if let Some(last_entry) = self
-            .buffer
-            .entries
-            .iter()
-            .filter(|e| e.window_title == window_title)
-            .last()
-        {
-            (timestamp - last_entry.timestamp) as u32
-        } else {
-            0
+        // stay_duration_seconds: scan buffer backwards to find the start of the
+        // current continuous stay.  Walk from the tail; as long as the title
+        // matches `window_title`, keep going.  The first entry that does NOT
+        // match marks the boundary — the entry *after* it is where the
+        // continuous stay began.  If every entry matches, the oldest entry is
+        // the earliest evidence we have.
+        let stay_duration_seconds = {
+            let mut continuous_start: Option<i64> = None;
+            for entry in self.buffer.entries.iter().rev() {
+                if entry.window_title == window_title {
+                    continuous_start = Some(entry.timestamp);
+                } else {
+                    break; // hit a different window — stop
+                }
+            }
+            continuous_start
+                .map(|start| (timestamp - start) as u32)
+                .unwrap_or(0)
         };
 
         // switches_in_last_minute: scan buffer (excluding current), count entries with different window_titles in last 60s
@@ -236,6 +253,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stay_duration_model_value_keeps_trusted_seconds() {
+        assert_eq!(format_stay_duration_for_model(99), "99");
+    }
+
+    #[test]
+    fn stay_duration_model_value_marks_untrusted_seconds() {
+        assert_eq!(format_stay_duration_for_model(231098), ">1800_untrusted");
+    }
+
+    #[test]
     fn test_window_monitor_new() {
         let monitor = WindowMonitor::new();
         assert!(monitor.last_window_title.is_empty());
@@ -345,15 +372,37 @@ mod tests {
     fn test_compute_context_stay_duration() {
         let mut monitor = WindowMonitor::new();
 
-        // Push some entries
+        // Buffer: [A@1000, B@1010]
         monitor.push_snapshot("Window A".to_string(), "proc.exe".to_string(), 1000);
         monitor.push_snapshot("Window B".to_string(), "proc.exe".to_string(), 1010);
 
-        // Compute context for Window A at timestamp 1020
-        // Buffer has [Window A@1000, Window B@1010]
-        // Most recent Window A in buffer is at 1000, so stay_duration = 1020 - 1000 = 20
+        // Compute context for Window A at timestamp 1020.
+        // Buffer tail is B@1010 — that's a different title, so continuous stay = 0
+        // (Window A is not the most recent window in the buffer).
         let ctx = monitor.compute_context("Window A", "proc.exe", 1020);
-        assert_eq!(ctx.stay_duration_seconds, 20);
+        assert_eq!(ctx.stay_duration_seconds, 0);
+
+        // Now push A back and ask again at 1030.
+        // Buffer: [A@1000, B@1010, A@1025]
+        monitor.push_snapshot("Window A".to_string(), "proc.exe".to_string(), 1025);
+        let ctx = monitor.compute_context("Window A", "proc.exe", 1030);
+        // Tail is A@1025, continuous run starts at 1025, so 1030-1025 = 5
+        assert_eq!(ctx.stay_duration_seconds, 5);
+    }
+
+    #[test]
+    fn test_stay_duration_continuous_run() {
+        let mut monitor = WindowMonitor::new();
+
+        // Buffer: [B@100, A@200, A@210, A@220]
+        monitor.push_snapshot("Window B".to_string(), "proc.exe".to_string(), 100);
+        monitor.push_snapshot("Window A".to_string(), "proc.exe".to_string(), 200);
+        monitor.push_snapshot("Window A".to_string(), "proc.exe".to_string(), 210);
+        monitor.push_snapshot("Window A".to_string(), "proc.exe".to_string(), 220);
+
+        // Continuous run of A starts at 200. At timestamp 230: 230-200 = 30
+        let ctx = monitor.compute_context("Window A", "proc.exe", 230);
+        assert_eq!(ctx.stay_duration_seconds, 30);
     }
 
     #[test]

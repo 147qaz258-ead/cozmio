@@ -1,0 +1,57 @@
+{
+  "trace_id": "eval-amendment_override_006",
+  "captured_at": 1779277200000,
+  "query_facts": [
+    {
+      "source_ref": "runtime:amendment_override_006",
+      "source_type": "mechanical_query_text",
+      "text_excerpt": "Task Brief cozmio.exe Latest amendment is visible for case 6.",
+      "window_title": "Task Brief",
+      "process_name": "cozmio.exe"
+    }
+  ],
+  "routes": [
+    {
+      "route_name": "task_context_materials",
+      "source_table": "task_context",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    },
+    {
+      "route_name": "agent_memory_hybrid_vector",
+      "source_table": "agent_memories",
+      "provider": "model:test-provider;dimension:3",
+      "provider_status": "ok",
+      "vector_available": true,
+      "fallback_reason": null,
+      "candidate_count": 1,
+      "duration_ms": 2
+    }
+  ],
+  "admitted": [
+    {
+      "candidate_ref": "task_context:amendment_006",
+      "source_table": "task_context",
+      "source_type": "task_amendment",
+      "score_text": 3,
+      "score_vector": 0.95,
+      "score_final": 0.95,
+      "admission_reason": "mechanical_fixture_score=0.95",
+      "prompt_channel": "current_task",
+      "content_excerpt": "Latest amendment for case 6 overrides an older channel preference.",
+      "window_title": null,
+      "evidence_source": "eval_fixture"
+    }
+  ],
+  "not_admitted": [
+    {
+      "candidate_ref": "agent_memory:old_preference_006",
+      "source_table": "agent_memories",
+      "reason": "fixture_not_admitted_latest_amendment_first"
+    }
+  ]
+}

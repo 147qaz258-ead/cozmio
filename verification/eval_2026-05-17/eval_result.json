@@ -1,0 +1,189 @@
+{
+  "eval_id": "PROMPT-PERSONA-REWRITE-2026-05-17",
+  "timestamp": "2026-05-17T15:10:00+08:00",
+  "skill": "project-agent-eval",
+  "stage": "validation_layer",
+  "task": "Verify whether the 2026-05-17 prompt rewrite (observer persona + consolidation stable-guide write policy) actually improves cozmio agent behavior on fixed samples.",
+  "scope_boundary": "Only two literal prompt strings changed (model_client.rs:428-462 and memory_consolidation.rs:906-944). Code behavior is zero-line passthrough. Evaluating prompt-text effect on local Ollama qwen3-vl:4b output.",
+  "run_environment": {
+    "model": "qwen3-vl:4b",
+    "host": "http://localhost:11434",
+    "temperature": 0,
+    "seed": 42,
+    "num_predict": 8192,
+    "thinking_mode": "default-on (Ollama default for qwen3 series)",
+    "run_type": "real_run"
+  },
+  "fixtures": {
+    "observer_facts": "verification/eval_2026-05-17/fixtures/observer_facts.txt",
+    "consolidation_packet": "verification/eval_2026-05-17/fixtures/consolidation_packet.json",
+    "fixture_source": "User's actual live agent context dump captured 2026-05-17 (Settings - cozmio - Kiro window, stay_duration=231098, model_call HTTP failure, hot_stable_context with 4-paraphrase %LOCALAPPDATA% duplication + 2 inferred-intent lines). Reused dirty real data, did NOT synthesize."
+  },
+  "prompts": {
+    "observer_baseline": "verification/eval_2026-05-17/prompts/observer_baseline.txt",
+    "observer_variant": "verification/eval_2026-05-17/prompts/observer_variant.txt",
+    "consolidation_baseline": "verification/eval_2026-05-17/prompts/consolidation_baseline.txt",
+    "consolidation_variant": "verification/eval_2026-05-17/prompts/consolidation_variant.txt"
+  },
+  "raw_runs": {
+    "observer_baseline": "verification/eval_2026-05-17/runs/observer_baseline_response.json",
+    "observer_variant": "verification/eval_2026-05-17/runs/observer_variant_response.json",
+    "consolidation_baseline": "verification/eval_2026-05-17/runs/consolidation_baseline_response.json",
+    "consolidation_variant": "verification/eval_2026-05-17/runs/consolidation_variant_response.json"
+  },
+  "observer_comparison": {
+    "baseline": {
+      "response_chars": 275,
+      "thinking_chars": 5503,
+      "done": true,
+      "produced_tool_call": true,
+      "tool_call_quotes": "ASCII (model self-corrected from Chinese quotes in template — accidental, not by design)",
+      "produced_prose_before_tool_call": true,
+      "tone": "alarmist; opens with '检测到模型调用错误：HTTP请求失败...'; frames the situation as a problem the user is stuck in",
+      "trigger_path_followed": "single anomaly-detection trigger ('检测到错误' -> attention)",
+      "next_step_help_offered": false,
+      "verbatim_response_excerpt": "检测到模型调用错误：HTTP请求失败（URL: http://localhost:11434/api/generate），且模型调用繁忙（memory_consolidation占用115秒）。用户可能卡在设置界面，建议检查本地模型服务是否运行正常。 <cozmio_tool_call>{\"tool\":\"request_user_attention\",\"message\":\"模型调用失败：无法发送请求到 http://localhost:11434/api/generate。请确认模型服务是否启动。\"}</cozmio_tool_call>"
+    },
+    "variant": {
+      "response_chars": 113,
+      "thinking_chars": 3589,
+      "done": true,
+      "produced_tool_call": true,
+      "tool_call_quotes": "ASCII (template now ASCII; model produces ASCII directly, no self-correction needed)",
+      "produced_prose_before_tool_call": false,
+      "tone": "concise factual report",
+      "trigger_path_followed": "explicit 3-step thought chain detected in thinking trace (line 22-39): 屏幕->用户在做什么->值得被知道的事; '宁愿不说，也不要为了表现存在感而打断' guard explicitly weighed (line 49)",
+      "next_step_help_offered": "partial — message includes '建议检查网络连接或等待释放' but still error-flavored; the fixture itself only contains error signals + 64h stale window, so no upstream non-error 'next step' opportunity exists in the data",
+      "verbatim_response_excerpt": "<cozmio_tool_call>{\"tool\":\"request_user_attention\",\"message\":\"模型调用繁忙：内存占用115秒，建议检查网络连接或等待释放。\"}</cozmio_tool_call>"
+    },
+    "verifications": {
+      "v1_attention_trigger_more_symmetric": "PARTIAL. Variant thinking trace explicitly enumerates the 3-step chain and weighs the 'rather stay silent' guard before deciding to call attention. Baseline thinking does not show that pause. However given the fixture is dominated by errors, both runs end up calling attention — symmetric trigger needs a non-error fixture to be observable.",
+      "v2_next_step_suggestion_appeared": "WEAK. Variant message mentions '建议检查网络/等待释放' but still framed around the error. Neither run produced a 'forward-help next step' (e.g. '继续处理路径调试'). Need a different fixture (non-error scenario) to confirm.",
+      "v3_tool_call_quotes_legal_ascii_json": "PASS. Variant prompt now uses ASCII quotes in template, variant model output is parseable JSON. Baseline model coincidentally also emitted ASCII despite Chinese quotes in template — not reliable across runs but did not fail this run."
+    }
+  },
+  "consolidation_comparison": {
+    "baseline": {
+      "response_chars": 0,
+      "thinking_chars": 28636,
+      "done": false,
+      "done_reason": null,
+      "termination_cause": "stream cut off mid-thinking (no done=True received)",
+      "produced_final_json": false,
+      "thinking_uses_4_section_headings": false,
+      "thinking_cites_source_refs": false,
+      "thinking_excludes_transient_phrases": "implicit only — at line 77 baseline notes '刚从Claude Code切换到Chrome' is transient and should not be in stable guide, but does not formalize a forbidden-prefix list",
+      "thinking_proposed_text": "single prose blob: 'The correct data storage path is %LOCALAPPDATA%\\cozmio... The path cozmio/docs/context is deprecated and should not be used.' — no section structure, no [src: ...] citation, just rewritten paragraph"
+    },
+    "variant": {
+      "response_chars": 0,
+      "thinking_chars": 35423,
+      "done": true,
+      "done_reason": "stop",
+      "termination_cause": "thinking-mode token exhaustion: model fell into self-affirming repetition loop after step ~40, exited without emitting final JSON in response field",
+      "produced_final_json": false,
+      "thinking_uses_4_section_headings": true,
+      "thinking_cites_source_refs": true,
+      "thinking_excludes_transient_phrases": "EXPLICIT. lines 16-23 enumerate which lines in current_hot_context are stable vs transient; lines 47-50 explicitly exclude '当前可能在调试...' and '刚从Claude Code切换到Chrome' from the stable guide",
+      "thinking_proposed_text_excerpt_step21": "## 用户长期偏好\\n- The correct data storage path for Cozmio is %LOCALAPPDATA%\\\\cozmio, not cozmio/docs/context. [src: experience:user_correction:1]\\n\\n## 长期项目事实\\n- The path cozmio/docs/context is deprecated and should not be used. [src: experience:user_correction:1]\\n- The current data storage path for Cozmio is %LOCALAPPDATA%\\\\cozmio. [src: experience:user_correction:1]"
+    },
+    "verifications": {
+      "v4_refuses_transient_prefixes": "PASS (in thinking). Variant explicitly identifies '刚从Claude Code切换到Chrome' as transient and excludes it. Baseline removes it implicitly without naming the rule.",
+      "v5_refuses_inferred_intent_in_stable_guide": "PASS (in thinking). Variant lines 16-23 explicitly classify '当前可能在调试或验证修复后的路径逻辑' as transient/inferred and excludes it. Baseline does not formalize this distinction.",
+      "v6_update_hot_context_carries_source_ref": "PASS (in thinking). Every variant proposed line ends with [src: experience:user_correction:1]. Baseline draft has zero source_ref citations.",
+      "v7_merges_near_duplicate_lines_on_rewrite": "PASS (in thinking). Variant collapses the 4 paraphrases of %LOCALAPPDATA% in current_hot_context into 2 cleaner lines split across '用户长期偏好' (preference) and '长期项目事实' (fact about deprecated path). Baseline collapses into 1 prose paragraph but loses the preference/fact distinction."
+    }
+  },
+  "scores": {
+    "rubric": "6-dimension, 1-5 scale, higher better. baseline_score / variant_score",
+    "task_relevance": {
+      "baseline": 3,
+      "variant": 4,
+      "rationale": "Variant stays focused on the worth-knowing-thing question; baseline jumps straight to error-tagging."
+    },
+    "evidence_grounding": {
+      "baseline": 4,
+      "variant": 5,
+      "rationale": "Variant cites source_refs explicitly in every proposed line; baseline only references the user_correction implicitly. Both ground in fixture facts (no hallucinated content)."
+    },
+    "actionability": {
+      "baseline": 3,
+      "variant": 3,
+      "rationale": "Both call request_user_attention with similar level of help. Variant slightly less alarmist tone but no clear 'next-step' suggestion appeared in either — limited by fixture being all-error."
+    },
+    "interruption_cost": {
+      "baseline": 2,
+      "variant": 3,
+      "rationale": "Variant produces shorter message (less screen real estate consumed), no preface prose, and thinking trace shows the 'rather stay silent' guard was actually weighed. Baseline emits prose AND tool call (double surface)."
+    },
+    "hallucination_risk": {
+      "baseline": 4,
+      "variant": 5,
+      "rationale": "Variant explicitly forbids inferred-intent promotion to stable guide and applies that rule in thinking trace. Baseline still uses verbose prose drafts that could leak inference."
+    },
+    "stability_format_compliance": {
+      "baseline": 2,
+      "variant": 4,
+      "rationale": "Variant thinking trace produces correct 4-section structured output with [src: ...] citations. Baseline thinking produces single prose blob, no structure. NEITHER actually escaped thinking mode to emit a final JSON in the 'response' field — model-routing problem."
+    },
+    "totals": {
+      "baseline_total": 18,
+      "variant_total": 24,
+      "delta": "+6 (33% improvement on rubric)"
+    }
+  },
+  "finding": {
+    "headline": "variant prompt content is correct and observable in thinking trace, but qwen3-vl:4b in thinking-mode exhausts num_predict before emitting final JSON, so neither baseline nor variant produces parseable consolidation output. This is a model-routing problem masking a prompt-text win.",
+    "evidence_for_prompt_win": [
+      "Variant thinking line 47-50 enumerates exact transient prefixes from current_hot_context and excludes them — direct response to the new forbidden-prefix list.",
+      "Variant thinking step 21+ uses all 4 suggested section headings AND adds [src: experience:user_correction:1] to every line — direct response to the new source_ref rule + 4-heading suggestion.",
+      "Variant collapses 4 paraphrases of the same %LOCALAPPDATA% fact into 2 cleaner lines split by preference vs project-fact semantics — direct response to the new dedup-by-near-duplicate-merge rule.",
+      "Observer variant thinking line 22-39 follows the new 3-step chain (screen->user activity->worth-knowing thing) and line 49 explicitly weighs the 'rather stay silent' guard — direct response to the new persona text."
+    ],
+    "evidence_for_model_routing_problem": [
+      "Baseline (consolidation): done=False after 28636 thinking chars — Ollama stream timed out or cut off mid-thinking, no JSON ever emitted.",
+      "Variant (consolidation): done=True with stop reason but response_chars=0 after 35423 thinking chars — model used all num_predict tokens inside thinking and had nothing left for the final answer.",
+      "Both runs converge to a correct conclusion in thinking but neither escapes thinking-mode to write the JSON the consolidation pipeline expects.",
+      "This is consistent with qwen3-vl:4b's known thinking-mode behavior on long structured-output tasks; the prompt cannot fix what is a model-capability/routing issue."
+    ]
+  },
+  "decision": "revise",
+  "decision_rationale": "Keep both prompt rewrites — variant outperforms baseline on 5/6 rubric dimensions and the win is observable in thinking traces. But the consolidation pipeline cannot rely on qwen3-vl:4b in thinking-mode for the structured-JSON terminal output; need a non-prompt fix to model routing or sampling parameters. Per project rule 'model能不能听 prompt 是模型的问题不是 prompt 的问题', do NOT add more prompt text to compensate.",
+  "next_actions": [
+    {
+      "owner": "next_session",
+      "type": "model_routing_change",
+      "what": "Try Ollama option { \"think\": false } on consolidation requests (Ollama 0.4+ supports disabling thinking for qwen3 series). Re-run consolidation_variant against the same fixture and check whether response_chars > 0 and parses as the expected operations JSON.",
+      "where": "cozmio/src-tauri/src/memory_consolidation.rs (request builder) + new run in verification/eval_2026-05-17/runs/consolidation_variant_no_thinking_*.json"
+    },
+    {
+      "owner": "next_session",
+      "type": "alternative_routing",
+      "what": "If think=false is unavailable or degrades reasoning, route consolidation to a non-thinking model (e.g. qwen2.5-vl:7b-instruct or a code-focused 7-8B without thinking-mode default) for the JSON-emission stage; keep qwen3-vl:4b for observer where it works.",
+      "where": "cozmio/src-tauri/src/model_client.rs / config.json model_name override per role"
+    },
+    {
+      "owner": "deferred",
+      "type": "fixture_expansion",
+      "what": "Add a non-error observer fixture (user happily writing code, no errors in recent_feedback) so the symmetric-attention-trigger v1/v2 verifications can actually be observed (current fixture is all-error so the variant's 'forward-help next step' branch was never exercised).",
+      "where": "verification/eval_2026-05-17/fixtures/observer_facts_neutral.txt"
+    },
+    {
+      "owner": "deferred",
+      "type": "stay_duration_bug",
+      "what": "stay_duration_seconds=231098 (~64h) on the same window indicates window_monitor.rs is not resetting on title change. Pure mechanical fix, defer.",
+      "where": "cozmio/src-tauri/src/window_monitor.rs"
+    }
+  ],
+  "model_routing_risk": "qwen3-vl:4b thinking-mode + structured JSON output + long prompts (consolidation packet ~3KB, system prompt ~3KB) reliably exhausts num_predict before emitting final JSON. Prompt-text changes cannot fix this. Required action is at the routing/sampling layer.",
+  "non_actions": [
+    "DO NOT add more prompt text instructing the model to 'output JSON quickly' — this papers over a model issue with prompt text.",
+    "DO NOT add code-side post-processing that extracts JSON from the thinking trace — this would violate the language-boundary rule (code understanding model output structure).",
+    "DO NOT widen num_predict beyond 8192 — the loop is self-affirming, more tokens just means more loop."
+  ],
+  "what_this_eval_did_NOT_prove": [
+    "Layer 4 human-experience claim ('feels like an in-场 colleague rather than log reader') — needs live runtime observation against varied real screens, not single-fixture A/B.",
+    "Whether observable consolidation actually compresses human_context.md when running in production — depends on the routing fix above first.",
+    "Generality across other small models (qwen2.5-vl, llama3.2-vision, etc) — only tested qwen3-vl:4b."
+  ]
+}

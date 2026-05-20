@@ -1113,7 +1113,7 @@ fn source_from_experience(source: cozmio_memory::ExperienceSource) -> MemoryComp
     let source_ref_lower = source.source_ref.to_lowercase();
     let factual_lower = source.factual_text.to_lowercase();
     let artifact_lower = source.artifact_refs_json.to_lowercase();
-    let source_kind = if contains_any(&event_kind, &["feedback"])
+    let source_kind = if contains_any(&event_kind, &["feedback", "confirmed"])
         || contains_any(&source_ref_lower, &["feedback"])
     {
         CompactionSourceKind::FeedbackRecord

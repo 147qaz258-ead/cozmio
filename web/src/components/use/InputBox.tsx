@@ -23,7 +23,9 @@ export function InputBox() {
     e.preventDefault();
     if (!value.trim()) return;
     if (!user) {
-      alert("请先登录后再提交任务");
+      // Not logged in: redirect to login with current page as redirect target
+      const currentPath = typeof window !== "undefined" ? window.location.pathname : "/use";
+      window.location.href = `/use/login?redirect=${encodeURIComponent(currentPath)}`;
       return;
     }
     

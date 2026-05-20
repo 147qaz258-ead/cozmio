@@ -749,10 +749,7 @@ mod tests {
 
         assert!(trigger.should_propose().is_none());
         assert_eq!(trigger.failed_evals.load(Ordering::Relaxed), 0);
-        assert_eq!(
-            trigger.repeated_recoveries.load(Ordering::Relaxed),
-            0
-        );
+        assert_eq!(trigger.repeated_recoveries.load(Ordering::Relaxed), 0);
         assert_eq!(trigger.unfavorable_feedback.load(Ordering::Relaxed), 0);
     }
 

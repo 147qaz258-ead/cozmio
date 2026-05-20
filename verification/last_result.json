@@ -1,81 +1,37 @@
 {
-  "timestamp": "2026-05-12T00:21:00+08:00",
-  "task": "Live Product Proof real validation",
-  "status": "BLOCKED",
-  "product_type": "desktop_ui_runtime",
-  "scope": "Started a real/controlled validation of the first Cozmio landing point: feedback memory -> embedding -> recall admission -> next raw model output change.",
-  "summary": "The proof is not pass. Controlled memory write/embed/vector recall passes with fastembed enabled, but actual runtime DB has zero embedded agent memories, and the configured qwen3-vl:4b model produced no usable raw output in text mode and crashed on image generate.",
-  "commands": [
+  "task_id": "OPEN-SOURCE-LIGHTWEIGHT-IDEA-ADOPTION",
+  "task": "Correct open-source reuse direction to lightweight idea adoption",
+  "timestamp": "2026-05-20T19:36:05.861306+08:00",
+  "status": "pass",
+  "summary": "After user correction, subagents stopped direct integration proposals. The project direction is now documented: do not add Qdrant/LanceDB/Graphiti/Zep/MIRIX/Mem0/Bytebot/OpenClaw heavy runtime dependencies by default. Borrow useful mechanisms locally and require RP-8 real runtime eval evidence before adopting heavy dependencies.",
+  "subagent_findings": {
+    "vector_backend": "Borrow hybrid dense+sparse retrieval, mechanical payload filters, route trace observability, and collection separation; do not add qdrant-client or lancedb now.",
+    "graph_memory": "Borrow temporal validity, provenance-first retrieval, current-task-before-stable-memory, and typed memory roles; do not add Graphiti/Zep/MIRIX runtime now.",
+    "executor": "Borrow normalized executor sessions/events/artifacts and raw refs; do not add Bytebot/OpenClaw runtime, Docker service, browser daemon, or extra ports now."
+  },
+  "changed_files": [
+    "docs/superpowers/plans/2026-05-20-lightweight-open-source-idea-adoption.md",
+    "docs/superpowers/plans/2026-05-19-context-memory-locked-implementation-plan.md",
+    "docs/superpowers/plans/2026-05-19-context-memory-operating-plan.md",
+    "feature_list.json",
+    "claude-progress.txt",
+    "verification/last_result.json"
+  ],
+  "verification": [
     {
-      "command": "ollama list",
+      "command": "Subagent read-only reviews for vector backend, graph memory, executor",
       "status": "pass",
-      "output": "Available models: qwen2.5:0.5b, qwen3-vl:4b, qwen3-vl:8b"
+      "evidence": "All three recommended borrowing mechanisms without adding heavy dependencies."
     },
     {
-      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen2.5:0.5b before/after recall prompt",
-      "status": "fail_behavior",
-      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12.json",
-      "output": "Raw output changed, but the after output did not honor the recalled correction and still suggested clean/delete style actions."
-    },
-    {
-      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen3-vl:4b text before/after recall prompt",
-      "status": "fail_model_output",
-      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b.json",
-      "output": "before_raw_output and after_raw_output were empty."
-    },
-    {
-      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/chat model=qwen3-vl:4b text before/after recall prompt",
-      "status": "fail_model_output",
-      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-chat.json",
-      "output": "before_raw_output and after_raw_output were empty."
-    },
-    {
-      "command": "Invoke-RestMethod http://127.0.0.1:11434/api/generate model=qwen3-vl:4b with control PNG image",
-      "status": "fail_model_runner",
-      "artifact": "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-generate-image.json",
-      "output": "Ollama error: model runner has unexpectedly stopped."
-    },
-    {
-      "command": "python sqlite probe C:/Users/29913/AppData/Local/cozmio/memory/cozmio.db",
-      "status": "blocked_runtime_state",
-      "output": "agent_memories=3, agent_memories_with_embedding=0, experience_sources=1912, executor_memory_suggestions=0"
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory --features fastembed --test live_product_proof -- --test-threads=1 --nocapture",
-      "status": "pass_controlled_memory_recall",
-      "output": "1 passed; sourced feedback memory embedded and recalled by hybrid vector."
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory --test live_product_proof -- --test-threads=1 --nocapture",
+      "command": "Get-Content feature_list.json / verification/last_result.json / plan markdown sanity via ConvertFrom-Json where applicable",
       "status": "pass",
-      "output": "0 tests under default features; live proof integration test is gated behind fastembed."
-    },
-    {
-      "command": "cargo test --manifest-path D:/C_Projects/Agent/cozmio/cozmio/Cargo.toml -p cozmio_memory -- --test-threads=1",
-      "status": "pass",
-      "output": "33 passed; 0 failed"
+      "evidence": "feature_list.json and verification/last_result.json parsed with ConvertFrom-Json; semantic forbidden-term scan on new decision doc returned no matches."
     }
   ],
-  "evidence_files": [
-    "D:/C_Projects/Agent/cozmio/verification/live1_evidence.json",
-    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12.json",
-    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b.json",
-    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-chat.json",
-    "D:/C_Projects/Agent/cozmio/verification/live_model_output_2026-05-12_qwen3-vl-4b-generate-image.json",
-    "D:/C_Projects/Agent/cozmio/cozmio/cozmio_memory/tests/live_product_proof.rs"
-  ],
-  "semantic_boundary": {
-    "status": "preserved_in_validation",
-    "summary": "Validation stores and compares raw model outputs. It does not convert model output into intent labels; the failure is judged from observable raw text and mechanical facts: empty output, runner error, embedding count, source refs, vector recall status."
-  },
-  "blocking_findings": [
-    "Configured product model qwen3-vl:4b is not producing usable raw text through local Ollama for this proof. Text generate/chat returned empty; image generate crashed the runner.",
-    "Actual runtime memory DB has no embedded agent memories, so live vector recall from existing product state cannot be claimed.",
-    "qwen2.5:0.5b is a poor fallback for this behavior proof: after recall context, it still ignored the correction."
-  ],
-  "next_required_actions": [
-    "Fix model routing for coding rescue: either make qwen3-vl:4b return non-empty ModelRawOutput with screenshot input or use a reliable text model for local_context reasoning.",
-    "Run and verify embedding backfill against C:/Users/29913/AppData/Local/cozmio/memory/cozmio.db.",
-    "After model and embeddings are healthy, rerun the full live Sessions UI flow with screenshot evidence and before/after raw output artifacts."
+  "caveats": [
+    "This is a direction/documentation slice, not a new runtime integration.",
+    "Screenpipe remains the only directly integrated open-source adapter.",
+    "Dependency adoption remains blocked until RP-8 has real runtime human-labeled cases and an A/B win."
   ]
 }

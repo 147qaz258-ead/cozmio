@@ -1,0 +1,14 @@
+# Cozmio Box Worker — standalone autonomy template
+#
+# This config makes the box self-contained: worker connects to a relay-engine
+# running ON THE SAME PI at 127.0.0.1:7892. No desktop host required.
+#
+# Replaces the legacy desktop-bound config that pointed relay_addr at a
+# Windows host LAN IP (e.g. 192.168.181.142:7892). That mode is preserved
+# in box-worker.toml.example only as a development reference; production /
+# kiosk deployments must use this standalone form.
+
+worker_id = "cozmio-box-pi-001"
+worker_type = "box"
+relay_addr = "127.0.0.1:7892"
+heartbeat_interval_secs = 30

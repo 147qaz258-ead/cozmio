@@ -37,8 +37,9 @@ impl HeartbeatManager {
             .store(model_status as u8, Ordering::SeqCst);
     }
 
-    /// Start the heartbeat loop in a background thread
-    pub fn start(&self, relay_addr: String, registration_id: i64, broadcaster: Option<DisplayBroadcaster>) {
+    /// Start the heartbeat loop in a background thread.
+    /// Uses the provided stream clone (same TCP connection as main loop) for sending.
+    pub fn start(&self, stream: TcpStream, registration_id: i64, broadcaster: Option<DisplayBroadcaster>) {
         let worker_id = self.worker_id.clone();
         let interval = self.heartbeat_interval_secs;
         let status = self.status.clone();
@@ -51,6 +52,11 @@ impl HeartbeatManager {
                 registration_id
             );
 
+            let mut hb_stream = stream;
+
+            // Sleep first before sending the initial heartbeat to let registration complete
+            thread::sleep(Duration::from_secs(interval));
+
             loop {
                 // Check if we're still online
                 if status.get_status() != WorkerStatus::Online {
@@ -58,13 +64,14 @@ impl HeartbeatManager {
                     break;
                 }
 
-                match Self::send_heartbeat(&relay_addr, &worker_id, &model_status) {
+                match Self::send_heartbeat(&mut hb_stream, &worker_id, &model_status) {
                     Ok(()) => {
                         log::debug!("Heartbeat sent successfully");
                     }
                     Err(e) => {
                         log::error!("Failed to send heartbeat: {}", e);
                         status.set_status(WorkerStatus::Error);
+                        break;
                     }
                 }
 
@@ -81,7 +88,7 @@ impl HeartbeatManager {
     }
 
     fn send_heartbeat(
-        relay_addr: &str,
+        stream: &mut TcpStream,
         worker_id: &str,
         model_status: &Arc<AtomicU8>,
     ) -> Result<(), ProtocolError> {
@@ -111,8 +118,7 @@ impl HeartbeatManager {
         let mut payload = Vec::new();
         heartbeat.encode(&mut payload)?;
 
-        let mut stream = TcpStream::connect(relay_addr)?;
-        let _response = send_request(&mut stream, WORKER_HEARTBEAT, &payload)?;
+        send_request(stream, WORKER_HEARTBEAT, &payload)?;
 
         Ok(())
     }

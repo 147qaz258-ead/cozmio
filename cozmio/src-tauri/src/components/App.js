@@ -20,7 +20,7 @@ const getCurrentWindow = tauriWindow && tauriWindow.getCurrentWindow
 import { createStatusPanel, updateStatusPanel, initStateUpdateListener, fetchAndApplyRunningState } from './StatusPanel.js';
 import { createSettings, loadSettings } from './Settings.js';
 import { createMemoryInspector, loadMemoryInspector } from './MemoryInspector.js';
-import { createSessions, loadSessions } from './Sessions.js';
+import { createSessions, loadSessions } from './Sessions/index.js';
 import { createChat } from './Chat.js';
 import { buildExecutionPresence, presenceStatusLabel } from './PresenceModel.js';
 

@@ -121,12 +121,18 @@ fn main() {
             let worker_registry_clone = worker_registry.clone();
             let worker_session_clone = worker_session_manager.clone();
             let inference_router_worker = inference_router.clone();
+            // Capture tokio runtime handle so the OS-thread accept loop can enter
+            // it before spawning per-connection threads — handle_worker_connection
+            // eventually calls tokio::spawn (heartbeat monitor) which requires a
+            // current tokio runtime context.
+            let worker_runtime = tokio::runtime::Handle::current();
             let handle_worker = std::thread::spawn(move || {
                 worker_accept_loop(
                     worker_listener,
                     worker_registry_clone,
                     worker_session_clone,
                     inference_router_worker,
+                    worker_runtime,
                 );
             });
 
@@ -223,6 +229,7 @@ fn worker_accept_loop(
     registry: Arc<WorkerRegistry>,
     session_manager: Arc<WorkerSessionManager>,
     inference_router: Arc<InferenceRouter>,
+    runtime: tokio::runtime::Handle,
 ) {
     loop {
         match listener.accept() {
@@ -235,7 +242,12 @@ fn worker_accept_loop(
                 let registry_clone = registry.clone();
                 let session_manager_clone = session_manager.clone();
                 let inference_router_clone = inference_router.clone();
+                let runtime_clone = runtime.clone();
                 std::thread::spawn(move || {
+                    // Enter the tokio runtime context for this OS thread so that
+                    // any tokio::spawn invoked downstream (e.g. heartbeat monitor
+                    // in worker_session::start_heartbeat_monitor) finds a runtime.
+                    let _enter = runtime_clone.enter();
                     handle_worker_connection(
                         stream,
                         registry_clone,
@@ -352,9 +364,28 @@ fn handle_worker_messages_for_worker(
         }
 
         // Handle message based on type
-        // Note: Heartbeat messages are handled by the heartbeat monitor task
-        // This function handles other message types like INFERENCE_RESPONSE
         match msg_type {
+            proto::WORKER_HEARTBEAT => {
+                // Worker sent heartbeat over the registered connection
+                match crate::proto::WorkerHeartbeat::decode(&payload[..]) {
+                    Ok(hb) => {
+                        log::debug!(
+                            "Worker {} heartbeat received: status={}",
+                            hb.worker_id,
+                            hb.status
+                        );
+                        // Note: relay-side heartbeat monitor already tracks liveness via timer;
+                        // this is a protocol ack so the worker knows the connection is alive.
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "Failed to decode heartbeat from worker {}: {}",
+                            worker_id,
+                            e
+                        );
+                    }
+                }
+            }
             proto::INFERENCE_RESPONSE => {
                 // Decode the inference response and route it back to the requestor
                 match crate::proto::InferenceResponse::decode(&payload[..]) {
