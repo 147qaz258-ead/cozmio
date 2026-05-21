@@ -115,7 +115,7 @@ mod tests {
 
     fn temp_db_path() -> PathBuf {
         let dir = tempfile::tempdir().unwrap();
-        dir.into_path().join("test_writer.db")
+        dir.keep().join("test_writer.db")
     }
 
     fn make_frame(i: usize) -> FrameFact {
