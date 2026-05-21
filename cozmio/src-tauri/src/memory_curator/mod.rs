@@ -16,3 +16,6 @@ pub mod reactor;
 pub mod trigger_monitor;
 pub mod git_commit;
 pub mod http_handlers;
+
+#[cfg(test)]
+mod integration_tests;
