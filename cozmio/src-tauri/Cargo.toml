@@ -38,6 +38,8 @@ axum = "0.7"
 tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"
 image = "0.25"
+walkdir = "2"
+git2 = { version = "0.19", default-features = false }
 
 [dev-dependencies]
 serial_test = "3"

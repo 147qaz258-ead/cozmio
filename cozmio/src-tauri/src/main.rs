@@ -22,6 +22,7 @@ mod fact_stream;
 mod agent_query_api;
 mod screen_memory;
 mod recall_agent;
+mod memory_curator;
 mod ledger;
 mod logging;
 mod main_loop;

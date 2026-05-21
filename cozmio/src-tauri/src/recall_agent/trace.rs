@@ -101,6 +101,133 @@ impl TraceWriter {
     }
 }
 
+// ---- Read-only API (read_trace tool uses this) -----------------------------
+//
+// TraceEvent<'a> is borrowed-only (Serialize only). For consumers that need to
+// parse trace lines back into structured form (Curator's `read_trace` tool),
+// we expose an owned variant + thin file reader. This keeps the writer path
+// zero-copy while letting readers stay independent and lossless.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[serde(tag = "event")]
+pub enum TraceEventOwned {
+    SessionStart {
+        ts_ms: i64,
+        session_id: String,
+        model: String,
+        provider: String,
+        cozmio_version: String,
+    },
+    UserMessage {
+        ts_ms: i64,
+        text: String,
+    },
+    ModelStreamEnd {
+        ts_ms: i64,
+        step: u32,
+        full_response: String,
+        finish_reason: String,
+        prompt_tokens: u32,
+        completion_tokens: u32,
+    },
+    ToolCall {
+        ts_ms: i64,
+        step: u32,
+        tool_name: String,
+        arguments: serde_json::Value,
+    },
+    ToolResult {
+        ts_ms: i64,
+        step: u32,
+        tool_name: String,
+        ok: bool,
+        result: serde_json::Value,
+        #[serde(default)]
+        error: Option<String>,
+        duration_ms: u32,
+        retry_count: u32,
+    },
+    AgentResponse {
+        ts_ms: i64,
+        text: String,
+        #[serde(default)]
+        evidence_refs: Vec<String>,
+        #[serde(default)]
+        no_evidence_warning: bool,
+    },
+    Abstain {
+        ts_ms: i64,
+        reason: String,
+    },
+    UserFeedback {
+        ts_ms: i64,
+        feedback: String,
+    },
+    SessionEnd {
+        ts_ms: i64,
+        end_reason: String,
+    },
+    Error {
+        ts_ms: i64,
+        layer: String,
+        message: String,
+    },
+}
+
+/// Read events from a session trace file starting at `from_idx` (0-based event index).
+/// `limit` clamps the maximum returned (1..=500). Malformed lines abort parsing
+/// of subsequent lines (returns what was parsed up to the error) — caller can
+/// detect truncation by returned `truncated: bool`.
+///
+/// Returns (events, next_idx, truncated).
+pub fn read_trace_file(
+    path: &std::path::Path,
+    from_idx: usize,
+    limit: usize,
+) -> std::io::Result<(Vec<TraceEventOwned>, usize, bool)> {
+    use std::io::{BufRead, BufReader};
+    if !path.exists() {
+        return Ok((vec![], from_idx, false));
+    }
+    let f = std::fs::File::open(path)?;
+    let reader = BufReader::new(f);
+
+    let clamped = limit.clamp(1, 500);
+    let mut events = Vec::new();
+    let mut truncated = false;
+    let mut next_idx = from_idx;
+
+    for (idx, line_res) in reader.lines().enumerate() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(_) => {
+                truncated = true;
+                break;
+            }
+        };
+        if idx < from_idx {
+            continue;
+        }
+        if events.len() >= clamped {
+            break;
+        }
+        match serde_json::from_str::<TraceEventOwned>(&line) {
+            Ok(ev) => {
+                events.push(ev);
+                next_idx = idx + 1;
+            }
+            Err(_) => {
+                truncated = true;
+                break;
+            }
+        }
+    }
+
+    Ok((events, next_idx, truncated))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +342,74 @@ mod tests {
         assert_eq!(v["tool_name"], "search_ocr");
         assert_eq!(v["arguments"]["query"], "7B 量化");
         assert_eq!(v["arguments"]["limit"], 10);
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    #[test]
+    fn read_returns_empty_when_file_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("missing.jsonl");
+        let (ev, next, tr) = read_trace_file(&p, 0, 10).unwrap();
+        assert!(ev.is_empty());
+        assert_eq!(next, 0);
+        assert!(!tr);
+    }
+
+    #[test]
+    fn round_trip_session_start_user_message_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.jsonl");
+        let mut w = TraceWriter::open(p.clone()).unwrap();
+        w.append(&TraceEvent::SessionStart {
+            ts_ms: 1, session_id: "s1", model: "m", provider: "ollama", cozmio_version: "0.1.0",
+        }).unwrap();
+        w.append(&TraceEvent::UserMessage { ts_ms: 2, text: "hello" }).unwrap();
+        w.append(&TraceEvent::SessionEnd { ts_ms: 3, end_reason: "user_close" }).unwrap();
+
+        let (ev, next, tr) = read_trace_file(&p, 0, 10).unwrap();
+        assert_eq!(ev.len(), 3);
+        assert_eq!(next, 3);
+        assert!(!tr);
+        if let TraceEventOwned::SessionStart { session_id, .. } = &ev[0] {
+            assert_eq!(session_id, "s1");
+        } else {
+            panic!("expected SessionStart");
+        }
+    }
+
+    #[test]
+    fn read_respects_from_idx_and_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.jsonl");
+        let mut w = TraceWriter::open(p.clone()).unwrap();
+        for i in 0..10u32 {
+            w.append(&TraceEvent::ToolCall {
+                ts_ms: i as i64,
+                step: i,
+                tool_name: "x",
+                arguments: &serde_json::json!({}),
+            }).unwrap();
+        }
+        let (ev, next, _) = read_trace_file(&p, 5, 3).unwrap();
+        assert_eq!(ev.len(), 3);
+        assert_eq!(next, 8);
+    }
+
+    #[test]
+    fn malformed_line_marks_truncated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.jsonl");
+        std::fs::write(
+            &p,
+            "{\"event\":\"UserMessage\",\"ts_ms\":1,\"text\":\"ok\"}\nnot-json\n",
+        )
+        .unwrap();
+        let (ev, _, tr) = read_trace_file(&p, 0, 10).unwrap();
+        assert_eq!(ev.len(), 1);
+        assert!(tr);
     }
 }
