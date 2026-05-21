@@ -50,15 +50,25 @@ Scope: 桌面端 `cozmio/src-tauri/` 新增 `screen_memory` 模块；与 5 月 2
 
 ### 1.3 与 5 月 21 日事实流 spec 的关系
 
-老 spec (`2026-05-21-information-acquisition-fact-stream-design.md`) 不作废，但**降级**为本 spec 的一个子工程：
+老 spec (`2026-05-21-information-acquisition-fact-stream-design.md`) 及其实现（`fact_stream/` + `agent_query_api/`）**保留不动**，作为本 spec 的底层窗口元数据通道。
 
-- 老 spec 里的 `WindowSnapshot` 字段（timestamp / window_title / process_name / pid / screen_rect / trigger_reason）继续保留，作为屏幕记忆的**窗口元数据通道**
-- 老 spec 里的 `VisualRef::Png` 不再是主体，**视频片段成为主体**
-- 老 spec 里的 HTTP API（`/timeline`, `/timeline/visual/<id>`, `/timeline/cursor`）废弃，由本 spec 的 5 个工具端点取代
-- token 鉴权机制保留（沿用老 spec 的 `~/.cozmio/api_token`）
-- 30 秒心跳 + WindowChange 触发的事件采集**仍然进行**——但事件本身不再触发 PNG 截图，而是作为**窗口元数据**与视频帧时间对齐
+已实现的内容：
+- `fact_stream::schema` → `WindowSnapshot` / `TriggerReason` / `VisualRef` enum（完全符合今天上午锁定的 schema）
+- `fact_stream::sampler` / `writer` / `reader` / `storage` → 事实采集、写入、读取管道
+- `agent_query_api` → `/timeline` / `/timeline/visual/<id>` / `/timeline/cursor` 三个 HTTP 端点
 
-实施时不要写迁移代码。老 HTTP 端点直接删除并重新实现；老 fact_stream JSONL 文件由"窗口元数据数据库表"取代（新数据库表）。
+Screen Memory 模块是建在已有实现**之上**的新层：
+
+| 层 | 内容 | 状态 |
+|---|---|---|
+| Layer 1（已实现）| `fact_stream` + `agent_query_api` 3 个端点 | 已有代码，不动 |
+| Layer 2（本 spec）| `screen_memory` + 5 个工具端点（视频/OCR/segments/索引）| 待实现 |
+
+Layer 2 可以通过调用 `fact_stream::reader` 获取窗口元数据，与视频帧时间对齐。
+
+**不需要删除或修改任何已有代码。**
+
+老 spec 的 `VisualRef` enum 已经预留了 `VideoSegment` 和 `OcrText` 两个变体——这正是 Screen Memory Layer 2 要填充的扩展槽，schema 完全兼容。
 
 ---
 
@@ -567,16 +577,15 @@ agent 应该在以下情况明确说"我不知道"：
 
 依赖顺序（不展开任务粒度）：
 
-1. SQLite schema 迁移与 storage 层
-2. video_recorder（ffmpeg 集成、5 分钟分段、frames 表写入）
-3. ocr_runner（PaddleOCR 集成、ocr_text FTS5 写入）
-4. window_meta（从老 spec 移植到新存储；segments 切分逻辑）
-5. 5 个工具的 HTTP 端点
-6. token 鉴权与 health 端点
-7. CI 静态检查（FORBIDDEN_FIELDS）
-8. 集成测试（§7.3 demo 流程）
-
-每步可独立验证，前一步未完成时后一步可用 mock。
+1. `screen_memory::storage` — SQLite schema（新增 frames / segments / window_meta_link / ocr_text / url_visits 表；与已有 fact_stream 的 JSONL 并行，不替换）
+2. `screen_memory::capture::video_recorder` — ffmpeg 集成、1fps 录制、5 分钟分段、frames 表写入
+3. `screen_memory::capture::ocr_runner` — PaddleOCR 集成、ocr_text FTS5 写入
+4. `screen_memory::capture::window_meta_linker` — 读取 `fact_stream::reader` 已有窗口事件，建立与 frames 的时间对齐索引
+5. segments 切分逻辑（基于 frames 表，按 process_name 变化或 60s 断裂切段）
+6. 5 个工具的 HTTP 端点（新路由 `/tools/`，与已有 `/timeline` 路由共存）
+7. token 鉴权复用已有 `agent_query_api::auth` 模块（不重写）
+8. CI 静态检查（`screen_memory` crate 的 FORBIDDEN_FIELDS 扩展，包含屏幕记忆新增禁用字段）
+9. 集成测试（§7.3 demo 流程）
 
 ---
 
@@ -589,7 +598,7 @@ agent 应该在以下情况明确说"我不知道"：
 3. `GET /tools/search_ocr?query=<可见关键词>` 返回 ≥ 1 hit，且 hit 的 frame_id 通过 `get_screenshot` 取到的截图肉眼可见该关键词
 4. §7.3 集成测试 5 题中至少 4 题通过（人工 verify）
 5. CI 静态扫描：`FORBIDDEN_FIELDS` 列表中所有字段名在 `screen_memory` crate 内零匹配
-6. 老 spec (`2026-05-21-information-acquisition-fact-stream-design.md`) 中的 fact_stream JSONL 写入路径在代码中已不存在；fact_stream HTTP 端点已不存在
+6. `fact_stream` 和 `agent_query_api` 现有代码无修改（验证方式：`git diff cozmio/src-tauri/src/fact_stream/ cozmio/src-tauri/src/agent_query_api/` 输出为空）；5 个新工具端点在 `/tools/` 路径下可访问，与老端点共存
 
 ---
 
