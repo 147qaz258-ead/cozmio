@@ -144,6 +144,33 @@ pub async fn run_curator_once(
         log::error!("[memory_curator] failed to append ledger entry: {}", e);
     }
 
+    // Auto-commit the memory dir as a durability convenience (spec §4.5).
+    // Failures are logged but don't propagate (spec §10: git is not a critical path).
+    let commit_msg = format!(
+        "curator run {}: {} actions{}",
+        run_id,
+        state.actions.len(),
+        state
+            .abstain
+            .as_ref()
+            .map(|a| format!(" [abstain: {}]", a.reason))
+            .unwrap_or_default()
+    );
+    match crate::memory_curator::git_commit::commit_if_changes(paths, &commit_msg).await {
+        crate::memory_curator::git_commit::CommitResult::Committed { oid } => {
+            log::info!("[memory_curator] auto-commit ok: {}", oid);
+        }
+        crate::memory_curator::git_commit::CommitResult::NothingToCommit => {
+            log::debug!("[memory_curator] auto-commit: nothing changed");
+        }
+        crate::memory_curator::git_commit::CommitResult::NotARepo => {
+            log::warn!("[memory_curator] auto-commit: memory_root not a repo (no init?)");
+        }
+        crate::memory_curator::git_commit::CommitResult::Failed { reason } => {
+            log::warn!("[memory_curator] auto-commit failed: {}", reason);
+        }
+    }
+
     drop(guard);
 
     CuratorRunResult {
