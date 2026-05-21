@@ -30,13 +30,14 @@ impl ScreenMemoryReader {
         }
     }
 
-    /// Open a readonly connection with WAL mode.
+    /// Open a readonly connection.
+    /// WAL mode is already set by the writer; readers automatically
+    /// participate in WAL reads without needing to set the pragma.
     fn open_readonly(&self) -> rusqlite::Result<Connection> {
         let conn = Connection::open_with_flags(
             &self.db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(conn)
     }
 
@@ -97,7 +98,7 @@ impl ScreenMemoryReader {
 
         // Build params dynamically based on which filters are present
         let params: Vec<Box<dyn rusqlite::types::ToSql>> = {
-            let mut p: Vec<Box<dyn rusqlite::types::ToSql>> = vec![
+            let p: Vec<Box<dyn rusqlite::types::ToSql>> = vec![
                 Box::new(fts_query.clone()),
                 Box::new(from_ts.unwrap_or(0)),
                 Box::new(to_ts.unwrap_or(i64::MAX)),
@@ -169,7 +170,7 @@ mod tests {
 
     fn temp_db_path() -> PathBuf {
         let dir = tempfile::tempdir().unwrap();
-        dir.into_path().join("test_reader.db")
+        dir.keep().join("test_reader.db")
     }
 
     fn make_frame(i: usize, ts: i64) -> FrameFact {
