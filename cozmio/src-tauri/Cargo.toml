@@ -32,6 +32,7 @@ windows = { version = "0.58", features = [
 winrt-notification = "0.5"
 sha256 = "1.5"
 uuid = { version = "1", features = ["v4"] }
+ulid = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 axum = "0.7"
 tower-http = { version = "0.5", features = ["cors"] }

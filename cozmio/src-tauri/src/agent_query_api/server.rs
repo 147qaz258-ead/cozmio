@@ -32,6 +32,15 @@ impl QueryApiServer {
 
     pub async fn serve(self) -> Result<(), Box<dyn std::error::Error>> {
         let _token = ensure_token(&self.data_dir)?;
+
+        // Initialize screen memory schema
+        let sm_paths = crate::screen_memory::paths::ScreenMemoryPaths::from_data_dir(&self.data_dir);
+        if let Err(e) = crate::screen_memory::storage::schema::ensure_schema(&sm_paths.db_path) {
+            log::error!("Failed to initialize screen memory schema: {}", e);
+        } else {
+            log::info!("Screen memory schema initialized at {:?}", sm_paths.db_path);
+        }
+
         let state = AppState {
             reader: Arc::new(self.reader),
             data_dir: self.data_dir.clone(),
@@ -45,6 +54,7 @@ impl QueryApiServer {
             .route("/timeline/cursor", get(handlers::cursor))
             .route("/timeline/visual/:id", get(handlers::visual))
             .route("/health", get(handlers::health))
+            .route("/tools/:tool_name", get(tools_not_implemented).post(tools_not_implemented))
             .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
             .with_state(state);
 
@@ -88,6 +98,10 @@ async fn auth_middleware(
     }
 
     next.run(req).await
+}
+
+async fn tools_not_implemented() -> StatusCode {
+    StatusCode::NOT_IMPLEMENTED
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {

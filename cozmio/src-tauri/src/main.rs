@@ -20,6 +20,7 @@ mod executor_suggestion_commands;
 mod experience_recorder;
 mod fact_stream;
 mod agent_query_api;
+mod screen_memory;
 mod ledger;
 mod logging;
 mod main_loop;
