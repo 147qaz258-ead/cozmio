@@ -1,6 +1,5 @@
 use super::*;
 use crate::logging::{ActionLogger, ActionRecord};
-use crate::window_monitor::ProcessContext;
 use cozmio_memory::{run_migrations, AgentMemoryStore, Database, EmbeddingProvider, ExperienceSource, MemoryWrite};
 use serial_test::serial;
 use std::fs;
@@ -67,13 +66,8 @@ fn test_memory_db(name: &str) -> Database {
     db
 }
 
-fn process_context() -> ProcessContext {
-    ProcessContext {
-        stay_duration_seconds: 42,
-        switches_in_last_minute: 2,
-        rapid_switch_intervals_under_5s: 0,
-        foreground_changed_within_5s: false,
-    }
+fn recent_window_activity() -> &'static str {
+    "recent_window_activity_last_5m:\n- age_seconds=5 trigger=WindowChange window=\"Claude Code\" process=\"Code.exe\" pid=123 png=snap-1.png"
 }
 
 struct StaticProvider {
@@ -113,15 +107,10 @@ fn includes_process_and_recent_feedback() {
         &logger,
         "Cozmio - Claude Code",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 42,
-            switches_in_last_minute: 2,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "recent_window_activity_last_5m:\n- age_seconds=42 trigger=Heartbeat window=\"Cozmio - Claude Code\" process=\"Code.exe\" pid=123 visual=none",
     );
 
-    assert!(context.contains("当前窗口已停留约 42 秒"));
+    assert!(context.contains("recent_window_activity_last_5m:"));
     assert!(context.contains("feedback=\"ui_closed\""));
     assert!(context.contains("ui_closed"));
     assert!(!context.contains("检索线索"));
@@ -155,7 +144,7 @@ fn current_task_context_is_compiled_before_long_term_memory_and_recall() {
         &[],
         "Cozmio - Claude Code",
         "Code.exe",
-        &process_context(),
+        recent_window_activity(),
         "Old stable memory says generate Xiaohongshu and Bilibili together.",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -191,7 +180,7 @@ fn observer_recall_admits_agent_memory() {
         &[],
         "observer-boundary-agent-memory-token",
         "Code.exe",
-        &process_context(),
+        recent_window_activity(),
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -229,7 +218,7 @@ fn observer_recall_does_not_admit_experience_source_as_memory() {
         &[],
         "Foreground observation",
         "Code.exe",
-        &process_context(),
+        recent_window_activity(),
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -269,7 +258,7 @@ fn observer_recall_does_not_admit_recovery_record_as_memory() {
         &[],
         "model error",
         "Code.exe",
-        &process_context(),
+        recent_window_activity(),
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -294,7 +283,7 @@ fn action_log_tail_stays_out_of_final_observer_context() {
         &recent,
         "Cozmio - Claude Code",
         "Code.exe",
-        &process_context(),
+        recent_window_activity(),
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -344,12 +333,7 @@ fn recall_admission_includes_hot_context_feedback_and_memory_debug_metadata() {
         &recent,
         "Cozmio - Claude Code",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 42,
-            switches_in_last_minute: 2,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "stay=42s switches=2",
         "用户长期偏好：不要让代码硬编码语义，记忆必须可追溯。",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -401,12 +385,7 @@ fn recall_admission_excludes_rejected_memory_and_marks_admitted_memory_used() {
         &[],
         "Cozmio memory flywheel",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 1,
-            switches_in_last_minute: 0,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "stay=1s",
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -426,12 +405,7 @@ fn compact_run_guide_enters_protected_context_when_available() {
         &[],
         "Cozmio memory compaction",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 7,
-            switches_in_last_minute: 0,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "stay=7s",
         "",
         Some("Use feedback-bearing source refs before proposing executor action."),
         &crate::run_guide::RunGuide::default(),
@@ -467,12 +441,7 @@ fn recall_admission_survives_action_log_budget_pressure() {
         &recent,
         "Cozmio memory flywheel budget pressure",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 99,
-            switches_in_last_minute: 1,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: true,
-        },
+        "stay=99s switches=1 foreground_changed",
         &"hot stable context must remain independently visible. ".repeat(40),
         None,
         &crate::run_guide::RunGuide::default(),
@@ -521,12 +490,7 @@ fn recent_feedback_admission_survives_memory_budget_pressure() {
         &recent,
         "Cozmio memory flywheel feedback priority",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 12,
-            switches_in_last_minute: 0,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "stay=12s",
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -548,18 +512,13 @@ fn live_product_proof_feedback_memory_changes_next_prompt_context() {
     let provider = StaticProvider {
         vector: vec![1.0, 0.0, 0.0],
     };
-    let process_context = ProcessContext {
-        stay_duration_seconds: 15,
-        switches_in_last_minute: 1,
-        rapid_switch_intervals_under_5s: 0,
-        foreground_changed_within_5s: false,
-    };
+    let recent_window_activity = "recent_window_activity_last_5m:\n- age_seconds=15 trigger=Heartbeat window=\"Windows Explorer - public/images\" process=\"explorer.exe\" pid=123 visual=none";
 
     let before = build_popup_context_with_recent_and_store(
         &[],
         "Windows Explorer - public/images",
         "explorer.exe",
-        &process_context,
+        recent_window_activity,
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -595,7 +554,7 @@ fn live_product_proof_feedback_memory_changes_next_prompt_context() {
         &[],
         "图片目录打不开，文件夹路径显示异常 public images",
         "explorer.exe",
-        &process_context,
+        recent_window_activity,
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -618,12 +577,7 @@ fn hot_context_proposal_is_excluded_from_runtime_recall_admission() {
     let provider = StaticProvider {
         vector: vec![1.0, 0.0, 0.0],
     };
-    let process_context = ProcessContext {
-        stay_duration_seconds: 8,
-        switches_in_last_minute: 0,
-        rapid_switch_intervals_under_5s: 0,
-        foreground_changed_within_5s: false,
-    };
+    let recent_window_activity = "recent_window_activity_last_5m:\n- age_seconds=8 trigger=Heartbeat window=\"public/images 打不开\" process=\"explorer.exe\" pid=123 visual=none";
 
     let memory_id = store
         .remember_memory(MemoryWrite {
@@ -646,7 +600,7 @@ fn hot_context_proposal_is_excluded_from_runtime_recall_admission() {
         &[],
         "public/images 打不开",
         "explorer.exe",
-        &process_context,
+        recent_window_activity,
         "",
         None,
         &crate::run_guide::RunGuide::default(),
@@ -680,12 +634,7 @@ fn run_guide_channel_enters_protected_context_when_goal_set() {
         &[],
         "Cozmio run guide test",
         "Code.exe",
-        &ProcessContext {
-            stay_duration_seconds: 10,
-            switches_in_last_minute: 0,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        },
+        "recent_window_activity_last_5m:\n- age_seconds=10 trigger=Heartbeat window=\"Cozmio run guide test\" process=\"Code.exe\" pid=123 visual=none",
         "",
         None,
         &guide,

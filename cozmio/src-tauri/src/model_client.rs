@@ -328,11 +328,19 @@ impl ModelClient {
     }
 }
 #[derive(Serialize)]
+struct OllamaOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_predict: Option<u64>,
+}
+
+#[derive(Serialize)]
 struct OllamaRequest {
     model: String,
     prompt: String,
     images: Vec<String>,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<OllamaOptions>,
 }
 
 /// Response from Ollama API
@@ -358,30 +366,30 @@ impl ModelClient {
     pub fn call_raw(
         &self,
         snapshot: &WindowSnapshot,
-        process_context: &crate::window_monitor::ProcessContext,
+        recent_window_activity: &str,
     ) -> Result<ModelRawOutput, String> {
-        self.call_raw_with_context(snapshot, process_context, None)
+        self.call_raw_with_context(snapshot, recent_window_activity, None)
     }
 
     /// Call the model with a window snapshot and compact local context.
     pub fn call_raw_with_context(
         &self,
         snapshot: &WindowSnapshot,
-        process_context: &crate::window_monitor::ProcessContext,
+        recent_window_activity: &str,
         popup_context: Option<&str>,
     ) -> Result<ModelRawOutput, String> {
-        self.call_raw_with_context_from(snapshot, process_context, popup_context, "unknown")
+        self.call_raw_with_context_from(snapshot, recent_window_activity, popup_context, "unknown")
     }
 
     /// Call the model with a window snapshot, compact local context, and caller source tag.
     pub fn call_raw_with_context_from(
         &self,
         snapshot: &WindowSnapshot,
-        process_context: &crate::window_monitor::ProcessContext,
+        recent_window_activity: &str,
         popup_context: Option<&str>,
         request_source: &str,
     ) -> Result<ModelRawOutput, String> {
-        let prompt = self.build_prompt_with_context(snapshot, Some(process_context), popup_context);
+        let prompt = self.build_prompt_with_context(snapshot, Some(recent_window_activity), popup_context);
         let call_started_at = chrono::Utc::now().timestamp();
         let (response_text, model_name, call_duration_ms) =
             self.send_request_timed_from(&prompt, &snapshot.screenshot_base64, request_source)?;
@@ -402,9 +410,9 @@ impl ModelClient {
     pub fn call(
         &self,
         snapshot: &WindowSnapshot,
-        process_context: &crate::window_monitor::ProcessContext,
+        recent_window_activity: &str,
     ) -> Result<ModelOutput, String> {
-        let prompt = self.build_prompt_with_context(snapshot, Some(process_context), None);
+        let prompt = self.build_prompt_with_context(snapshot, Some(recent_window_activity), None);
         let response = self.send_request(&prompt, &snapshot.screenshot_base64)?;
         self.parse_response(&response)
     }
@@ -417,21 +425,14 @@ impl ModelClient {
     fn build_prompt_with_context(
         &self,
         snapshot: &WindowSnapshot,
-        process_context: Option<&crate::window_monitor::ProcessContext>,
+        recent_window_activity: Option<&str>,
         popup_context: Option<&str>,
     ) -> String {
         let window = &snapshot.window_info;
-        let process_context_block = process_context
-            .map(|context| {
-                let stay_duration = crate::window_monitor::format_stay_duration_for_model(
-                    context.stay_duration_seconds,
-                );
-                format!(
-                    "process_context_facts: stay_duration_seconds={}, switches_last_minute={}",
-                    stay_duration, context.switches_in_last_minute
-                )
-            })
-            .unwrap_or_else(|| String::from("process_context_facts: unavailable"));
+        let recent_window_activity_block = recent_window_activity
+            .map(str::trim)
+            .filter(|context| !context.is_empty())
+            .unwrap_or("recent_window_activity_last_5m: unavailable");
         let popup_context_block = popup_context
             .map(str::trim)
             .filter(|context| !context.is_empty())
@@ -483,7 +484,7 @@ desktop_tools:
 observer_runtime_surface:
 {}
 "#,
-            window.title, window.process_name, process_context_block, popup_context_block
+            window.title, window.process_name, recent_window_activity_block, popup_context_block
         )
     }
 
@@ -498,6 +499,7 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![image_base64.to_string()],
             stream: false,
+            options: Some(OllamaOptions { num_predict: Some(2048) }),
         };
 
         let response = client
@@ -552,6 +554,7 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![image_base64.to_string()],
             stream: false,
+            options: Some(OllamaOptions { num_predict: Some(2048) }),
         };
 
         let start = std::time::Instant::now();
@@ -657,6 +660,7 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![],
             stream: false,
+            options: Some(OllamaOptions { num_predict: Some(2048) }),
         };
 
         let start = std::time::Instant::now();
@@ -874,22 +878,17 @@ mod tests {
     }
 
     #[test]
-    fn test_build_prompt_with_context_marks_untrusted_long_duration() {
+    fn test_build_prompt_with_recent_window_activity() {
         let config = create_test_config();
         let client = ModelClient::new(config);
         let snapshot = create_test_snapshot();
-        let process_context = crate::window_monitor::ProcessContext {
-            stay_duration_seconds: 231098,
-            switches_in_last_minute: 0,
-            rapid_switch_intervals_under_5s: 0,
-            foreground_changed_within_5s: false,
-        };
+        let recent_window_activity = "recent_window_activity_last_5m:\n- age_seconds=5 trigger=WindowChange window=\"Explorer\" process=\"explorer.exe\" pid=1 png=snap.png";
 
-        let prompt = client.build_prompt_with_context(&snapshot, Some(&process_context), None);
+        let prompt = client.build_prompt_with_context(&snapshot, Some(recent_window_activity), None);
 
-        assert!(prompt.contains("stay_duration_seconds=>1800_untrusted"));
-        assert!(!prompt.contains("stay_duration_seconds=231098"));
-        assert!(!prompt.contains("231098"));
+        assert!(prompt.contains("recent_window_activity_last_5m:"));
+        assert!(prompt.contains("trigger=WindowChange"));
+        assert!(!prompt.contains("process_context_facts:"));
     }
 
     #[test]

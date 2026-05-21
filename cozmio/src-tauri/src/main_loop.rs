@@ -1,3 +1,8 @@
+use crate::fact_stream::client::FactStreamClient;
+use crate::fact_stream::sampler::Sampler;
+use crate::fact_stream::schema::ScreenRect;
+use crate::fact_stream::storage::FactStreamStorage;
+use crate::fact_stream::writer::FactStreamWriter;
 use crate::app_running::is_running;
 use crate::commands::{self, AppState};
 use crate::config::Config;
@@ -13,6 +18,7 @@ use crate::ui_state::{
 };
 use crate::updater::{load_update_state, save_update_state, UpdateChecker, UpdateState};
 use crate::window_monitor::WindowMonitor;
+use base64::Engine;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::thread;
@@ -173,6 +179,12 @@ impl OutputInbox {
 pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogger) {
     log::info!("Starting main monitoring loop");
 
+    let data_dir = dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("cozmio");
+    let storage = FactStreamStorage::new(&data_dir);
+    let writer = FactStreamWriter::new(storage);
+    let mut fact_sampler = Sampler::new(writer);
     let mut monitor = WindowMonitor::new();
     let initial_model_name = config.model_name.clone();
     let startup_config = config.clone();
@@ -193,7 +205,6 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let mut consecutive_panics: u32 = 0;
     let mut last_evaluated_window_title = String::new();
     let mut last_evaluated_at: Option<i64> = None;
-    let mut last_process_context: Option<crate::window_monitor::ProcessContext> = None;
     let mut model_health = ModelHealth::new(initial_model_name);
     let inbox = OutputInbox::new();
 
@@ -218,15 +229,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             model_health = ModelHealth::new(active_config.model_name.clone());
         }
 
-        // Sensing Gain: adaptive poll interval based on previous iteration's window activity
-        let sensing_config = crate::window_monitor::SensingGainConfig::from_base(
-            active_config.poll_interval_secs.max(1),
-        );
-        let effective_interval_secs = last_process_context
-            .as_ref()
-            .map(|ctx| crate::window_monitor::compute_effective_poll_interval(&sensing_config, ctx))
-            .unwrap_or(sensing_config.base_interval_secs);
-        let poll_interval = Duration::from_secs(effective_interval_secs);
+        let poll_interval = Duration::from_secs(active_config.poll_interval_secs.max(1));
 
         // === Startup update check (once per startup) ===
         if !startup_update_check_done {
@@ -408,7 +411,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 source_window: queued.source_window.clone(),
                 source_process: queued.source_process.clone(),
                 created_at: queued.created_at,
-                process_context: None,
+                recent_window_activity: None,
                 runtime_context: None,
             });
             let _ = commands::store_current_task_safe(&app_handle, None);
@@ -472,7 +475,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         commands::store_current_window(&app_handle, Some(current_window));
         commands::emit_state_update(&app_handle);
 
-        // Step 3: Noise filtering (standalone - happens before compute_context)
+        // Step 3: Noise filtering (standalone)
         {
             let process_name = &snapshot.window_info.process_name;
             let window_title = &snapshot.window_info.title;
@@ -494,6 +497,25 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             }
         }
 
+        let current_rect = ScreenRect {
+            x: snapshot.window_info.rect.x,
+            y: snapshot.window_info.rect.y,
+            width: snapshot.window_info.rect.width,
+            height: snapshot.window_info.rect.height,
+        };
+        let screenshot_bytes = decode_screenshot_base64(&snapshot.screenshot_base64);
+        if let Err(error) = fact_sampler.process_capture(
+            &snapshot.window_info.title,
+            &snapshot.window_info.process_name,
+            snapshot.window_info.process_id,
+            None,
+            current_rect,
+            screenshot_bytes,
+            Instant::now(),
+        ) {
+            log::warn!("Failed to append fact stream snapshot: {}", error);
+        }
+
         // Step 4: Check for window change (if detection enabled)
         if should_skip_unchanged_window(
             &active_config,
@@ -512,12 +534,17 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         log::info!("Window changed: {}", snapshot.window_info.title);
 
-        // Step 5: Compute process context (BEFORE pushing current snapshot to buffer)
-        let process_context = monitor.compute_context(
-            &snapshot.window_info.title,
-            &snapshot.window_info.process_name,
-            snapshot.timestamp,
-        );
+        let recent_window_activity = FactStreamClient::from_data_dir(&data_dir)
+            .and_then(|client| {
+                client.recent_activity_text(
+                    &snapshot.window_info.title,
+                    &snapshot.window_info.process_name,
+                )
+            })
+            .unwrap_or_else(|error| {
+                log::warn!("Failed to load recent fact stream activity: {}", error);
+                format!("recent_window_activity_last_5m: unavailable ({})", error)
+            });
 
         if model_health.is_cooling_down() {
             let remaining_secs = model_health.cooldown_remaining_secs();
@@ -531,7 +558,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             store_model_cooldown_judgment(
                 &app_handle,
                 remaining_secs,
-                Some(process_context.clone()),
+                Some(recent_window_activity.clone()),
             );
             if !model_health.cooldown_signal_recorded {
                 log_model_cooldown_action(
@@ -545,12 +572,6 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             }
             set_tray_state(&app_handle, TrayState::Idle);
             commands::emit_state_update(&app_handle);
-            monitor.push_snapshot(
-                snapshot.window_info.title.clone(),
-                snapshot.window_info.process_name.clone(),
-                snapshot.timestamp,
-            );
-            last_process_context = Some(process_context.clone());
             thread::sleep(poll_interval);
             continue;
         }
@@ -560,7 +581,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             &logger,
             &snapshot.window_info.title,
             &snapshot.window_info.process_name,
-            &process_context,
+            &recent_window_activity,
         );
         let popup_context = popup_debug.final_context.clone();
         let popup_context_preview: String = popup_context.chars().take(240).collect();
@@ -575,7 +596,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         let model_client = ModelClient::new(call_config);
         let raw_output = match model_client.call_raw_with_context_from(
             &snapshot,
-            &process_context,
+            &recent_window_activity,
             Some(&popup_context),
             "main_loop",
         ) {
@@ -611,7 +632,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     store_model_cooldown_judgment(
                         &app_handle,
                         remaining_secs,
-                        Some(process_context.clone()),
+                        Some(recent_window_activity.clone()),
                     );
                     commands::emit_state_update(&app_handle);
                     thread::sleep(poll_interval);
@@ -649,7 +670,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     "MODEL_ERROR",
                     &snapshot.window_info.title,
                     &e,
-                    Some(process_context.clone()),
+                    Some(recent_window_activity.clone()),
                 );
                 commands::emit_state_update(&app_handle);
                 thread::sleep(poll_interval);
@@ -864,16 +885,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                             confidence_score: 0.0,
                             grounds: raw_output.raw_text.clone(),
                             system_action,
-                            process_context: Some(process_context.clone()),
+                            recent_window_activity: Some(recent_window_activity.clone()),
                         };
                         commands::store_last_judgment(&app_handle, Some(last_judgment));
                         commands::emit_state_update(&app_handle);
-                        monitor.push_snapshot(
-                            snapshot.window_info.title.clone(),
-                            snapshot.window_info.process_name.clone(),
-                            snapshot.timestamp,
-                        );
-                        last_process_context = Some(process_context.clone());
                         thread::sleep(poll_interval);
                         continue;
                     }
@@ -922,7 +937,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     source_window: window_title.clone(),
                     source_process: snapshot.window_info.process_name.clone(),
                     created_at: chrono::Utc::now().timestamp(),
-                    process_context: Some(process_context.clone()),
+                    recent_window_activity: Some(recent_window_activity.clone()),
                     runtime_context: Some(popup_context.clone()),
                 });
 
@@ -1004,18 +1019,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             confidence_score: 0.0,
             grounds: raw_output.raw_text.clone(),
             system_action,
-            process_context: Some(process_context.clone()),
+            recent_window_activity: Some(recent_window_activity.clone()),
         };
         commands::store_last_judgment(&app_handle, Some(last_judgment));
         commands::emit_state_update(&app_handle);
-
-        // Step 9: Push snapshot to buffer (AFTER successful iteration completes)
-        monitor.push_snapshot(
-            snapshot.window_info.title.clone(),
-            snapshot.window_info.process_name.clone(),
-            snapshot.timestamp,
-        );
-        last_process_context = Some(process_context.clone());
 
         log::debug!(
             "[MAIN_LOOP] Iteration complete, entering sleep for {:?}",
@@ -1140,7 +1147,7 @@ fn store_error_judgment(
     error_kind: &str,
     window_title: &str,
     message: &str,
-    process_context: Option<crate::window_monitor::ProcessContext>,
+    recent_window_activity: Option<String>,
 ) {
     let judgment = JudgmentInfo {
         judgment: error_kind.to_string(),
@@ -1149,7 +1156,7 @@ fn store_error_judgment(
         confidence_score: 0.0,
         grounds: message.to_string(),
         system_action: "error".to_string(),
-        process_context,
+        recent_window_activity,
     };
     commands::store_last_judgment(app_handle, Some(judgment.clone()));
 
@@ -1222,7 +1229,7 @@ fn build_model_cooldown_signal(
 fn store_model_cooldown_judgment(
     app_handle: &AppHandle,
     remaining_secs: u64,
-    process_context: Option<crate::window_monitor::ProcessContext>,
+    recent_window_activity: Option<String>,
 ) {
     let text = format!("模型暂时不可用，观察暂停 {} 秒", remaining_secs);
     commands::store_last_judgment(
@@ -1234,7 +1241,7 @@ fn store_model_cooldown_judgment(
             confidence_score: 0.0,
             grounds: "request_source=main_loop".to_string(),
             system_action: "model-cooldown".to_string(),
-            process_context,
+            recent_window_activity,
         }),
     );
 }
@@ -1278,6 +1285,10 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
         return value.to_string();
     }
     value.chars().take(max_chars).collect()
+}
+
+fn decode_screenshot_base64(encoded: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(encoded).ok()
 }
 
 #[cfg(test)]
