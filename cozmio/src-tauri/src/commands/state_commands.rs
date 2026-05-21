@@ -5,7 +5,8 @@ use crate::tray::TrayState;
 use crate::ui_state::{
     CurrentTaskInfo, JudgmentInfo, MemoryContentItem, MemoryDebugInfo, MemoryRetrievalHealthInfo,
     PendingConfirmationInfo, PromptDebugInfo, RecallEventItem, RecallFeedbackItem,
-    RecallMemoryItem, RelayExecutionInfo, RuntimeSignalInfo, StateUpdate, WindowInfo,
+    RecallMemoryItem, RelayExecutionInfo, RuntimeSignalInfo, StateUpdate, TaskProposalSummary,
+    WindowInfo,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -353,7 +354,7 @@ fn build_state_emit_signature(update: &StateUpdate) -> String {
     let window = update.current_window.as_ref();
 
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         update.running_state,
         update.tray_state,
         update.poll_interval_secs,
@@ -384,7 +385,13 @@ fn build_state_emit_signature(update: &StateUpdate) -> String {
             .map(|item| item.trace_id.as_str())
             .unwrap_or(""),
         relay.map(|item| item.relay_status.as_str()).unwrap_or(""),
-        relay.map(|item| item.updated_at).unwrap_or_default()
+        relay.map(|item| item.updated_at).unwrap_or_default(),
+        update.task_proposals.len(),
+        update
+            .task_proposals
+            .first()
+            .map(|p| p.proposal_id.as_str())
+            .unwrap_or("")
     )
 }
 
@@ -396,6 +403,35 @@ pub fn current_config_snapshot(state: &AppState) -> crate::config::Config {
         },
         |g| g.clone(),
     )
+}
+
+fn build_task_proposals() -> Vec<TaskProposalSummary> {
+    let packet = match crate::task_context_protocol::load_current_task_context_prompt_packet() {
+        Some(p) => p,
+        None => return vec![],
+    };
+    match crate::task_proposal_commands::list_task_proposals(
+        packet.task_id,
+        Some("pending".to_string()),
+    ) {
+        Ok(records) => records
+            .into_iter()
+            .map(|r| TaskProposalSummary {
+                proposal_id: r.proposal_id,
+                task_id: r.task_id,
+                proposed_title: r.proposed_title,
+                proposed_next_step: r.proposed_next_step,
+                missing_questions: r.missing_questions,
+                source_refs: r.source_refs,
+                created_at: r.created_at,
+                status: r.status.as_str().to_string(),
+            })
+            .collect(),
+        Err(e) => {
+            log::warn!("[TASK_PROPOSALS] failed to list: {}", e);
+            vec![]
+        }
+    }
 }
 
 fn build_memory_debug_info() -> Option<MemoryDebugInfo> {
@@ -685,6 +721,7 @@ pub(super) fn build_state_update(state: &AppState) -> StateUpdate {
         },
         |g| g.clone(),
     );
+    let task_proposals = build_task_proposals();
 
     StateUpdate {
         running_state: if is_running() { "Running" } else { "Stopped" }.to_string(),
@@ -702,6 +739,7 @@ pub(super) fn build_state_update(state: &AppState) -> StateUpdate {
         ollama_url: config.ollama_url,
         model_name: config.model_name,
         inference_source,
+        task_proposals,
     }
 }
 

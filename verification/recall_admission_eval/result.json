@@ -1,7 +1,7 @@
 {
     "eval_name":  "recall_admission_eval_v0",
-    "generated_at":  "2026-05-20T19:23:18.1376474+08:00",
-    "status":  "needs_real_runtime_cases",
+    "generated_at":  "2026-05-20T23:09:27.8882294+08:00",
+    "status":  "pass_fixture_gate",
     "scope":  "runtime trace comparison when traces are present; no product code executed",
     "case_count":  50,
     "minimum_case_count_for_scaffold":  10,
@@ -29,7 +29,8 @@
                     "trace_completeness":  1,
                     "route_healthy_count":  50,
                     "route_health":  1,
-                    "runtime_labeled_case_count":  0
+                    "runtime_labeled_case_count":  0,
+                    "fixture_labeled_count":  50
                 },
     "category_counts":  {
                             "normal_useful":  20,

@@ -1,21 +1,13 @@
 use super::types::*;
 use crate::logging::ActionRecord;
-use crate::window_monitor::ProcessContext;
 
-pub(super) fn format_process_context(context: &ProcessContext) -> String {
-    let stay_text =
-        if context.stay_duration_seconds <= crate::window_monitor::MAX_TRUSTED_STAY_DURATION_SECS {
-            format!("当前窗口已停留约 {} 秒", context.stay_duration_seconds)
-        } else {
-            format!(
-                "当前窗口已连续可见较久（原始计数超过 {} 秒，可能跨越暂停/重启/长时间断档）",
-                crate::window_monitor::MAX_TRUSTED_STAY_DURATION_SECS
-            )
-        };
-    format!(
-        "{}，最近 1 分钟窗口切换约 {} 次。",
-        stay_text, context.switches_in_last_minute
-    )
+pub(super) fn format_recent_window_activity(activity: &str) -> String {
+    let trimmed = activity.trim();
+    if trimmed.is_empty() {
+        "recent_window_activity_last_5m: unavailable".to_string()
+    } else {
+        clip(trimmed, 1200)
+    }
 }
 
 fn compact_record(record: &ActionRecord) -> String {

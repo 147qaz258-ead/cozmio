@@ -1,20 +1,19 @@
 use super::admission::build_recall_admission;
 use super::formatters::{
     clip, format_action_log_tail, format_compact_run_guide_channel, format_hot_stable_context_channel,
-    format_process_context, format_recall_admission_block, format_run_guide_channel,
+    format_recent_window_activity, format_recall_admission_block, format_run_guide_channel,
 };
 use super::trace::persist_runtime_recall_trace;
 use super::types::*;
 use crate::context_compiler::{compile_observer_context, ContextCompilerInput};
 use crate::logging::{ActionLogger, ActionRecord};
-use crate::window_monitor::ProcessContext;
 use cozmio_memory::{create_provider, AgentMemoryStore, Database, EmbeddingProvider, ProviderType};
 
 pub fn build_popup_context_debug(
     logger: &ActionLogger,
     window_title: &str,
     process_name: &str,
-    process_context: &ProcessContext,
+    recent_window_activity: &str,
 ) -> PopupContextDebug {
     let recent = logger
         .get_recent_tail(MAX_RECENT_RECORDS, ACTION_LOG_TAIL_BYTES)
@@ -41,11 +40,11 @@ pub fn build_popup_context_debug(
         }
     };
 
-    build_popup_context_debug_with_recent_and_store(
+        build_popup_context_debug_with_recent_and_store(
         &recent,
         window_title,
         process_name,
-        process_context,
+        recent_window_activity,
         &hot_context,
         compact_run_guide.as_deref(),
         &run_guide,
@@ -59,16 +58,16 @@ pub fn build_popup_context(
     logger: &ActionLogger,
     window_title: &str,
     process_name: &str,
-    process_context: &ProcessContext,
+    recent_window_activity: &str,
 ) -> String {
-    build_popup_context_debug(logger, window_title, process_name, process_context).final_context
+    build_popup_context_debug(logger, window_title, process_name, recent_window_activity).final_context
 }
 
 pub(super) fn build_popup_context_with_recent_and_store(
     recent: &[ActionRecord],
     window_title: &str,
     process_name: &str,
-    process_context: &ProcessContext,
+    recent_window_activity: &str,
     hot_context: &str,
     compact_run_guide: Option<&str>,
     run_guide: &crate::run_guide::RunGuide,
@@ -80,7 +79,7 @@ pub(super) fn build_popup_context_with_recent_and_store(
         recent,
         window_title,
         process_name,
-        process_context,
+        recent_window_activity,
         hot_context,
         compact_run_guide,
         run_guide,
@@ -95,7 +94,7 @@ pub(super) fn build_popup_context_debug_with_recent_and_store(
     recent: &[ActionRecord],
     window_title: &str,
     process_name: &str,
-    process_context: &ProcessContext,
+    recent_window_activity: &str,
     hot_context: &str,
     compact_run_guide: Option<&str>,
     run_guide: &crate::run_guide::RunGuide,
@@ -115,7 +114,7 @@ pub(super) fn build_popup_context_debug_with_recent_and_store(
     persist_runtime_recall_trace(window_title, process_name, &memory_query, &admission);
 
     let current_screen_block = vec![
-        format_process_context(process_context),
+        format_recent_window_activity(recent_window_activity),
         format!(
             "窗口标题: {}\n进程名: {}",
             clip(window_title, 120),

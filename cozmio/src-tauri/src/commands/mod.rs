@@ -354,7 +354,7 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             confidence_score: 0.0,
                             grounds: format!("Box inference for trace_id={}", trace_id),
                             system_action: format!("box-inference:relay:{session_id}"),
-                            process_context: None,
+                            recent_window_activity: None,
                         }),
                     );
                     log_task_action(
@@ -405,7 +405,7 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                                 e
                             ),
                             system_action: String::from("box-inference:dispatch-error"),
-                            process_context: None,
+                            recent_window_activity: None,
                         }),
                     );
                     log_task_action(
@@ -498,7 +498,7 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             confidence_score: 0.0,
                             grounds: format!("Manual confirm for trace_id={}", trace_id),
                             system_action: format!("relay-dispatched:{session_id}"),
-                            process_context: None,
+                            recent_window_activity: None,
                         }),
                     );
                     log_task_action(
@@ -542,7 +542,7 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
                             confidence_score: 0.0,
                             grounds: error.clone(),
                             system_action: String::from("relay-dispatch-error"),
-                            process_context: None,
+                            recent_window_activity: None,
                         }),
                     );
                     log_task_action(
@@ -612,7 +612,7 @@ pub fn cancel_pending_task(app: tauri::AppHandle) -> Result<(), String> {
                 confidence_score: 0.0,
                 grounds: String::from("pending confirmation cancelled through UI"),
                 system_action: String::from("cancelled"),
-                process_context: None,
+                recent_window_activity: None,
             }),
         );
         log_task_action(
@@ -679,7 +679,7 @@ pub fn dismiss_pending_task(app: tauri::AppHandle) -> Result<(), String> {
                 confidence_score: 0.0,
                 grounds: String::from("pending confirmation dismissed through UI"),
                 system_action: String::from("dismissed"),
-                process_context: None,
+                recent_window_activity: None,
             }),
         );
         log_task_action(
@@ -791,7 +791,7 @@ pub fn confirm_pending_task_by_token(
                     confidence_score: 0.0,
                     grounds: format!("Protocol confirm for trace_id={}", pending_task.trace_id),
                     system_action: format!("relay-dispatched:{}", session_id),
-                    process_context: None,
+                    recent_window_activity: None,
                 }),
             );
             log_task_action(
@@ -862,7 +862,7 @@ pub fn confirm_pending_task_by_token(
                     confidence_score: 0.0,
                     grounds: error.clone(),
                     system_action: String::from("relay-dispatch-error"),
-                    process_context: None,
+                    recent_window_activity: None,
                 }),
             );
             emit_state_update(&app);
@@ -919,7 +919,7 @@ pub fn cancel_pending_task_by_token(
                 confidence_score: 0.0,
                 grounds: format!("Protocol cancel for trace_id={}", trace_id),
                 system_action: String::from("cancelled_by_protocol"),
-                process_context: None,
+                recent_window_activity: None,
             }),
         );
         log_task_action(
@@ -1016,7 +1016,7 @@ pub fn run_relay_demo(app: tauri::AppHandle) -> Result<String, String> {
             &state.logger,
             window_title,
             process_name,
-            &crate::window_monitor::ProcessContext::default(),
+            "recent_window_activity_last_5m: unavailable",
         )
     };
     let request = RelayDispatchRequest::from_task_text_with_context(
@@ -1043,7 +1043,7 @@ pub fn run_relay_demo(app: tauri::AppHandle) -> Result<String, String> {
                     confidence_score: 0.0,
                     grounds: reason,
                     system_action: format!("relay-dispatched:{session_id}"),
-                    process_context: None,
+                    recent_window_activity: None,
                 }),
             );
             emit_state_update(&app);
@@ -1059,7 +1059,7 @@ pub fn run_relay_demo(app: tauri::AppHandle) -> Result<String, String> {
                     confidence_score: 0.0,
                     grounds: error.clone(),
                     system_action: String::from("relay-dispatch-error"),
-                    process_context: None,
+                    recent_window_activity: None,
                 }),
             );
             emit_state_update(&app);

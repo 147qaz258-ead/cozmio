@@ -1,37 +1,17 @@
 {
-  "task_id": "OPEN-SOURCE-LIGHTWEIGHT-IDEA-ADOPTION",
-  "task": "Correct open-source reuse direction to lightweight idea adoption",
-  "timestamp": "2026-05-20T19:36:05.861306+08:00",
+  "eval_name": "task_proposal_card_ui",
+  "generated_at": "2026-05-21T00:00:00Z",
   "status": "pass",
-  "summary": "After user correction, subagents stopped direct integration proposals. The project direction is now documented: do not add Qdrant/LanceDB/Graphiti/Zep/MIRIX/Mem0/Bytebot/OpenClaw heavy runtime dependencies by default. Borrow useful mechanisms locally and require RP-8 real runtime eval evidence before adopting heavy dependencies.",
-  "subagent_findings": {
-    "vector_backend": "Borrow hybrid dense+sparse retrieval, mechanical payload filters, route trace observability, and collection separation; do not add qdrant-client or lancedb now.",
-    "graph_memory": "Borrow temporal validity, provenance-first retrieval, current-task-before-stable-memory, and typed memory roles; do not add Graphiti/Zep/MIRIX runtime now.",
-    "executor": "Borrow normalized executor sessions/events/artifacts and raw refs; do not add Bytebot/OpenClaw runtime, Docker service, browser daemon, or extra ports now."
-  },
-  "changed_files": [
-    "docs/superpowers/plans/2026-05-20-lightweight-open-source-idea-adoption.md",
-    "docs/superpowers/plans/2026-05-19-context-memory-locked-implementation-plan.md",
-    "docs/superpowers/plans/2026-05-19-context-memory-operating-plan.md",
-    "feature_list.json",
-    "claude-progress.txt",
-    "verification/last_result.json"
+  "scope": "Task Proposal Card UI implementation across 4 files",
+  "changes": [
+    "ui_state.rs: TaskProposalSummary struct + task_proposals field in StateUpdate",
+    "state_commands.rs: build_task_proposals() helper wired into build_state_update() and build_state_emit_signature()",
+    "StatusPanel.js: renderTaskProposalCard() + transformBackendState + buildPanelSignature + click handlers (accept/edit/reject/defer)",
+    "styles.css: .proposal-card warm paper styling"
   ],
-  "verification": [
-    {
-      "command": "Subagent read-only reviews for vector backend, graph memory, executor",
-      "status": "pass",
-      "evidence": "All three recommended borrowing mechanisms without adding heavy dependencies."
-    },
-    {
-      "command": "Get-Content feature_list.json / verification/last_result.json / plan markdown sanity via ConvertFrom-Json where applicable",
-      "status": "pass",
-      "evidence": "feature_list.json and verification/last_result.json parsed with ConvertFrom-Json; semantic forbidden-term scan on new decision doc returned no matches."
-    }
-  ],
-  "caveats": [
-    "This is a direction/documentation slice, not a new runtime integration.",
-    "Screenpipe remains the only directly integrated open-source adapter.",
-    "Dependency adoption remains blocked until RP-8 has real runtime human-labeled cases and an A/B win."
-  ]
+  "verification": {
+    "cargo_check": "pass",
+    "cargo_test": "pass (394 passed, 3 pre-existing semantic_boundary failures)",
+    "node_check": "pass"
+  }
 }

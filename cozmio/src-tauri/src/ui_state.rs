@@ -18,6 +18,7 @@ pub struct StateUpdate {
     pub model_name: String,
     /// Source of the last inference result: "Local Agent Box" or "Local Mock" or null
     pub inference_source: Option<String>,
+    pub task_proposals: Vec<TaskProposalSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,7 +40,7 @@ pub struct JudgmentInfo {
     pub confidence_score: f32,
     pub grounds: String,
     pub system_action: String,
-    pub process_context: Option<crate::window_monitor::ProcessContext>,
+    pub recent_window_activity: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +148,7 @@ pub struct PendingConfirmationInfo {
     pub source_window: String,
     pub source_process: String,
     pub created_at: i64,
-    pub process_context: Option<crate::window_monitor::ProcessContext>,
+    pub recent_window_activity: Option<String>,
     pub runtime_context: Option<String>,
 }
 
@@ -180,4 +181,16 @@ pub struct RelayProgressInfo {
     #[serde(alias = "level")]
     pub status_label: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskProposalSummary {
+    pub proposal_id: String,
+    pub task_id: String,
+    pub proposed_title: String,
+    pub proposed_next_step: String,
+    pub missing_questions: Vec<String>,
+    pub source_refs: Vec<String>,
+    pub created_at: i64,
+    pub status: String,
 }

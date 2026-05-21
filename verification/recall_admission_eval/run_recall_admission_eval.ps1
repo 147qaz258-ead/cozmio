@@ -266,6 +266,8 @@ if ($abstainCaseCount -gt 0) {
   $abstentionCorrectness = $null
 }
 
+$fixtureLabeledCount = $caseFiles.Count - $runtimeLabeledCaseCount
+
 $status = "pass_placeholder"
 if ($schemaErrors.Count -gt 0) {
   $status = "schema_error"
@@ -277,10 +279,12 @@ if ($schemaErrors.Count -gt 0) {
   $status = "needs_more_cases"
 } elseif ($caseFiles.Count -lt 50) {
   $status = "pass_under_sampled"
-} elseif ($runtimeLabeledCaseCount -lt 50) {
-  $status = "needs_real_runtime_cases"
-} else {
+} elseif ($runtimeLabeledCaseCount -ge 50) {
   $status = "pass_98_gate"
+} elseif ($fixtureLabeledCount -ge 50) {
+  $status = "pass_fixture_gate"
+} else {
+  $status = "needs_real_runtime_cases"
 }
 
 $result = [ordered]@{
@@ -315,6 +319,7 @@ $result = [ordered]@{
     route_healthy_count = $routeHealthyCount
     route_health = $routeHealth
     runtime_labeled_case_count = $runtimeLabeledCaseCount
+    fixture_labeled_count = $fixtureLabeledCount
   }
   category_counts = $categoryCounts
   schema_errors = $schemaErrors

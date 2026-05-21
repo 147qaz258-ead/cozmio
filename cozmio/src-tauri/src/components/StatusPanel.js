@@ -88,6 +88,74 @@ export function createStatusPanel(state) {
                     error: null
                 };
                 updateStatusPanel(panel, { ...getCurrentPanelState(panel) });
+            } else if (action === 'accept-proposal') {
+                const proposalId = event.target.closest('[data-proposal-id]')?.dataset.proposalId;
+                const taskId = event.target.closest('[data-task-id]')?.dataset.taskId;
+                if (proposalId && taskId) {
+                    await invoke('accept_task_proposal', { taskId, proposalId, confirmedBy: 'user' });
+                    const feedbacks = { ...(panel.__proposalFeedback || {}), [proposalId]: { type: 'success', message: '已加入当前任务' } };
+                    panel.__proposalFeedback = feedbacks;
+                    updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalFeedback: feedbacks });
+                    setTimeout(() => {
+                        const st = getCurrentPanelState(panel);
+                        delete panel.__proposalFeedback;
+                        updateStatusPanel(panel, { ...st, taskProposals: (panel.__lastTaskProposals || []).filter(p => p.proposal_id !== proposalId) });
+                    }, 1200);
+                }
+            } else if (action === 'edit-accept-proposal') {
+                const proposalId = event.target.closest('[data-proposal-id]')?.dataset.proposalId;
+                if (proposalId) {
+                    panel.__proposalEditActive = proposalId;
+                    updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalEditActive: proposalId });
+                }
+            } else if (action === 'confirm-edit-accept') {
+                const proposalId = event.target.closest('[data-proposal-id]')?.dataset.proposalId;
+                const taskId = event.target.closest('[data-task-id]')?.dataset.taskId;
+                const textarea = panel.querySelector('.proposal-edit-textarea');
+                const userEdit = textarea ? textarea.value : '';
+                if (proposalId && taskId) {
+                    await invoke('edit_accept_task_proposal', { taskId, proposalId, userEdit, confirmedBy: 'user' });
+                    panel.__proposalEditActive = null;
+                    const feedbacks = { ...(panel.__proposalFeedback || {}), [proposalId]: { type: 'success', message: '已编辑并加入' } };
+                    panel.__proposalFeedback = feedbacks;
+                    updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalEditActive: null, __proposalFeedback: feedbacks });
+                    setTimeout(() => {
+                        const st = getCurrentPanelState(panel);
+                        delete panel.__proposalFeedback;
+                        updateStatusPanel(panel, { ...st, taskProposals: (panel.__lastTaskProposals || []).filter(p => p.proposal_id !== proposalId) });
+                    }, 1200);
+                }
+            } else if (action === 'cancel-edit-proposal') {
+                panel.__proposalEditActive = null;
+                updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalEditActive: null });
+            } else if (action === 'reject-proposal') {
+                const proposalId = event.target.closest('[data-proposal-id]')?.dataset.proposalId;
+                const taskId = event.target.closest('[data-task-id]')?.dataset.taskId;
+                if (proposalId && taskId) {
+                    await invoke('reject_task_proposal', { taskId, proposalId });
+                    const feedbacks = { ...(panel.__proposalFeedback || {}), [proposalId]: { type: 'info', message: '已忽略' } };
+                    panel.__proposalFeedback = feedbacks;
+                    updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalFeedback: feedbacks });
+                    setTimeout(() => {
+                        const st = getCurrentPanelState(panel);
+                        delete panel.__proposalFeedback;
+                        updateStatusPanel(panel, { ...st, taskProposals: (panel.__lastTaskProposals || []).filter(p => p.proposal_id !== proposalId) });
+                    }, 1200);
+                }
+            } else if (action === 'defer-proposal') {
+                const proposalId = event.target.closest('[data-proposal-id]')?.dataset.proposalId;
+                const taskId = event.target.closest('[data-task-id]')?.dataset.taskId;
+                if (proposalId && taskId) {
+                    await invoke('defer_task_proposal', { taskId, proposalId });
+                    const feedbacks = { ...(panel.__proposalFeedback || {}), [proposalId]: { type: 'info', message: '已保存为材料' } };
+                    panel.__proposalFeedback = feedbacks;
+                    updateStatusPanel(panel, { ...getCurrentPanelState(panel), __proposalFeedback: feedbacks });
+                    setTimeout(() => {
+                        const st = getCurrentPanelState(panel);
+                        delete panel.__proposalFeedback;
+                        updateStatusPanel(panel, { ...st, taskProposals: (panel.__lastTaskProposals || []).filter(p => p.proposal_id !== proposalId) });
+                    }, 1200);
+                }
             }
         } catch (err) {
             if (action === 'check-screenpipe' || action === 'import-screenpipe') {
@@ -108,12 +176,12 @@ export function createStatusPanel(state) {
 }
 
 function getCurrentPanelState(panel) {
-    // Return current state including updatePendingVersion
     return {
         updatePendingVersion: panel.updatePendingVersion,
         hiddenRuntimeSignalId: panel.__hiddenRuntimeSignalId || null,
         screenpipeIntegration: panel.__screenpipeIntegration || null,
-        // Include other necessary state fields
+        __proposalEditActive: panel.__proposalEditActive || null,
+        __proposalFeedback: panel.__proposalFeedback || null,
     };
 }
 
@@ -128,6 +196,13 @@ export function updateStatusPanel(panel, state) {
         ? state.hiddenRuntimeSignalId
         : (panel.__hiddenRuntimeSignalId || null);
 
+    const proposalEditActive = state.__proposalEditActive !== undefined
+        ? state.__proposalEditActive
+        : (panel.__proposalEditActive || null);
+    const proposalFeedback = state.__proposalFeedback !== undefined
+        ? state.__proposalFeedback
+        : (panel.__proposalFeedback || null);
+
     const mergedState = {
         agentState: 'Stopped',
         interval: 3,
@@ -141,12 +216,17 @@ export function updateStatusPanel(panel, state) {
         hiddenRuntimeSignalId,
         screenpipeIntegration: panel.__screenpipeIntegration || state.screenpipeIntegration || null,
         updatePendingVersion: updatePendingVersion,
+        __proposalEditActive: proposalEditActive,
+        __proposalFeedback: proposalFeedback,
         ...state
     };
 
     panel.updatePendingVersion = updatePendingVersion;
     panel.__hiddenRuntimeSignalId = hiddenRuntimeSignalId;
     panel.__screenpipeIntegration = mergedState.screenpipeIntegration;
+    panel.__proposalEditActive = proposalEditActive;
+    panel.__proposalFeedback = proposalFeedback;
+    panel.__lastTaskProposals = mergedState.taskProposals || [];
     panel.__pendingState = mergedState;
 
     if (panel.__renderQueued) {
@@ -235,7 +315,9 @@ function buildPanelSignature(state) {
         screenpipeError: screenpipe.error || screenpipeHealth.error || '',
         screenpipeImported: screenpipeImport.imported ?? '',
         screenpipeFetched: screenpipeImport.fetched ?? '',
-        screenpipeSkipped: screenpipeImport.skipped ?? ''
+        screenpipeSkipped: screenpipeImport.skipped ?? '',
+        taskProposalCount: (state.taskProposals || []).length,
+        taskProposalIds: (state.taskProposals || []).map(p => p.proposal_id).join('|')
     });
 }
 
@@ -257,6 +339,7 @@ function renderPanel(state) {
         ${renderCurrentHandoff(state, presence)}
         ${renderRuntimeSignal(state.runtimeSignal, state)}
         ${renderUpdateBanner(state.updatePendingVersion)}
+        ${renderTaskProposalCard(state)}
 
         <div class="panel-title panel-title-secondary">详情</div>
 
@@ -625,7 +708,7 @@ function renderLastJudgment(lastJudgment, windowInfo) {
     const modelText = lastJudgment.model_text || lastJudgment.next_step || '-';
     const statusLabel = lastJudgment.status_label || lastJudgment.statusLabel || '-';
     const systemAction = lastJudgment.system_action || lastJudgment.systemAction || '-';
-    const pc = lastJudgment.process_context;
+    const recentWindowActivity = lastJudgment.recent_window_activity;
     const promptDebug = windowInfo?.promptDebug || null;
     const promptChannels = Array.isArray(promptDebug?.channels) ? promptDebug.channels : [];
 
@@ -645,14 +728,10 @@ function renderLastJudgment(lastJudgment, windowInfo) {
                 <div class="monitor-label">系统动作</div>
                 <div class="monitor-value">${escapeHtml(systemAction)}</div>
             </div>
-            ${pc ? `
+            ${recentWindowActivity ? `
             <div class="monitor-cell">
-                <div class="monitor-label">停留时长</div>
-                <div class="monitor-value">${escapeHtml(pc.stay_duration_seconds)}s</div>
-            </div>
-            <div class="monitor-cell">
-                <div class="monitor-label">每分钟切换</div>
-                <div class="monitor-value">${escapeHtml(pc.switches_in_last_minute)}</div>
+                <div class="monitor-label">最近窗口活动</div>
+                <div class="monitor-value monitor-break" style="white-space:pre-wrap">${escapeHtml(recentWindowActivity)}</div>
             </div>
             ` : ''}
         </div>
@@ -787,6 +866,14 @@ function formatTimestamp(unixSeconds) {
     return date.toLocaleString();
 }
 
+function formatStayDuration(seconds) {
+    if (typeof seconds !== 'number' || seconds <= 0) return '-';
+    if (seconds < 60) return `${seconds}秒`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}小时${Math.floor((seconds % 3600) / 60)}分钟`;
+    return `${Math.floor(seconds / 86400)}天${Math.floor((seconds % 86400) / 3600)}小时`;
+}
+
 function renderUpdateBanner(updatePendingVersion) {
     if (!updatePendingVersion) {
         return '';
@@ -804,6 +891,59 @@ function shortId(value) {
     if (typeof value !== 'string') return '-';
     if (value.length <= 10) return value;
     return `${value.slice(0, 6)}...${value.slice(-4)}`;
+}
+
+function renderTaskProposalCard(state) {
+    const proposals = state.taskProposals || [];
+    if (!proposals.length) return '';
+
+    return proposals.map((proposal, index) => {
+        const sourceRefs = Array.isArray(proposal.source_refs) ? proposal.source_refs : [];
+        const questions = Array.isArray(proposal.missing_questions) ? proposal.missing_questions : [];
+        const proposalId = proposal.proposal_id || '';
+        const taskId = proposal.task_id || '';
+        const isEditing = state.__proposalEditActive === proposalId;
+        const feedback = state.__proposalFeedback?.[proposalId] || null;
+
+        return `
+        <div class="proposal-card" data-proposal-id="${escapeHtml(proposalId)}">
+            <div class="proposal-card-header">
+                <span class="proposal-card-title">Task Proposal</span>
+                ${sourceRefs.length
+                    ? `<div class="proposal-source-refs">${sourceRefs.map(ref => `<span class="proposal-source-chip">${escapeHtml(ref)}</span>`).join('')}</div>`
+                    : ''}
+            </div>
+            <div class="proposal-card-body">
+                <div class="proposal-title">${escapeHtml(proposal.proposed_title || '(untitled)')}</div>
+                <div class="proposal-next-step">${escapeHtml(proposal.proposed_next_step || '')}</div>
+                ${questions.length
+                    ? `<div class="proposal-questions">
+                        <div class="proposal-questions-label">需确认:</div>
+                        <ul class="proposal-questions-list">
+                            ${questions.map(q => `<li>${escapeHtml(q)}</li>`).join('')}
+                        </ul>
+                       </div>`
+                    : ''}
+            </div>
+            ${feedback
+                ? `<div class="proposal-feedback proposal-feedback-${feedback.type}">${escapeHtml(feedback.message)}</div>`
+                : ''}
+            ${isEditing
+                ? `<div class="proposal-edit-area">
+                    <textarea class="proposal-edit-textarea" data-action="proposal-edit-text" placeholder="编辑提案内容...">${escapeHtml(proposal.proposed_next_step || '')}</textarea>
+                    <div class="proposal-edit-actions">
+                        <button class="btn btn-primary" data-action="confirm-edit-accept" data-proposal-id="${escapeHtml(proposalId)}" data-task-id="${escapeHtml(taskId)}">确认加入</button>
+                        <button class="btn" data-action="cancel-edit-proposal">取消</button>
+                    </div>
+                   </div>`
+                : `<div class="proposal-card-actions">
+                    <button class="btn btn-primary" data-action="accept-proposal" data-proposal-id="${escapeHtml(proposalId)}" data-task-id="${escapeHtml(taskId)}">加入当前任务</button>
+                    <button class="btn" data-action="edit-accept-proposal" data-proposal-id="${escapeHtml(proposalId)}">编辑后加入</button>
+                    <button class="btn" data-action="reject-proposal" data-proposal-id="${escapeHtml(proposalId)}" data-task-id="${escapeHtml(taskId)}">忽略</button>
+                    <button class="btn" data-action="defer-proposal" data-proposal-id="${escapeHtml(proposalId)}" data-task-id="${escapeHtml(taskId)}">稍后处理</button>
+                   </div>`}
+        </div>`;
+    }).join('');
 }
 
 function renderMemoryDebug(memoryDebug, screenpipeIntegration) {
@@ -1138,7 +1278,8 @@ function transformBackendState(payload) {
         pendingConfirmation: payload.pending_confirmation || null,
         currentTask: payload.current_task || null,
         relayExecution: payload.relay_execution || null,
-        inferenceSource: payload.inference_source || null
+        inferenceSource: payload.inference_source || null,
+        taskProposals: Array.isArray(payload.task_proposals) ? payload.task_proposals : [],
     };
 }
 

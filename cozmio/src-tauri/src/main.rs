@@ -18,6 +18,8 @@ mod executor;
 mod executor_adapter;
 mod executor_suggestion_commands;
 mod experience_recorder;
+mod fact_stream;
+mod agent_query_api;
 mod ledger;
 mod logging;
 mod main_loop;
@@ -476,6 +478,22 @@ mod cozmio {
                         }
                     }
                 }
+
+                let data_dir = dirs::data_local_dir()
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("cozmio");
+                let api_data_dir = data_dir.clone();
+                tauri::async_runtime::spawn(async move {
+                    let storage = crate::fact_stream::storage::FactStreamStorage::new(&api_data_dir);
+                    let reader = crate::fact_stream::reader::FactStreamReader::new(storage);
+                    let server = crate::agent_query_api::server::QueryApiServer::new(
+                        reader,
+                        api_data_dir.clone(),
+                    );
+                    if let Err(error) = server.serve().await {
+                        log::error!("Fact stream query API stopped: {}", error);
+                    }
+                });
 
                 // Load config and start main loop
                 let config = Config::load().unwrap_or_default();
