@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone)]
 pub struct RecallAgentPaths {
     pub traces_dir: PathBuf,
     pub cache_dir: PathBuf,
@@ -68,5 +69,14 @@ mod tests {
         let path = p.session_trace_path("2026-05-21", "01HX123");
         assert!(path.to_string_lossy().ends_with("2026-05-21/01HX123.jsonl")
              || path.to_string_lossy().ends_with("2026-05-21\\01HX123.jsonl"));
+    }
+
+    #[test]
+    fn recall_agent_paths_is_clone() {
+        let base = PathBuf::from("/tmp/test-cozmio");
+        let p = RecallAgentPaths::from_data_dir(&base);
+        let q = p.clone();
+        assert_eq!(p.traces_dir, q.traces_dir);
+        assert_eq!(p.cache_dir, q.cache_dir);
     }
 }

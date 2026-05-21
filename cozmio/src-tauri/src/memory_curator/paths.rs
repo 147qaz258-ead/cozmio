@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone)]
 pub struct CuratorPaths {
     pub memory_root: PathBuf,
     pub memory_curator_root: PathBuf,
@@ -77,5 +78,15 @@ mod tests {
         for d in crate::memory_curator::schema::MEMORY_DIR_NAMES {
             assert!(p.memory_root.join(d).is_dir(), "missing {}", d);
         }
+    }
+
+    #[test]
+    fn curator_paths_is_clone() {
+        let base = PathBuf::from("/tmp/test-cozmio");
+        let p = CuratorPaths::from_data_dir(&base);
+        let q = p.clone();
+        assert_eq!(p.memory_root, q.memory_root);
+        assert_eq!(p.memory_curator_root, q.memory_curator_root);
+        assert_eq!(p.ledger_file, q.ledger_file);
     }
 }
