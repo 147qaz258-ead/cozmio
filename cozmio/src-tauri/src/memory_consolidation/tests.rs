@@ -854,45 +854,7 @@ fn automatic_flywheel_gate_disables_experience_and_model_memory_writes() {
     .unwrap();
     assert_eq!(source, None);
 
-    let memory_id = auto_remember_model_output_with_db_if_enabled(
-        &db,
-        false,
-        "Cozmio - Claude Code",
-        "Code.exe",
-        Some("trace-disabled"),
-        "This model output should not be persisted automatically.",
-        1002,
-    )
-    .unwrap();
-    assert_eq!(memory_id, None);
-
     assert!(store.recent_experience_sources(10).unwrap().is_empty());
     assert!(list_agent_memories_impl(&db, 10).unwrap().is_empty());
 }
 
-#[test]
-fn auto_remember_model_output_no_longer_writes_direct_episode_memory() {
-    let db = test_db();
-    let empty = auto_remember_model_output_with_db(
-        &db,
-        "Cozmio - Claude Code",
-        "Code.exe",
-        Some("trace-empty"),
-        "   ",
-        1000,
-    )
-    .unwrap();
-    assert_eq!(empty, None);
-
-    let non_empty = auto_remember_model_output_with_db(
-        &db,
-        "Cozmio - Claude Code",
-        "Code.exe",
-        Some("trace-1"),
-        "继续推进自动记忆飞轮。",
-        1001,
-    )
-    .unwrap();
-    assert_eq!(non_empty, None);
-    assert!(list_agent_memories_impl(&db, 10).unwrap().is_empty());
-}

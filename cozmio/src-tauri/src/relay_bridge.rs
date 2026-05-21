@@ -440,11 +440,6 @@ fn track_relay_session(
                     result.success, snapshot.relay_status, result.summary, result.error_message
                 )),
             );
-            crate::memory_consolidation::schedule_consolidation_after_event(if result.success {
-                "executor_completed"
-            } else {
-                "executor_failed"
-            });
             crate::commands::notify_executor_session_ended();
             push_host_progress(
                 &mut snapshot,

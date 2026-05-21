@@ -285,7 +285,6 @@ pub fn confirm_pending_task(app: tauri::AppHandle) -> Result<String, String> {
         &process_name,
         &pending.task_text,
     );
-    crate::memory_consolidation::schedule_consolidation_after_event("popup_confirmed");
 
     log::info!(
         "Confirm pending task - sending inference to Box Worker, trace_id={}",
@@ -602,7 +601,6 @@ pub fn cancel_pending_task(app: tauri::AppHandle) -> Result<(), String> {
             &source_process,
             &task_text,
         );
-        crate::memory_consolidation::schedule_consolidation_after_event("popup_cancelled");
         store_last_judgment(
             &app,
             Some(JudgmentInfo {
@@ -669,7 +667,6 @@ pub fn dismiss_pending_task(app: tauri::AppHandle) -> Result<(), String> {
             &source_process,
             &task_text,
         );
-        crate::memory_consolidation::schedule_consolidation_after_event("popup_dismissed");
         store_last_judgment(
             &app,
             Some(JudgmentInfo {
@@ -751,7 +748,6 @@ pub fn confirm_pending_task_by_token(
         &pending_task.source_process,
         &pending_task.task_text,
     );
-    crate::memory_consolidation::schedule_consolidation_after_event("popup_confirmed");
 
     store_pending_confirmation(&app, None);
     store_current_task(
@@ -909,7 +905,6 @@ pub fn cancel_pending_task_by_token(
             &task.source_process,
             &task.task_text,
         );
-        crate::memory_consolidation::schedule_consolidation_after_event("popup_cancelled");
         store_last_judgment(
             &app,
             Some(JudgmentInfo {
@@ -1480,7 +1475,6 @@ pub fn record_session_feedback(
     if feedback_kind == "not_useful" {
         crate::self_iteration::self_iteration_trigger().record_unfavorable_feedback();
     }
-    crate::memory_consolidation::schedule_consolidation_after_event("session_feedback_user_click");
     if recorded.is_some() {
         std::thread::spawn(|| {
             match crate::memory_commands::embed_pending_agent_memories_impl(64) {

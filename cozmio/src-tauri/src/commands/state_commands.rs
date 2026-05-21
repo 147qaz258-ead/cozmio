@@ -29,7 +29,6 @@ pub fn notify_executor_session_ended() {
             "[POST_EXECUTOR] {} sessions ended since last consolidation, triggering",
             count
         );
-        crate::memory_consolidation::schedule_consolidation_after_event("post_executor_sessions");
     }
 }
 

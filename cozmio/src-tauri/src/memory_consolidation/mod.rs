@@ -142,7 +142,6 @@ where
     apply_memory_operation_impl(&db, &packet, input)
 }
 
-#[tauri::command]
 pub fn apply_memory_operation(
     packet: ConsolidationPacket,
     input: MemoryOperationInput,
@@ -152,24 +151,20 @@ pub fn apply_memory_operation(
 
 /// Read the current hot context file content (human_context.md).
 /// Returns empty string if file does not exist.
-#[tauri::command]
 pub fn get_hot_context() -> String {
     runner::get_hot_context()
 }
 
-#[tauri::command]
 pub fn apply_hot_context_proposal(memory_id: String) -> Result<(), String> {
     runner::apply_hot_context_proposal(memory_id)
 }
 
 /// Returns privacy routing status for the inspector.
 /// All returned information is factual boundary data - no semantic inference about content sensitivity.
-#[tauri::command]
 pub fn get_privacy_routing_status() -> Result<PrivacyRoutingStatus, String> {
     privacy::get_privacy_routing_status()
 }
 
-#[tauri::command]
 pub fn reject_agent_memory(memory_id: String, reason: Option<String>) -> Result<(), String> {
     privacy::reject_agent_memory(memory_id, reason)
 }
@@ -182,14 +177,12 @@ fn clip(value: &str, max_chars: usize) -> String {
     clipped.replace('\n', " ")
 }
 
-#[tauri::command]
 pub fn prepare_memory_consolidation(
     sources: Vec<ConsolidationSourceInput>,
 ) -> Result<ConsolidationPacket, String> {
     runner::prepare_memory_consolidation_impl(sources)
 }
 
-#[tauri::command]
 pub fn build_memory_consolidation_prompt() -> Result<ConsolidationPrompt, String> {
     let db = runner::open_memory_db()?;
     let store = AgentMemoryStore::new(&db);
@@ -201,7 +194,6 @@ pub fn build_memory_consolidation_prompt() -> Result<ConsolidationPrompt, String
     runner::build_consolidation_prompt(&packet)
 }
 
-#[tauri::command]
 pub fn run_manual_memory_consolidation(
     trigger_kind: String,
     operations: Vec<MemoryOperationInput>,
@@ -210,13 +202,11 @@ pub fn run_manual_memory_consolidation(
     runner::run_manual_consolidation_impl(&db, &trigger_kind, operations)
 }
 
-#[tauri::command]
 pub fn list_agent_memories(limit: Option<usize>) -> Result<Vec<AgentMemoryDto>, String> {
     let db = runner::open_memory_db()?;
     inspector::list_agent_memories_impl(&db, limit.unwrap_or(20))
 }
 
-#[tauri::command]
 pub fn get_memory_inspector_snapshot(
     limit: Option<usize>,
 ) -> Result<MemoryInspectorSnapshot, String> {
@@ -224,7 +214,6 @@ pub fn get_memory_inspector_snapshot(
     inspector::get_memory_inspector_snapshot_impl(&db, limit.unwrap_or(30))
 }
 
-#[tauri::command]
 pub fn replay_traces(source_refs: Vec<String>) -> Result<ReplayTracesResult, String> {
     if source_refs.is_empty() {
         return Err("source_refs must be non-empty".to_string());
@@ -252,7 +241,6 @@ pub fn replay_traces(source_refs: Vec<String>) -> Result<ReplayTracesResult, Str
     })
 }
 
-#[tauri::command]
 pub fn build_replay_comparison_report(
     source_refs: Vec<String>,
 ) -> Result<ReplayComparisonReport, String> {
@@ -311,7 +299,6 @@ pub fn build_replay_comparison_report(
 }
 
 /// Get procedure recall statistics - returns total, active count and top procedures by use_count
-#[tauri::command]
 pub fn get_procedure_recall_stats() -> Result<ProcedureRecallStats, String> {
     let db = runner::open_memory_db()?;
 
@@ -374,7 +361,6 @@ pub fn get_procedure_recall_stats() -> Result<ProcedureRecallStats, String> {
 }
 
 /// Increment the use_count for a procedure memory
-#[tauri::command]
 pub fn increment_procedure_use_count(memory_id: String) -> Result<i64, String> {
     let id = memory_id
         .trim()

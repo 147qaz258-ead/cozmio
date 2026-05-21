@@ -286,8 +286,6 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         }
 
         if !is_waiting {
-            crate::memory_consolidation::schedule_idle_consolidation_if_due();
-            crate::memory_compaction::schedule_runtime_compaction_if_due();
             crate::memory_commands::schedule_embedding_backfill_if_due();
             crate::memory_commands::schedule_event_embedding_backfill_if_due();
 
@@ -339,9 +337,6 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                             &pc.source_window,
                             &pc.source_process,
                             &pc.task_text,
-                        );
-                        crate::memory_consolidation::schedule_consolidation_after_event(
-                            "confirmation_expired",
                         );
                         let _ = commands::store_pending_confirmation_safe(&app_handle, None);
                         let _ = commands::store_current_task_safe(&app_handle, None);
