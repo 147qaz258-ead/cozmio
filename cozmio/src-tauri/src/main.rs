@@ -548,6 +548,54 @@ mod cozmio {
                     }
                 });
 
+                // Spawn memory_curator trigger loop (Layer C).
+                // Wakes every 60s, fires reactor when any of:
+                //   - pending trace tokens > 5000
+                //   - unprocessed user thumbs_down / follow_up
+                //   - any md file > 8000 tokens
+                // Failures are logged only; Curator is a background daemon
+                // and never blocks the main app.
+                let curator_data_dir = data_dir.clone();
+                tauri::async_runtime::spawn(async move {
+                    use std::sync::Arc;
+                    use tokio::sync::RwLock;
+
+                    let cfg = crate::config::Config::load().unwrap_or_default();
+                    let curator_paths = crate::memory_curator::paths::CuratorPaths::from_data_dir(&curator_data_dir);
+                    if let Err(e) = curator_paths.ensure_dirs() {
+                        log::error!("[memory_curator] ensure_dirs failed: {}", e);
+                        return;
+                    }
+                    let recall_paths = crate::recall_agent::paths::RecallAgentPaths::from_data_dir(&curator_data_dir);
+                    if let Err(e) = recall_paths.ensure_dirs() {
+                        log::warn!("[memory_curator] recall ensure_dirs failed: {}", e);
+                        // Continue — recall may not have written any trace yet.
+                    }
+
+                    let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());
+                    let provider = Arc::new(crate::recall_agent::provider::OllamaChatProvider::new(
+                        &cfg.ollama_url,
+                        &effective_model,
+                        cfg.model_timeout_secs,
+                    ));
+                    let effective_model_arc = Arc::new(RwLock::new(effective_model.clone()));
+                    let cozmio_version = env!("CARGO_PKG_VERSION").to_string();
+
+                    log::info!(
+                        "[memory_curator] starting trigger loop (model={}, ollama={})",
+                        effective_model, cfg.ollama_url
+                    );
+                    let handle = crate::memory_curator::trigger_monitor::spawn_trigger_loop(
+                        curator_paths,
+                        recall_paths,
+                        provider,
+                        effective_model_arc,
+                        cozmio_version,
+                    );
+                    // We never await this JoinHandle — it's a daemon. Detach.
+                    std::mem::forget(handle);
+                });
+
                 // Load config and start main loop
                 let config = Config::load().unwrap_or_default();
                 let logger = ActionLogger::new();

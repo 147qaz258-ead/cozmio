@@ -26,6 +26,8 @@ pub struct Config {
     pub memory_maintenance_mode: String, // "local" | "cloud" | "executor"
     #[serde(default)]
     pub consolidation_model_name: Option<String>,
+    #[serde(default)]
+    pub curator_model_name: Option<String>,
     #[serde(default = "default_true")]
     pub screenpipe_enabled: bool,
     #[serde(default = "default_screenpipe_base_url")]
@@ -93,6 +95,7 @@ impl Default for Config {
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
+            curator_model_name: None,
             screenpipe_enabled: true,
             screenpipe_base_url: "http://localhost:3030".to_string(),
             screenpipe_content_type: "all".to_string(),
@@ -242,6 +245,7 @@ mod tests {
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
             consolidation_model_name: None,
+            curator_model_name: None,
             screenpipe_enabled: true,
             screenpipe_base_url: "http://localhost:3030".to_string(),
             screenpipe_content_type: "all".to_string(),

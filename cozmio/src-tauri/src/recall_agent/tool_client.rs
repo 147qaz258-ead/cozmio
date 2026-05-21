@@ -13,6 +13,8 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "read_segment",
     "get_screenshot",
     "get_neighbors",
+    "read_memory",   // Curator read-only API shared with Recall
+    "grep_memory",   // Curator read-only API shared with Recall
 ];
 
 #[derive(Debug)]
@@ -240,7 +242,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn whitelist_accepts_all_5_known_tools() {
+    async fn whitelist_accepts_all_known_tools() {
         for name in ALLOWED_TOOLS {
             let mut c = RecallToolClient::with_base_url(
                 "http://127.0.0.1:1".to_string(),

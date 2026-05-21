@@ -15,3 +15,4 @@ pub mod system_prompt;
 pub mod reactor;
 pub mod trigger_monitor;
 pub mod git_commit;
+pub mod http_handlers;

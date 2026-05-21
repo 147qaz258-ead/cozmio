@@ -139,6 +139,7 @@ mod tests {
             shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             consolidation_model_name: None,
+            curator_model_name: None,
             screenpipe_enabled: true,
             screenpipe_base_url: "http://localhost:3030".to_string(),
             screenpipe_content_type: "all".to_string(),

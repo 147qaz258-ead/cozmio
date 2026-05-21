@@ -226,6 +226,36 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
                 }
             }
         }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "read_memory",
+                "description": "读取一份长期记忆 md 文件的全文。path 必须以 6 类目录之一开头：decisions/lessons/preferences/procedures/facts/open_questions。例：decisions/2026-05-21-screen-memory.md",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"}
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "grep_memory",
+                "description": "搜索长期记忆库。query 为关键词或短语（大小写不敏感）；type_filter 可选限定在 decisions|lessons|preferences|procedures|facts|open_questions 之一。返回命中文件路径、匹配行、状态、修改时间。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "type_filter": {"type": "string"},
+                        "limit": {"type": "integer"}
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
     ]
 }
 
@@ -234,13 +264,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_5() {
+    fn recall_tool_specs_returns_expected_names() {
         let specs = recall_tool_specs();
-        assert_eq!(specs.len(), 5);
+        assert_eq!(specs.len(), 7);
         let names: Vec<&str> = specs.iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["search_ocr", "list_segments", "read_segment", "get_screenshot", "get_neighbors"]);
+        assert_eq!(
+            names,
+            vec![
+                "search_ocr",
+                "list_segments",
+                "read_segment",
+                "get_screenshot",
+                "get_neighbors",
+                "read_memory",
+                "grep_memory",
+            ]
+        );
     }
 
     #[test]
@@ -391,7 +432,8 @@ mod tests {
             valid_finish, resp.finish_reason
         );
         // If model did pick a tool, validate it's whitelisted.
-        const ALLOWED: &[&str] = &["search_ocr", "list_segments", "read_segment", "get_screenshot", "get_neighbors"];
+        // Mirror tool_client::ALLOWED_TOOLS to avoid drift.
+        use crate::recall_agent::tool_client::ALLOWED_TOOLS as ALLOWED;
         for tc in &resp.tool_calls {
             assert!(
                 ALLOWED.contains(&tc.function.name.as_str()),
