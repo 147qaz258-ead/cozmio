@@ -1465,6 +1465,19 @@
         "summary": "Decision: DEFER. Archived project, no structured trace format, proposal loop not stable enough."
       },
       "notes": "Decision record at docs/superpowers/decisions/2026-05-20-bytebot-executor-decision.md."
+    },
+    {
+      "id": "MEMORY-CURATOR-AGENT",
+      "title": "Memory Curator Agent (Layer C, Sleep-Dream Pattern, Phase 2)",
+      "type": "agent_system",
+      "status": "code_complete_fixture_verified",
+      "verification_script": "cargo test -p cozmio memory_curator -- --test-threads=1 && powershell -ExecutionPolicy Bypass -File verification/scan_memory_evidence_refs.ps1 && powershell -ExecutionPolicy Bypass -File verification/scan_legacy_triggers.ps1 && powershell -ExecutionPolicy Bypass -File verification/scan_curator_trace_writer_isolation.ps1",
+      "last_verification": {
+        "status": "code_complete_fixture_verified",
+        "timestamp": "2026-05-22",
+        "summary": "15 RPs complete across 6 commits (62694787 storage core, 7abbbd2b reactor+prompt, 2dc293d8 trigger+git, ab96873f routes+wiring, 037f8fdf integration tests+CI scans, 45ddc53b legacy retirement). memory_curator 106 tests pass (schema/paths 7 + evidence_ref 10 + storage 22 + ledger 10 + tools 13 + system_prompt 6 + reactor 11 + trigger_monitor 12 + git_commit 7 + http_handlers 1 + integration_tests 6 + ancillary 1). recall_agent 36 pass / 5 ignored. agent_query_api 12 pass. cargo build PASS (end-to-end Curator wired into main.rs setup). All 3 CI scans behave correctly: scan_memory_evidence_refs exit 0, scan_legacy_triggers exit 0 (was by-design FAIL pre-RP-12), scan_curator_trace_writer_isolation exit 0. Flywheel 5 steps (spec §11.2) covered by fixture tests dispatching directly via tools::dispatch (no live ollama gate per spec §14 line 1)."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-22-memory-curator-implementation-plan.md | Spec: docs/superpowers/specs/2026-05-21-memory-curator-design.md | Architecture: trigger_monitor (60s tick, three-condition any-of: pending trace tokens > 5000 / unprocessed thumbs_down|follow_up / md file > 8000 tokens; 300s debounce since last_run_ts_ms) → reactor (singleton tokio Mutex, 30-step ReAct, complete ledger entry every run including abstain paths) → tools (5: read_trace/read_memory/grep_memory/write_memory/supersede_memory; in-process dispatch, write paths NOT exposed via HTTP per plan §鉴权决策) → storage (path-safe md ops, atomic .tmp+rename with Windows rename-over-existing fallback, evidence_ref enforcement) → ledger (append-only jsonl, malformed line silently skip, recover_broken_ledger rename + fresh empty) → git_commit (libgit2 via git2 0.19 default-features=false, tokio spawn_blocking, fixed identity Cozmio Curator <curator@cozmio.local>). Recall agent extended: ALLOWED_TOOLS 5→7 (+read_memory, +grep_memory), recall_tool_specs 5→7 OpenAI-style, system.md appended long-term memory section. Config: optional curator_model_name Option<String> (default None = share model_name). Legacy retirement (RP-12): removed 9 schedule_consolidation_after_event calls + 2 schedule_idle/runtime calls + 14 #[tauri::command] annotations on memory_consolidation/mod.rs + 14 invoke_handler! entries + 3 auto_remember_model_output* fns. Function bodies preserved per spec §9.4. Pending future-extension slots (per spec §12): manual user trigger (TriggerReason::Manual variant landed), stronger curator model (curator_model_name field landed), memory encryption, cross-device sync, vector/graph index, Memory Auditor agent. Live-ollama end-to-end model behavior validation deferred per spec §14 line 1 (fixture-only is the explicit success criterion)."
     }
   ]
 }
