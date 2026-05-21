@@ -2,6 +2,37 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Fields that are NEVER allowed in screen_memory structs.
+/// These are semantic/inference fields that violate the "facts only" principle.
+/// A unit test scans all public struct field names against this list.
+pub const FORBIDDEN_FIELDS: &[&str] = &[
+    // From old spec
+    "stay_duration",
+    "rapid_switch",
+    "switches_in_last_minute",
+    "foreground_changed_within",
+    "is_oscillating",
+    "stuck",
+    // Screen memory additions
+    "importance_score",
+    "topic",
+    "task_inference",
+    "user_intent",
+    "workspace_hint",
+    "scene_label",
+    "activity_type",
+    "is_focused",
+    "engagement_score",
+    "main_topic",
+    // recall_agent additions (spec 2026-05-21-recall-agent-design.md §0)
+    "quality_score",
+    "intent_label",
+    "relevance_score",
+    "answer_quality",
+    "importance",
+    "session_label",
+];
+
 /// A single video frame captured at ~1 fps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameFact {
@@ -58,4 +89,73 @@ pub struct UrlVisitFact {
     pub timestamp_ms: i64,
     pub url: String,
     pub nearest_frame_id: Option<String>,
+}
+
+#[cfg(test)]
+mod forbidden_field_tests {
+    use super::*;
+
+    /// This test manually enumerates all public field names from screen_memory structs
+    /// and verifies none match FORBIDDEN_FIELDS. When new types/fields are added,
+    /// this test must be updated.
+    #[test]
+    fn no_forbidden_fields_in_screen_memory_types() {
+        let all_fields: Vec<(&str, &str)> = vec![
+            // (struct_name, field_name)
+            // FrameFact
+            ("FrameFact", "frame_id"),
+            ("FrameFact", "timestamp_ms"),
+            ("FrameFact", "video_path"),
+            ("FrameFact", "offset_ms"),
+            ("FrameFact", "segment_id"),
+            ("FrameFact", "window_event_id"),
+            ("FrameFact", "ocr_status"),
+            ("FrameFact", "storage_kind"),
+            // OcrHitFact
+            ("OcrHitFact", "frame_id"),
+            ("OcrHitFact", "text"),
+            ("OcrHitFact", "bbox_x1"),
+            ("OcrHitFact", "bbox_y1"),
+            ("OcrHitFact", "bbox_x2"),
+            ("OcrHitFact", "bbox_y2"),
+            ("OcrHitFact", "confidence"),
+            // WindowEventFact
+            ("WindowEventFact", "event_id"),
+            ("WindowEventFact", "timestamp_ms"),
+            ("WindowEventFact", "trigger_reason"),
+            ("WindowEventFact", "window_title"),
+            ("WindowEventFact", "process_name"),
+            ("WindowEventFact", "pid"),
+            ("WindowEventFact", "cwd"),
+            ("WindowEventFact", "nearest_frame_id"),
+            // SegmentFact
+            ("SegmentFact", "segment_id"),
+            ("SegmentFact", "started_at_ms"),
+            ("SegmentFact", "ended_at_ms"),
+            ("SegmentFact", "main_process_name"),
+            ("SegmentFact", "window_titles_json"),
+            ("SegmentFact", "frame_count"),
+            // UrlVisitFact
+            ("UrlVisitFact", "visit_id"),
+            ("UrlVisitFact", "timestamp_ms"),
+            ("UrlVisitFact", "url"),
+            ("UrlVisitFact", "nearest_frame_id"),
+            // OcrSearchHit (in reader.rs but part of screen_memory)
+            ("OcrSearchHit", "frame_id"),
+            ("OcrSearchHit", "segment_id"),
+            ("OcrSearchHit", "timestamp_ms"),
+            ("OcrSearchHit", "matched_text"),
+            ("OcrSearchHit", "bbox"),
+            ("OcrSearchHit", "confidence"),
+        ];
+
+        for (struct_name, field_name) in &all_fields {
+            assert!(
+                !FORBIDDEN_FIELDS.contains(field_name),
+                "Forbidden field '{}' found in struct '{}'. This violates the semantic boundary principle.",
+                field_name,
+                struct_name,
+            );
+        }
+    }
 }

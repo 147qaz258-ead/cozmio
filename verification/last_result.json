@@ -1,17 +1,34 @@
 {
-  "eval_name": "task_proposal_card_ui",
-  "generated_at": "2026-05-21T00:00:00Z",
+  "eval_name": "recall_agent_phase1_full_implementation",
+  "generated_at": "2026-05-22T00:00:00Z",
   "status": "pass",
-  "scope": "Task Proposal Card UI implementation across 4 files",
+  "scope": "RP-1 through RP-10: Recall Agent Phase 1 full implementation",
   "changes": [
-    "ui_state.rs: TaskProposalSummary struct + task_proposals field in StateUpdate",
-    "state_commands.rs: build_task_proposals() helper wired into build_state_update() and build_state_emit_signature()",
-    "StatusPanel.js: renderTaskProposalCard() + transformBackendState + buildPanelSignature + click handlers (accept/edit/reject/defer)",
-    "styles.css: .proposal-card warm paper styling"
+    "RP-1: recall_agent::paths (RecallAgentPaths: from_data_dir / default_paths / ensure_dirs / session_trace_path)",
+    "RP-2: recall_agent::trace (TraceEvent 10 variants, TraceWriter append-only JSONL + fsync)",
+    "RP-3: recall_agent::tool_client (ALLOWED_TOOLS whitelist, RecallToolClient HTTP + retry, build_query_string + urlencode)",
+    "RP-4: recall_agent::provider (OllamaChatProvider /api/chat, recall_tool_specs 5 tools, .no_proxy() for local endpoint)",
+    "RP-5: recall_agent::reactor (run_react ReAct loop, MAX_STEPS=8, extract_evidence_refs, no_evidence_warning banner)",
+    "RP-6: recall_agent::session (RecallSession::new(&Config), build_system_prompt include_str!, SESSIONS OnceLock<tokio Mutex>)",
+    "RP-7: prompts/system.md (SYSTEM_PROMPT template with {{MAX_STEPS}} placeholder, 5 tools, ocr_text, before/after arrays, 7-day constraint)",
+    "RP-8: recall_agent::commands (recall_start_session / recall_send_message / recall_close_session Tauri commands registered in invoke_handler)",
+    "RP-9: screen_memory::types FORBIDDEN_FIELDS extended with 6 recall_agent semantic fields",
+    "RP-10: full regression 142/142 pass, 5 ignored integration tests (require ollama)"
   ],
   "verification": {
-    "cargo_check": "pass",
-    "cargo_test": "pass (394 passed, 3 pre-existing semantic_boundary failures)",
-    "node_check": "pass"
-  }
+    "cargo_check": "pass (pre-existing warnings only, 0 errors)",
+    "cargo_test_recall_agent_unit": "31 passed, 0 failed, 5 ignored",
+    "cargo_test_screen_memory": "76 passed, 0 failed (regression)",
+    "cargo_test_lib_total": "142 passed, 0 failed, 5 ignored",
+    "integration_provider_real_ollama": "3 passed (health_check + chat + chat_with_tools) with qwen3-vl:4b",
+    "integration_reactor_real_ollama_mock_tools": "1 passed, MOCK SEARCH_OCR HITS=1, TRACE LINES=8, steps_used<=MAX_STEPS",
+    "integration_session_real_ollama_mock_tools": "1 passed x2 runs, SEARCH_OCR HITS=1, TRACE LINES=8, SessionStart+SessionEnd trace confirmed"
+  },
+  "remaining_risks": [
+    "qwen3-vl:4b thinking phase exceeds 240s on CPU-only hardware — production sessions may timeout; users should monitor model_timeout_secs",
+    "Integration tests use qwen2.5:0.5b (fast, reliable tool calls) not qwen3-vl:4b; quality of answers may differ in production",
+    "Supervisor+writer wiring into main.rs tokio spawn still deferred from screen_memory RP-7",
+    "get_screenshot LRU cache not yet implemented",
+    "recall_agent Tauri commands frontend (dialog box UI) is a separate spec"
+  ]
 }

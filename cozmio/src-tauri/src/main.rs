@@ -21,6 +21,7 @@ mod experience_recorder;
 mod fact_stream;
 mod agent_query_api;
 mod screen_memory;
+mod recall_agent;
 mod ledger;
 mod logging;
 mod main_loop;
@@ -398,6 +399,9 @@ mod cozmio {
                 run_guide::set_interruption_preference,
                 run_guide::clear_interruption_preference,
                 chat_commands::chat_with_memory,
+                crate::recall_agent::commands::recall_start_session,
+                crate::recall_agent::commands::recall_send_message,
+                crate::recall_agent::commands::recall_close_session,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");
@@ -493,6 +497,53 @@ mod cozmio {
                     );
                     if let Err(error) = server.serve().await {
                         log::error!("Fact stream query API stopped: {}", error);
+                    }
+                });
+
+                // Initialize screen memory capture
+                let sm_data_dir = data_dir.clone();
+                std::thread::spawn(move || {
+                    let sm_paths = crate::screen_memory::paths::ScreenMemoryPaths::from_data_dir(&sm_data_dir);
+                    if let Err(e) = sm_paths.ensure_dirs() {
+                        log::error!("Failed to create screen_memory directories: {}", e);
+                        return;
+                    }
+                    // Ensure schema (may already exist from server startup, but idempotent)
+                    if let Err(e) = crate::screen_memory::storage::schema::ensure_schema(&sm_paths.db_path) {
+                        log::error!("Failed to ensure screen_memory schema: {}", e);
+                        return;
+                    }
+                    let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
+
+                    // Spawn writer flush loop in a dedicated thread
+                    let writer_db = sm_paths.db_path.clone();
+                    std::thread::spawn(move || {
+                        match crate::screen_memory::storage::writer::ScreenMemoryWriter::new(&writer_db, rx) {
+                            Ok(mut writer) => {
+                                loop {
+                                    if let Err(e) = writer.flush_pending() {
+                                        log::warn!("ScreenMemoryWriter flush error: {}", e);
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_secs(1));
+                                }
+                            }
+                            Err(e) => log::error!("ScreenMemoryWriter init failed: {}", e),
+                        }
+                    });
+
+                    // Start capture supervisor
+                    let mut supervisor = crate::screen_memory::capture::supervisor::CaptureSupervisor::new(
+                        sm_paths.videos_dir.clone(),
+                        tx,
+                    );
+                    supervisor.start();
+                    log::info!(
+                        "Screen memory capture started (mode={})",
+                        supervisor.health().capture_mode
+                    );
+                    loop {
+                        supervisor.tick();
+                        std::thread::sleep(std::time::Duration::from_secs(1));
                     }
                 });
 

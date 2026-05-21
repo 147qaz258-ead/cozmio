@@ -1,7 +1,7 @@
 # 信息获取层事实化重构 (Fact Stream)
 
 Date: 2026-05-21
-Status: Design
+Status: Superseded by 2026-05-21-screen-memory-design.md
 Scope: 桌面端 `cozmio/src-tauri/` — `window_monitor.rs` / `main_loop.rs` / `scene_packet.rs` / `screenpipe_adapter.rs`，新增 `fact_stream` 与 `agent_query_api` 模块
 Type: Agent 系统型（信息源头层；下游 agent 自行回看历史做语义判断）
 

@@ -248,6 +248,22 @@
     "notes": "Accept writes AgentMemory via remember_memory with producer=daily-dream-channel, layer=hot_context_proposal. Best-effort embedding post-accept. Commands registered in main.rs."
   },
   {
+    "id": "RP-2-SCREEN-MEMORY",
+    "category": "screen-memory",
+    "title": "SQLite writer/reader core for screen_memory module",
+    "type": "traditional_software",
+    "description": "Single-writer mpsc channel + WAL mode, per-query readonly reader with FTS5 MATCH search, health stats (frames_total, oldest_day, disk_used_mb). All 7 tables + FTS5 virtual table + 5 indexes.",
+    "verification_script": "cargo test -p cozmio screen_memory; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-21",
+      "summary": "30/30 screen_memory tests pass. Fixed readonly connection bug (pragma_update on read-only DB). Writer: mpsc channel + batch flush in single transaction. Reader: per-query readonly connection, FTS5 search with time-range filtering. Stats: frames_total, oldest_day, disk_used_mb, ocr_entries_total, window_events_total, segments_total."
+    },
+    "notes": "Bug fixed: open_readonly() was calling pragma_update(journal_mode, WAL) which is a write operation, causing 4 tests to fail on empty DBs. Removed; WAL mode set by writer, readers auto-participate."
+  },
+  {
     "id": "RP-LIVE1",
     "category": "verification",
     "title": "5-step live product proof chain",
@@ -262,5 +278,34 @@
       "summary": "Real validation failed to prove product behavior: controlled fastembed memory/vector recall passes, but actual runtime cozmio.db has zero embedded agent memories; configured qwen3-vl:4b returns empty raw output for text generate/chat and crashes on image generate; qwen2.5:0.5b ignores recalled correction."
     },
     "notes": "Code-structure tests are not enough. Full end-to-end proof requires desktop UI screenshot, real feedback click, runtime embedding backfill, recall admission from live DB, and before/after raw model output that honors recalled feedback."
+  },
+  {
+    "id": "RP-4-SCREEN-MEMORY",
+    "category": "screen-memory",
+    "title": "OCR runner and search_ocr tool for screen_memory module",
+    "type": "traditional_software",
+    "description": "PaddleOCR CLI subprocess runner that processes pending frames, marks failed frames without blocking pipeline. search_ocr tool wraps reader's FTS5 search for agent consumption with limit cap (default 50, max 200).",
+    "verification_script": "cargo test -p cozmio screen_memory; cargo check -p cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-21",
+      "summary": "52/52 screen_memory tests pass (22 new). Build clean. OcrRunner: enqueue marks frame failed when paddleocr unavailable, parse_paddleocr_output extracts OcrHitFacts from JSON quad/text/confidence. search_ocr tool: empty DB returns empty, empty query returns empty, limit cap at 200, default limit 50."
+    },
+    "notes": "OCR failure does not block frame writing. PaddleOCR discovery: PADDLEOCR_PATH env, paddleocr/paddleocr.exe on PATH. Image resolution: jpeg_sequence -> direct file path from offset, mp4 -> ffmpeg single-frame extraction. Bounding box conversion: 4-corner polygon to axis-aligned min/max rectangle."
+  },
+  {
+    "id": "RECALL-AGENT-PHASE1",
+    "title": "屏幕记忆对话回看 Agent (Recall Agent) Phase 1",
+    "type": "agent_model_output",
+    "status": "pass",
+    "verification_script": "cargo test -p cozmio recall_agent --lib && cargo test -p cozmio recall_agent::session --lib -- --ignored --nocapture --test-threads=1",
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-22",
+      "summary": "RP-1~RP-10 all implemented. recall_agent 31 unit tests pass. Integration: real Ollama (qwen2.5:0.5b) + mock screen_memory HTTP, SEARCH_OCR HITS=1, TRACE LINES=8, SessionStart+SessionEnd confirmed. 142 total lib tests pass. 3 Tauri commands registered: recall_start_session/recall_send_message/recall_close_session. SYSTEM_PROMPT with {{MAX_STEPS}}=8 injected at runtime. FORBIDDEN_FIELDS extended with 6 recall_agent semantic fields."
+    },
+    "notes": "模块路径: cozmio/src-tauri/src/recall_agent/{paths,trace,tool_client,provider,reactor,session,commands}/prompts/system.md | 依赖: screen_memory Phase 1 HTTP 5工具 + ollama /api/chat | 前端对话框 UI 是独立 spec"
   }
 ]

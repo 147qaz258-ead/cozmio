@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use super::auth::{ensure_token, validate_token};
 use super::handlers::{self, AppState, ErrorResponse};
 use crate::fact_stream::reader::FactStreamReader;
+use crate::screen_memory::http_api::handlers as sm_handlers;
 
 #[derive(Clone)]
 struct AuthState {
@@ -50,11 +51,18 @@ impl QueryApiServer {
         };
 
         let router = Router::new()
+            // Layer 1 routes (unchanged)
             .route("/timeline", get(handlers::list_timeline))
             .route("/timeline/cursor", get(handlers::cursor))
             .route("/timeline/visual/:id", get(handlers::visual))
-            .route("/health", get(handlers::health))
-            .route("/tools/:tool_name", get(tools_not_implemented).post(tools_not_implemented))
+            // Layer 2 tool routes
+            .route("/tools/search_ocr", get(sm_handlers::search_ocr_handler))
+            .route("/tools/list_segments", get(sm_handlers::list_segments_handler))
+            .route("/tools/read_segment", get(sm_handlers::read_segment_handler))
+            .route("/tools/get_screenshot", get(sm_handlers::get_screenshot_handler))
+            .route("/tools/get_neighbors", get(sm_handlers::get_neighbors_handler))
+            // Health (extended with screen_memory)
+            .route("/health", get(health_handler_extended))
             .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
             .with_state(state);
 
@@ -100,8 +108,20 @@ async fn auth_middleware(
     next.run(req).await
 }
 
-async fn tools_not_implemented() -> StatusCode {
-    StatusCode::NOT_IMPLEMENTED
+#[derive(Serialize)]
+struct ExtendedHealthResponse {
+    ok: bool,
+    version: String,
+    screen_memory: sm_handlers::ScreenMemoryHealthExt,
+}
+
+async fn health_handler_extended() -> Json<ExtendedHealthResponse> {
+    let sm_health = sm_handlers::screen_memory_health_stats();
+    Json(ExtendedHealthResponse {
+        ok: true,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        screen_memory: sm_health,
+    })
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {

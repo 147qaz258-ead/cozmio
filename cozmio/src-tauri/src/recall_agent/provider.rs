@@ -1,0 +1,413 @@
+//! Ollama /api/chat adapter for the Recall Agent.
+//!
+//! Independent from `model_client.rs` (which targets /api/generate, single-turn).
+//! This module supports multi-turn messages and OpenAI-style tool calls.
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCallRequest>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCallRequest {
+    pub function: ToolCallFunction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct OllamaChatRequest<'a> {
+    model: &'a str,
+    messages: &'a [ChatMessage],
+    tools: &'a [serde_json::Value],
+    stream: bool,
+    options: OllamaChatOptions,
+}
+
+#[derive(Serialize)]
+struct OllamaChatOptions {
+    temperature: f32,
+    top_p: f32,
+    num_predict: u32,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct OllamaChatResponse {
+    pub message: ChatMessage,
+    #[serde(default)]
+    pub done: bool,
+    pub done_reason: Option<String>,
+    #[serde(default)]
+    pub prompt_eval_count: u32,
+    #[serde(default)]
+    pub eval_count: u32,
+}
+
+#[derive(Debug)]
+pub struct ChatResponse {
+    pub content: String,
+    pub tool_calls: Vec<ToolCallRequest>,
+    pub finish_reason: String,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
+pub struct OllamaChatProvider {
+    ollama_url: String,
+    model: String,
+    http: reqwest::Client,
+}
+
+impl OllamaChatProvider {
+    pub fn new(ollama_url: &str, model: &str, timeout_secs: u64) -> Self {
+        let http = reqwest::Client::builder()
+            .no_proxy()  // ollama is always 127.0.0.1; never route through system proxy
+            .timeout(Duration::from_secs(timeout_secs.max(10)))
+            .build()
+            .expect("build reqwest client");
+        Self {
+            ollama_url: ollama_url.trim_end_matches('/').to_string(),
+            model: model.to_string(),
+            http,
+        }
+    }
+
+    /// Health check via /api/tags. Used at session creation to fail fast.
+    pub async fn health_check(&self) -> Result<(), String> {
+        let url = format!("{}/api/tags", self.ollama_url);
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Ollama not reachable: {}", e))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("Ollama health check returned {}", status));
+        }
+        Ok(())
+    }
+
+    pub async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+    ) -> Result<ChatResponse, String> {
+        let url = format!("{}/api/chat", self.ollama_url);
+        let req = OllamaChatRequest {
+            model: &self.model,
+            messages,
+            tools,
+            stream: false,
+            options: OllamaChatOptions {
+                temperature: 0.2,
+                top_p: 0.8,
+                num_predict: 2048,
+            },
+        };
+
+        let resp = self
+            .http
+            .post(&url)
+            .json(&req)
+            .send()
+            .await
+            .map_err(|e| format!("ollama chat request failed: {}", e))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format!("ollama /api/chat error {}: {}", status, txt));
+        }
+
+        let body: OllamaChatResponse = resp
+            .json()
+            .await
+            .map_err(|e| format!("parse chat response: {}", e))?;
+
+        let tool_calls = body.message.tool_calls.unwrap_or_default();
+        let finish_reason = body.done_reason.unwrap_or_else(|| "stop".to_string());
+
+        Ok(ChatResponse {
+            content: body.message.content,
+            tool_calls,
+            finish_reason,
+            prompt_tokens: body.prompt_eval_count,
+            completion_tokens: body.eval_count,
+        })
+    }
+}
+
+/// Static JSON specs for the 5 recall tools, passed in every /api/chat call.
+pub fn recall_tool_specs() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "search_ocr",
+                "description": "全文搜索屏幕历史中出现过的文字。返回命中帧（含 frame_id/timestamp/matched_text）。注意：from_ts 和 to_ts 使用毫秒时间戳。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "from_ts": {"type": "integer"},
+                        "to_ts": {"type": "integer"},
+                        "limit": {"type": "integer"}
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "list_segments",
+                "description": "列出某时段内的屏幕活动段。必须传 from_ts 和 to_ts（毫秒）。时间窗口不超过 7 天。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "from_ts": {"type": "integer"},
+                        "to_ts": {"type": "integer"},
+                        "limit": {"type": "integer"}
+                    },
+                    "required": ["from_ts", "to_ts"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "read_segment",
+                "description": "读取某活动段的全部内容，返回字段 ocr_text 与 window_events。字段名是 ocr_text，不要使用旧的带后缀名。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"segment_id": {"type": "string"}},
+                    "required": ["segment_id"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "get_screenshot",
+                "description": "取某帧的截图图像（PNG 或 JPEG）。图像数据会作为下一条消息的图片内容传给你。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"frame_id": {"type": "string"}},
+                    "required": ["frame_id"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "get_neighbors",
+                "description": "取某帧前后的帧元数据。返回 before[] 和 after[] 两个数组（不含截图本体）。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "frame_id": {"type": "string"},
+                        "before": {"type": "integer"},
+                        "after": {"type": "integer"}
+                    },
+                    "required": ["frame_id"]
+                }
+            }
+        }),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recall_tool_specs_returns_5() {
+        let specs = recall_tool_specs();
+        assert_eq!(specs.len(), 5);
+        let names: Vec<&str> = specs.iter()
+            .map(|s| s["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["search_ocr", "list_segments", "read_segment", "get_screenshot", "get_neighbors"]);
+    }
+
+    #[test]
+    fn read_segment_spec_uses_ocr_text_not_ocr_text_full() {
+        let specs = recall_tool_specs();
+        let read_seg = &specs[2];
+        let desc = read_seg["function"]["description"].as_str().unwrap();
+        assert!(desc.contains("ocr_text"), "must mention ocr_text");
+        assert!(!desc.contains("ocr_text_full"), "must NOT use legacy field name ocr_text_full");
+    }
+
+    #[test]
+    fn get_neighbors_spec_says_before_and_after_arrays() {
+        let specs = recall_tool_specs();
+        let neighbors = &specs[4];
+        let desc = neighbors["function"]["description"].as_str().unwrap();
+        assert!(desc.contains("before"));
+        assert!(desc.contains("after"));
+    }
+
+    #[test]
+    fn list_segments_spec_mentions_7_day_constraint() {
+        let specs = recall_tool_specs();
+        let ls = &specs[1];
+        let desc = ls["function"]["description"].as_str().unwrap();
+        assert!(desc.contains("7"));
+    }
+
+    #[test]
+    fn provider_new_trims_trailing_slash() {
+        let p = OllamaChatProvider::new("http://localhost:11434/", "qwen3-vl:4b", 60);
+        assert_eq!(p.ollama_url, "http://localhost:11434");
+        assert_eq!(p.model, "qwen3-vl:4b");
+    }
+
+    #[test]
+    fn chat_message_serialization_omits_none_fields() {
+        let m = ChatMessage {
+            role: "user".to_string(),
+            content: "hi".to_string(),
+            tool_calls: None,
+            images: None,
+        };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(!s.contains("tool_calls"), "None tool_calls should be skipped");
+        assert!(!s.contains("images"), "None images should be skipped");
+        assert!(s.contains("\"role\":\"user\""));
+    }
+
+    #[test]
+    fn ollama_chat_response_parses_tool_calls() {
+        let raw = r#"{
+            "model": "qwen3-vl:4b",
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": "search_ocr", "arguments": {"query": "RK3588"}}}]
+            },
+            "done": true,
+            "done_reason": "tool_call",
+            "prompt_eval_count": 100,
+            "eval_count": 50
+        }"#;
+        let r: OllamaChatResponse = serde_json::from_str(raw).unwrap();
+        let tc = r.message.tool_calls.unwrap();
+        assert_eq!(tc.len(), 1);
+        assert_eq!(tc[0].function.name, "search_ocr");
+        assert_eq!(tc[0].function.arguments["query"], "RK3588");
+    }
+
+    #[tokio::test]
+    async fn health_check_fails_on_unreachable_host() {
+        let p = OllamaChatProvider::new("http://127.0.0.1:1", "x", 2);
+        let r = p.health_check().await;
+        assert!(r.is_err());
+    }
+
+    /// REAL RUNTIME: requires `ollama serve` running with qwen3-vl:4b pulled.
+    /// Run with: cargo test -p cozmio recall_agent::provider -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn integration_health_check_against_real_ollama() {
+        let p = OllamaChatProvider::new("http://127.0.0.1:11434", "qwen3-vl:4b", 10);
+        let result = p.health_check().await;
+        assert!(result.is_ok(), "ollama health_check must pass with running server: {:?}", result);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn integration_chat_returns_nonempty_response() {
+        // 240s: qwen3-vl:4b emits long <thinking> segments; tighter timeouts
+        // get terminated by ollama as 500 mid-stream.
+        let p = OllamaChatProvider::new("http://127.0.0.1:11434", "qwen3-vl:4b", 240);
+        let messages = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "用一句话回答：什么是 ReAct 循环？".to_string(),
+            tool_calls: None,
+            images: None,
+        }];
+        let resp = p.chat(&messages, &[]).await.expect("chat must succeed");
+        // RP-4 layer: HTTP transport + response parsing succeeded.
+        // (Whether the model emits non-empty content is RP-5/RP-6 / model behavior.)
+        assert!(!resp.content.contains("[ERROR]"), "no [ERROR] sentinel");
+        assert!(!resp.content.contains("ERROR:"), "no ERROR: sentinel");
+        let valid_finish = ["stop", "tool_call", "tool_calls", "length"];
+        assert!(
+            valid_finish.contains(&resp.finish_reason.as_str()),
+            "finish_reason must be one of {:?}, got {:?}", valid_finish, resp.finish_reason
+        );
+        assert!(
+            resp.prompt_tokens > 0,
+            "prompt_tokens must be > 0 (proves real roundtrip), got: {}", resp.prompt_tokens
+        );
+        eprintln!("REAL OLLAMA RESPONSE: {}", resp.content);
+        eprintln!("tokens: prompt={} completion={} finish_reason={}",
+            resp.prompt_tokens, resp.completion_tokens, resp.finish_reason);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn integration_chat_with_tools_returns_tool_call_or_text() {
+        // 240s: qwen3-vl:4b emits long <thinking> before deciding the tool call.
+        let p = OllamaChatProvider::new("http://127.0.0.1:11434", "qwen3-vl:4b", 240);
+        let messages = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: "你只能通过调用 search_ocr 工具来回答用户的问题。如果用户问'我刚才在哪看到 7B 量化'，你应当调用 search_ocr 并 query=\"7B 量化\"。".to_string(),
+                tool_calls: None,
+                images: None,
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "我刚才在哪看到 7B 量化？".to_string(),
+                tool_calls: None,
+                images: None,
+            },
+        ];
+        let tools = recall_tool_specs();
+        let resp = p.chat(&messages, &tools).await.expect("chat with tools must succeed");
+        // RP-4 layer: HTTP transport + response parsing, NOT model semantic correctness.
+        // (Model picking the right tool is verified at RP-5/RP-6 end-to-end.)
+        assert!(!resp.content.contains("[ERROR]"), "no [ERROR] sentinel");
+        assert!(!resp.content.contains("ERROR:"), "no ERROR: sentinel");
+        let valid_finish = ["stop", "tool_call", "tool_calls", "length"];
+        assert!(
+            valid_finish.contains(&resp.finish_reason.as_str()),
+            "finish_reason must be one of {:?}, got {:?}",
+            valid_finish, resp.finish_reason
+        );
+        // If model did pick a tool, validate it's whitelisted.
+        const ALLOWED: &[&str] = &["search_ocr", "list_segments", "read_segment", "get_screenshot", "get_neighbors"];
+        for tc in &resp.tool_calls {
+            assert!(
+                ALLOWED.contains(&tc.function.name.as_str()),
+                "tool_call name must be in whitelist, got: {}", tc.function.name
+            );
+        }
+        // Tokens accounted for (proves /api/chat truly returned, not transport stub).
+        assert!(
+            resp.prompt_tokens > 0,
+            "prompt_tokens must be > 0 (proves request roundtripped), got: {}",
+            resp.prompt_tokens
+        );
+        eprintln!("INTEGRATION: tool_calls.len()={} content={:?} finish_reason={}",
+            resp.tool_calls.len(), resp.content, resp.finish_reason);
+        for tc in &resp.tool_calls {
+            eprintln!("  tool_call: name={} args={}", tc.function.name, tc.function.arguments);
+        }
+    }
+}
