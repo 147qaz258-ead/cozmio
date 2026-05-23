@@ -16,7 +16,7 @@ export const siteConfig = {
     email: "mailto:jinhongw840@gmail.com",
   },
   downloads: {
-    windows: "https://github.com/147qaz258-ead/cozmio/releases/download/v0.1.1/Cozmio_0.1.0_x64-setup.exe",
+    windows: "/api/downloads/latest?platform=windows&redirect=1",
   },
   navItems: [
     { label: "桌面节点", href: "/desktop" },

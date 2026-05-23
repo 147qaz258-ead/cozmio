@@ -28,7 +28,7 @@ export function CozButton({
 }) {
   const classes = `coz-button ${variant === "dark" ? "coz-btn-dark" : "coz-btn-light"} ${className}`;
   if (href) {
-    if (href.startsWith("http")) {
+    if (href.startsWith("http") || href.startsWith("/api/")) {
       return (
         <a href={href} className={classes}>
           {children}

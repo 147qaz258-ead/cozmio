@@ -17,8 +17,12 @@ const s3 = new S3Client({
 
 export async function publicDownloadsRoutes(app: FastifyInstance) {
   // GET /api/downloads/latest?platform=windows
+  // GET /api/downloads/latest?platform=windows&redirect=1
   app.get("/downloads/latest", async (request, reply) => {
-    const { platform = "windows" } = request.query as { platform?: string };
+    const { platform = "windows", redirect } = request.query as {
+      platform?: string;
+      redirect?: string | boolean;
+    };
 
     const [version] = await db
       .select()
@@ -44,12 +48,18 @@ export async function publicDownloadsRoutes(app: FastifyInstance) {
       { expiresIn: 900 }
     );
 
-    return ok({
+    const payload = {
       version: version.version,
       platform: version.platform,
       changelog: version.changelog,
       downloadUrl: signedUrl,
       accessLevel: version.accessLevel,
-    });
+    };
+
+    if (redirect === "1" || redirect === "true" || redirect === true) {
+      return reply.redirect(302, signedUrl);
+    }
+
+    return ok(payload);
   });
 }
