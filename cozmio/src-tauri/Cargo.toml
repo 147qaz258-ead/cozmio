@@ -53,6 +53,15 @@ cozmio_model = { path = "../cozmio_model" }
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
+# Legacy v0 popup loop (main_loop -> model_client /api/generate ->
+# autonomy budget gate -> popup_tool -> decision_queue). Off by default.
+# This loop competes with the recall_agent /api/chat path for the single
+# local ollama instance, causing GGML_ASSERT OOM crashes on a single 6GB
+# GPU. Keep code in tree (per b-class-disposition-final-report Step 2
+# pending) but do not spawn the loop unless this feature is on.
+# To re-enable: cargo run --features legacy_popup_loop
+legacy_popup_loop = []
+
 # Headless eval CLI — runs the recall agent without the Tauri desktop app.
 # Build with: cargo build --bin cozmio-eval
 # Run with:   cargo run --bin cozmio-eval -- ask "<question>"

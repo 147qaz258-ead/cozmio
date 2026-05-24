@@ -580,24 +580,42 @@ mod cozmio {
                     std::mem::forget(handle);
                 });
 
-                // Load config and start main loop
-                let config = Config::load().unwrap_or_default();
-                let logger = ActionLogger::new();
+                // Load config and start main loop.
+                //
+                // Gated behind `legacy_popup_loop` feature: the v0 main_loop runs the
+                // "1Hz screenshot -> model_client /api/generate -> popup dispatch"
+                // flow which competes with recall_agent /api/chat for the single
+                // local ollama instance and causes GGML_ASSERT OOM on a single
+                // 6GB GPU. fact_stream + screen_memory + window_monitor (the
+                // pure information-acquisition layer) keep running independently
+                // because they are spawned elsewhere.
+                #[cfg(feature = "legacy_popup_loop")]
+                {
+                    let config = Config::load().unwrap_or_default();
+                    let logger = ActionLogger::new();
 
-                log::info!(
-                    "Main loop starting with poll_interval={}s, model={}",
-                    config.poll_interval_secs,
-                    config.model_name
-                );
+                    log::info!(
+                        "Main loop starting with poll_interval={}s, model={}",
+                        config.poll_interval_secs,
+                        config.model_name
+                    );
 
-                // Spawn main loop in background thread
-                let app_handle = app.handle().clone();
-                let loop_handle = std::thread::spawn(move || {
-                    main_loop::start_main_loop(app_handle, config, logger);
-                });
-                // Thread handle is dropped immediately - we don't join
-                // Panic catching is done INSIDE start_main_loop via catch_unwind
-                log::info!("[MAIN] Main loop thread spawned successfully");
+                    // Spawn main loop in background thread
+                    let app_handle = app.handle().clone();
+                    let _loop_handle = std::thread::spawn(move || {
+                        main_loop::start_main_loop(app_handle, config, logger);
+                    });
+                    // Thread handle is dropped immediately - we don't join
+                    // Panic catching is done INSIDE start_main_loop via catch_unwind
+                    log::info!("[MAIN] Main loop thread spawned (legacy_popup_loop)");
+                }
+                #[cfg(not(feature = "legacy_popup_loop"))]
+                {
+                    log::info!(
+                        "[MAIN] Legacy popup main_loop disabled (feature legacy_popup_loop off). \
+                         fact_stream / screen_memory / recall_agent run independently."
+                    );
+                }
 
                 Ok(())
             })

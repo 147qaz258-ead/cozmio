@@ -46,19 +46,11 @@ function icon(name) {
 export function mount(el) {
     // Build the main app HTML structure
     el.innerHTML = `
-        <!-- Title Bar -->
-        <div class="title-bar">
-            <div class="title-bar-drag">
-                <span class="header-state-dot" id="header-state-dot"></span>
-                <span class="header-state-label" id="header-state-label">空闲</span>
-                <span class="app-title">Cozmio</span>
-            </div>
-            <div class="window-controls">
-                <button class="window-btn minimize" id="minimize-btn" title="最小化">${icon('minimize')}</button>
-                <button class="window-btn maximize" id="maximize-btn" title="最大化">${icon('maximize')}</button>
-                <button class="window-btn close" id="close-btn" title="关闭">${icon('close')}</button>
-            </div>
-        </div>
+        <!-- Title Bar removed: OS native decorations already supply
+             the title + minimize/maximize/close. The previous custom
+             .title-bar duplicated the OS bar and showed a stray gray
+             strip below the OS title. Status dot/label moved to the
+             floating MiniDot + sidebar StatusPanel which still exist. -->
 
         <!-- Main Container -->
         <div class="main-container">
@@ -128,14 +120,14 @@ async function initApp(el) {
     // 3. Bind sidebar navigation events
     bindSidebarEvents(el, panelContainer);
 
-    // 4. Bind window control events
-    bindWindowControls(el);
+    // 4. Window controls / header dot init removed along with the
+    //    custom in-app title bar. The OS title bar provides
+    //    minimize/maximize/close, and the floating MiniDot already
+    //    surfaces presence/state. bindWindowControls() and
+    //    initHeaderDotState() remain in this file but are unused.
 
     // 5. Set up state update listener
     await initStateUpdateListener(statusPanel);
-
-    // 6. Set up header dot state sync
-    await initHeaderDotState();
 
     // 7. Load initial state
     await fetchAndApplyRunningState(statusPanel);
