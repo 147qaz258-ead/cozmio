@@ -157,11 +157,28 @@ body {
 
 .sidebar-brand {
     padding: 20px 16px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     font-size: 15px;
     font-weight: 600;
     color: #24211d;
     letter-spacing: 0;
     border-bottom: 1px solid #ded8ce;
+}
+
+.sidebar-brand-mark {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+}
+
+.sidebar-brand-mark svg {
+    display: block;
+}
+
+.sidebar-brand-text {
+    min-width: 0;
 }
 
 .sidebar-nav {
@@ -784,6 +801,141 @@ body {
     margin-bottom: 6px;
 }
 
+.settings-hero {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+    margin-bottom: 18px;
+    padding: 16px 18px;
+    border: 1px solid #dcd3c3;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #fffdf8 0%, #f8f2e7 100%);
+    box-shadow: 0 6px 18px rgba(90, 80, 64, 0.06);
+}
+
+.settings-brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.settings-brand-mark svg {
+    display: block;
+}
+
+.settings-brand-mark-large {
+    width: 88px;
+    height: 88px;
+}
+
+.settings-hero-copy {
+    min-width: 0;
+}
+
+.settings-hero-title {
+    margin-top: 4px;
+    color: #1f1f1f;
+    font-size: 26px;
+    font-weight: 750;
+    letter-spacing: 0.1px;
+}
+
+.settings-hero-subtitle {
+    margin-top: 6px;
+    color: #6f624f;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.settings-hero-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.settings-hero-meta span {
+    padding: 4px 8px;
+    border: 1px solid #e0d7c8;
+    border-radius: 999px;
+    background: #fffef9;
+    color: #6f624f;
+    font-size: 11px;
+}
+
+.settings-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.settings-summary-card {
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid #e4dbc9;
+    border-radius: 8px;
+    background: #fffef9;
+}
+
+.settings-summary-value {
+    margin-top: 4px;
+    color: #4a3a25;
+    font-size: 15px;
+    font-weight: 700;
+    word-break: break-word;
+}
+
+.settings-inline-actions {
+    justify-content: flex-start;
+    margin-top: 14px;
+}
+
+.update-status-banner {
+    padding: 12px 14px;
+    border: 1px solid #dfd6c5;
+    border-radius: 8px;
+    background: #fffdf8;
+}
+
+.update-status-title {
+    color: #8a7a65;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 6px;
+    font-weight: 700;
+}
+
+.update-status-text {
+    color: #4a3a25;
+    font-size: 14px;
+    font-weight: 650;
+    margin-bottom: 4px;
+}
+
+.appearance-preview {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 16px;
+    align-items: center;
+    padding: 14px 16px;
+    border: 1px solid #e4dbc9;
+    border-radius: 8px;
+    background: #fffdf8;
+}
+
+.appearance-icon-frame {
+    width: 88px;
+    height: 88px;
+}
+
+.appearance-icon-frame svg {
+    display: block;
+}
+
 .settings-actions {
     max-width: 932px;
 }
@@ -802,6 +954,21 @@ body {
 
     .settings-category-tab {
         width: auto;
+    }
+
+    .settings-hero,
+    .appearance-preview {
+        grid-template-columns: 1fr;
+    }
+
+    .settings-summary-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .settings-brand-mark-large,
+    .appearance-icon-frame {
+        width: 72px;
+        height: 72px;
     }
 }
 
@@ -1971,6 +2138,19 @@ body {
     opacity: 0.5;
 }
 
+.chat-progress-turn {
+    border-left: 2px solid #d8c8a8;
+}
+
+.chat-progress-complete {
+    opacity: 1;
+}
+
+.chat-progress-failed {
+    opacity: 1;
+    border-left-color: #f3b8b3;
+}
+
 .chat-input-area {
     display: flex;
     gap: 8px;
@@ -2137,4 +2317,51 @@ body {
 .proposal-feedback-error {
     background: #fce4ec;
     color: #c62828;
+}
+
+/* ── Recall Agent Progress Events ── */
+
+.chat-progress-status {
+    font-size: 12px;
+    color: #888;
+    margin-bottom: 4px;
+}
+
+.chat-progress-stream {
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.chat-progress-line {
+    margin: 2px 0;
+    line-height: 1.45;
+}
+
+.chat-progress-model {
+    color: #4a7a3a;
+}
+
+.chat-progress-tool {
+    color: #6a5a3a;
+    font-family: monospace;
+}
+
+.chat-progress-tool-result {
+    color: #6a5a3a;
+    font-family: monospace;
+}
+
+.chat-progress-error {
+    color: #b04a3a;
+}
+
+.chat-progress-abstain {
+    color: #b08a3a;
+}
+
+.chat-progress-chunk {
+    font-family: monospace;
+    color: #555;
 }

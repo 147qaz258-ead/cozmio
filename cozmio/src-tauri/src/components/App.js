@@ -23,6 +23,7 @@ import { createMemoryInspector, loadMemoryInspector } from './MemoryInspector.js
 import { createSessions, loadSessions } from './Sessions/index.js';
 import { createChat } from './Chat.js';
 import { buildExecutionPresence, presenceStatusLabel } from './PresenceModel.js';
+import { brandMarkSvg } from './BrandMark.js';
 
 function icon(name) {
     const icons = {
@@ -63,7 +64,10 @@ export function mount(el) {
         <div class="main-container">
             <!-- Sidebar -->
             <nav class="sidebar" id="sidebar">
-                <div class="sidebar-brand">Cozmio</div>
+                <div class="sidebar-brand">
+                    <span class="sidebar-brand-mark">${brandMarkSvg(28)}</span>
+                    <span class="sidebar-brand-text">Cozmio</span>
+                </div>
                 <ul class="sidebar-nav">
                     <li class="nav-item active" data-panel="status">
                         <span class="nav-icon">${icon('workstation')}</span>

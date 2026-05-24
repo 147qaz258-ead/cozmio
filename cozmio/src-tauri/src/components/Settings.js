@@ -3,6 +3,10 @@
  */
 
 const { invoke } = window.__TAURI__.core;
+const tauriEvent = window.__TAURI__ && window.__TAURI__.event;
+const listen = tauriEvent && tauriEvent.listen ? tauriEvent.listen : async () => () => {};
+
+import { brandMarkSvg } from './BrandMark.js';
 
 /**
  * Create the settings panel element
@@ -29,9 +33,32 @@ export function createSettings() {
             <div class="settings-category-content">
                 <div class="config-section settings-section active" data-settings-section="general" role="tabpanel">
                     <div class="section-title">常规</div>
-                    <div class="settings-section-copy">
-                        <div class="settings-section-heading">桌面产品壳</div>
-                        <div class="section-subtitle">配置 Cozmio 的模型、观察、执行、记忆、更新与外观入口。更改后点击保存生效。</div>
+                    <div class="settings-hero">
+                        <div class="settings-brand-mark settings-brand-mark-large">
+                            ${brandMarkSvg(88)}
+                        </div>
+                        <div class="settings-hero-copy">
+                            <div class="section-label">桌面应用标识</div>
+                            <div class="settings-hero-title">Cozmio</div>
+                            <div class="settings-hero-subtitle">主动智能体桌面端 · 观察 / 记忆 / 执行 / 分发</div>
+                            <div class="settings-hero-meta">
+                                <span>图标预览</span>
+                                <span>设置页品牌区</span>
+                                <span id="app-version-chip">v-</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="settings-summary-grid">
+                        <div class="settings-summary-card">
+                            <div class="section-title">更新状态</div>
+                            <div class="settings-summary-value" id="settings-update-state">正在读取...</div>
+                            <div class="section-subtitle" id="settings-update-state-detail">等待更新状态同步。</div>
+                        </div>
+                        <div class="settings-summary-card">
+                            <div class="section-title">更新通道</div>
+                            <div class="settings-summary-value" id="settings-update-channel-summary">stable</div>
+                            <div class="section-subtitle">分发与检查会使用这个通道。</div>
+                        </div>
                     </div>
                 </div>
 
@@ -106,17 +133,81 @@ export function createSettings() {
 
                 <div class="config-section settings-section" data-settings-section="memory" role="tabpanel" hidden>
                     <div class="section-title">记忆</div>
-                    <div class="empty-state">记忆飞轮设置沿用当前配置，详细管理在记忆页进行。</div>
+                    <div class="settings-section-copy">
+                        <div class="settings-section-heading">记忆飞轮摘要</div>
+                        <div class="section-subtitle">这里展示记忆相关的当前开关，详细管理仍在记忆页。</div>
+                    </div>
+                    <div class="settings-summary-grid">
+                        <div class="settings-summary-card">
+                            <div class="section-title">飞轮状态</div>
+                            <div class="settings-summary-value" id="memory-flywheel-status">-</div>
+                            <div class="section-subtitle">长期记忆整理是否启用。</div>
+                        </div>
+                        <div class="settings-summary-card">
+                            <div class="section-title">维护模式</div>
+                            <div class="settings-summary-value" id="memory-maintenance-mode">-</div>
+                            <div class="section-subtitle">本地 / 云端 / 执行器。</div>
+                        </div>
+                        <div class="settings-summary-card">
+                            <div class="section-title">Screenpipe</div>
+                            <div class="settings-summary-value" id="screenpipe-status">-</div>
+                            <div class="section-subtitle">可选事实源接入状态。</div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="config-section settings-section" data-settings-section="update" role="tabpanel" hidden>
                     <div class="section-title">更新</div>
-                    <div class="empty-state">更新通道由配置文件保存，检查与重启在工作台处理。</div>
+                    <div class="settings-section-copy">
+                        <div class="settings-section-heading">分发与升级</div>
+                        <div class="section-subtitle">检查更新会联系分发服务，安装后进入待重启状态。</div>
+                    </div>
+                    <div class="settings-summary-grid">
+                        <div class="settings-summary-card">
+                            <div class="section-title">当前版本</div>
+                            <div class="settings-summary-value" id="app-version-value">v-</div>
+                            <div class="section-subtitle">来自应用内置版本号。</div>
+                        </div>
+                        <div class="settings-summary-card">
+                            <div class="section-title">最近检查</div>
+                            <div class="settings-summary-value" id="update-last-check">未检查</div>
+                            <div class="section-subtitle">记录在本地配置里。</div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="update-channel">更新通道</label>
+                        <select id="update-channel" class="form-input">
+                            <option value="stable">稳定版</option>
+                            <option value="beta">测试版</option>
+                        </select>
+                    </div>
+                    <div class="update-status-banner" id="update-status-banner">
+                        <div class="update-status-title">更新状态</div>
+                        <div class="update-status-text" id="update-status-text">正在读取更新状态...</div>
+                        <div class="section-subtitle" id="update-status-detail">-</div>
+                    </div>
+                    <div class="btn-group settings-inline-actions">
+                        <button class="btn btn-primary" id="check-update-btn" type="button">检查更新</button>
+                        <button class="btn btn-secondary" id="restart-update-btn" type="button">重启安装</button>
+                        <button class="btn btn-secondary" id="dismiss-update-btn" type="button">稍后</button>
+                    </div>
                 </div>
 
                 <div class="config-section settings-section" data-settings-section="appearance" role="tabpanel" hidden>
                     <div class="section-title">外观</div>
-                    <div class="empty-state">当前使用系统字体与工作站视觉语言。</div>
+                    <div class="settings-section-copy">
+                        <div class="settings-section-heading">外观预览</div>
+                        <div class="section-subtitle">这里把 logo、标题栏和桌面感统一起来，避免“像小孩子画的”。</div>
+                    </div>
+                    <div class="appearance-preview">
+                        <div class="appearance-icon-frame">
+                            ${brandMarkSvg(72)}
+                        </div>
+                        <div class="appearance-copy">
+                            <div class="settings-summary-value">克制、干净、偏系统感</div>
+                            <div class="section-subtitle">适合任务栏、设置页和安装包图标。</div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -145,9 +236,65 @@ export function createSettings() {
         discoverModels(panel);
     });
 
+    const checkUpdateBtn = panel.querySelector('#check-update-btn');
+    if (checkUpdateBtn) {
+        checkUpdateBtn.addEventListener('click', async () => {
+            checkUpdateBtn.disabled = true;
+            const statusText = panel.querySelector('#update-status-text');
+            const statusDetail = panel.querySelector('#update-status-detail');
+            if (statusText) statusText.textContent = '正在检查更新...';
+            if (statusDetail) statusDetail.textContent = '正在联系分发服务。';
+            try {
+                const hasUpdate = await invoke('check_for_updates');
+                if (hasUpdate) {
+                    if (statusText) statusText.textContent = '已触发更新安装流程';
+                    if (statusDetail) statusDetail.textContent = '安装完成后会进入待重启状态。';
+                } else {
+                    if (statusText) statusText.textContent = '当前已是最新版本';
+                    if (statusDetail) statusDetail.textContent = '未发现可安装更新。';
+                }
+                await loadSettings(panel);
+            } catch (err) {
+                if (statusText) statusText.textContent = '更新检查失败';
+                if (statusDetail) statusDetail.textContent = String(err);
+            } finally {
+                checkUpdateBtn.disabled = false;
+            }
+        });
+    }
+
+    const restartUpdateBtn = panel.querySelector('#restart-update-btn');
+    if (restartUpdateBtn) {
+        restartUpdateBtn.addEventListener('click', async () => {
+            try {
+                await invoke('restart_application');
+            } catch (err) {
+                alert('重启失败：' + err);
+            }
+        });
+    }
+
+    const dismissUpdateBtn = panel.querySelector('#dismiss-update-btn');
+    if (dismissUpdateBtn) {
+        dismissUpdateBtn.addEventListener('click', async () => {
+            try {
+                await invoke('dismiss_update_reminder');
+                await loadSettings(panel);
+            } catch (err) {
+                alert('关闭提醒失败：' + err);
+            }
+        });
+    }
+
     panel.querySelectorAll('[data-settings-tab]').forEach(tab => {
         tab.addEventListener('click', () => {
             switchSettingsSection(panel, tab.dataset.settingsTab);
+        });
+    });
+
+    listen('update-ready', () => {
+        loadSettings(panel).catch((err) => {
+            console.error('Failed to refresh settings after update-ready:', err);
         });
     });
 
@@ -211,6 +358,8 @@ async function discoverModels(panel) {
 export async function loadSettings(panel, reset = false) {
     try {
         let config;
+        let updateState = null;
+        let appVersion = null;
 
         if (reset) {
             // Load default configuration
@@ -233,6 +382,15 @@ export async function loadSettings(panel, reset = false) {
         } else {
             // Load from config file
             config = await invoke('get_config');
+        }
+
+        try {
+            [updateState, appVersion] = await Promise.all([
+                invoke('get_update_state'),
+                invoke('get_app_version')
+            ]);
+        } catch (err) {
+            console.warn('Failed to load update metadata:', err);
         }
 
         // Populate form fields
@@ -266,6 +424,10 @@ export async function loadSettings(panel, reset = false) {
         const autonomyModeSelect = panel.querySelector('#autonomy-mode');
         if (autonomyModeSelect) autonomyModeSelect.value = config.autonomy_mode || 'confirm_dispatch';
         if (executeDelayInput) executeDelayInput.value = config.execute_delay_secs || 1;
+        const updateChannelSelect = panel.querySelector('#update-channel');
+        if (updateChannelSelect) updateChannelSelect.value = config.update_channel || 'stable';
+
+        refreshSettingsSummary(panel, config, updateState, appVersion);
 
     } catch (err) {
         console.error('Failed to load settings:', err);
@@ -295,7 +457,7 @@ async function saveSettings(panel) {
             memory_maintenance_mode: currentConfig.memory_maintenance_mode || 'local',
             consolidation_model_name: currentConfig.consolidation_model_name || null,
             last_check_at: currentConfig.last_check_at || null,
-            update_channel: currentConfig.update_channel || 'stable'
+            update_channel: panel.querySelector('#update-channel')?.value || currentConfig.update_channel || 'stable'
         };
 
         await invoke('save_config', { config });
@@ -304,4 +466,81 @@ async function saveSettings(panel) {
         console.error('Failed to save settings:', err);
         alert('设置保存失败：' + err);
     }
+}
+
+function refreshSettingsSummary(panel, config, updateState, appVersion) {
+    const versionText = appVersion ? `v${appVersion}` : 'v-';
+    const appVersionChip = panel.querySelector('#app-version-chip');
+    const appVersionValue = panel.querySelector('#app-version-value');
+    const updateStateText = panel.querySelector('#settings-update-state');
+    const updateStateDetail = panel.querySelector('#settings-update-state-detail');
+    const updateChannelSummary = panel.querySelector('#settings-update-channel-summary');
+    const updateStatusText = panel.querySelector('#update-status-text');
+    const updateStatusDetail = panel.querySelector('#update-status-detail');
+    const updateLastCheck = panel.querySelector('#update-last-check');
+    const memoryFlywheelStatus = panel.querySelector('#memory-flywheel-status');
+    const memoryMaintenanceMode = panel.querySelector('#memory-maintenance-mode');
+    const screenpipeStatus = panel.querySelector('#screenpipe-status');
+
+    if (appVersionChip) appVersionChip.textContent = versionText;
+    if (appVersionValue) appVersionValue.textContent = versionText;
+    if (updateChannelSummary) updateChannelSummary.textContent = config.update_channel || 'stable';
+    if (updateLastCheck) updateLastCheck.textContent = config.last_check_at || '未检查';
+
+    const updateInfo = describeUpdateState(updateState);
+    if (updateStateText) updateStateText.textContent = updateInfo.title;
+    if (updateStateDetail) updateStateDetail.textContent = updateInfo.detail;
+    if (updateStatusText) updateStatusText.textContent = updateInfo.title;
+    if (updateStatusDetail) updateStatusDetail.textContent = updateInfo.detail;
+
+    if (memoryFlywheelStatus) {
+        memoryFlywheelStatus.textContent = config.memory_flywheel_enabled === false ? '已关闭' : '已开启';
+    }
+    if (memoryMaintenanceMode) {
+        memoryMaintenanceMode.textContent = config.memory_maintenance_mode || 'local';
+    }
+    if (screenpipeStatus) {
+        screenpipeStatus.textContent = config.screenpipe_enabled === false ? '已关闭' : '已开启';
+    }
+}
+
+function describeUpdateState(updateState) {
+    if (!updateState || updateState === 'None') {
+        return {
+            title: '当前没有待处理更新',
+            detail: '可以手动检查是否有新版本。'
+        };
+    }
+
+    if (typeof updateState === 'string') {
+        if (updateState === 'ReadyToRestart') {
+            return {
+                title: '已准备重启',
+                detail: '更新包已就绪，重启即可完成。'
+            };
+        }
+        return {
+            title: '更新状态未知',
+            detail: updateState
+        };
+    }
+
+    if (updateState.Pending) {
+        return {
+            title: `已安装 ${updateState.Pending.version}`,
+            detail: '等待重启后完成切换。'
+        };
+    }
+
+    if (updateState.ReadyToRestart) {
+        return {
+            title: '已准备重启',
+            detail: '更新包已就绪，重启即可完成。'
+        };
+    }
+
+    return {
+        title: '更新状态未知',
+        detail: '读取到了未识别的更新状态。'
+    };
 }
