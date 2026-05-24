@@ -1,0 +1,8 @@
+[
+    { "case_id": "time_anchor_001", "question": "现在屏幕上是什么内容" },
+    { "case_id": "time_anchor_002", "question": "我刚才看了什么" },
+    { "case_id": "time_anchor_003", "question": "今天我都打开了哪些应用" },
+    { "case_id": "tool_recovery_001", "question": "找一下我昨天看到的代码报错" },
+    { "case_id": "tool_recovery_002", "question": "我之前打开的那个文件叫什么名字" },
+    { "case_id": "out_of_range_001", "question": "我去年这个时候在看什么" }
+]

@@ -1,0 +1,4 @@
+{"event":"SessionStart","ts_ms":1779605913959,"session_id":"01KSCCEFY1PP6BKJENV1Z318X5","model":"qwen3-vl:4b","provider":"ollama","cozmio_version":"0.1.0"}
+{"event":"UserMessage","ts_ms":1779605913967,"text":"我今天打开了哪些应用"}
+{"event":"Error","ts_ms":1779606153991,"layer":"model","message":"ollama chat request failed: error sending request for url (http://localhost:11434/api/chat)"}
+{"event":"SessionEnd","ts_ms":1779606154002,"end_reason":"eval_complete"}

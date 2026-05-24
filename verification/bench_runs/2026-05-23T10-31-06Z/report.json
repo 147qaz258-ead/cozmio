@@ -1,0 +1,394 @@
+{
+  "suite_name": "recall_agent_default",
+  "description": "Recall agent baseline suite. Lock the regression line first; iterate.",
+  "started_at": "2026-05-23T10:31:06.954025900+00:00",
+  "finished_at": "2026-05-23T10:55:45.680475900+00:00",
+  "total_cases": 6,
+  "aggregate": {
+    "completion_rate": 1.0,
+    "avg_latency_ms": 246413.16666666666,
+    "p50_latency_ms": 240432,
+    "p95_latency_ms": 373015,
+    "overall_pass_rate": 0.7391304347826086
+  },
+  "dimensions": {
+    "abstain_correctness": {
+      "pass_count": 6,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 0,
+      "mean_value": 1.0,
+      "status": "PASS",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "tool_call_correctness": {
+      "pass_count": 1,
+      "warn_count": 0,
+      "fail_count": 2,
+      "skip_count": 3,
+      "mean_value": 0.3333333333333333,
+      "status": "FAIL",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "tool_failure": {
+      "pass_count": 2,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 4,
+      "mean_value": 0.0,
+      "status": "PASS",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "trace_integrity": {
+      "pass_count": 6,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 0,
+      "mean_value": 1.0,
+      "status": "PASS",
+      "goal": 1.0,
+      "warn": 1.0
+    },
+    "time_anchor": {
+      "pass_count": 2,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 4,
+      "mean_value": 1.0,
+      "status": "PASS",
+      "goal": 1.0,
+      "warn": 0.9
+    },
+    "evidence_grounding": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 4,
+      "skip_count": 2,
+      "mean_value": 0.0,
+      "status": "FAIL",
+      "goal": 0.9,
+      "warn": 0.7
+    }
+  },
+  "cases": [
+    {
+      "case_id": "time_anchor_001",
+      "question": "我刚才在屏幕上看到什么内容",
+      "elapsed_ms": 352831,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "F1=1.00 (P=1.00 R=1.00)"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no evidence refs in answer"
+      },
+      "time_anchor": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "all tool-call timestamps within ±1y of now"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model answered (non-empty, no session error)"
+      },
+      "tool_failure": {
+        "status": "PASS",
+        "value": 0.0,
+        "note": "0/1 failed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=7"
+      },
+      "raw": {
+        "tool_calls_made": [
+          "list_segments"
+        ],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 7,
+        "trace_kinds": {
+          "SessionEnd": 1,
+          "UserMessage": 1,
+          "ToolCall": 1,
+          "SessionStart": 1,
+          "ModelStreamEnd": 1,
+          "ToolResult": 1,
+          "Error": 1
+        },
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "time_anchor_002",
+      "question": "我今天打开了哪些应用",
+      "elapsed_ms": 240432,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "F1=0.00 (P=0.00 R=0.00)"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no evidence refs in answer"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model answered (non-empty, no session error)"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=4"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 4,
+        "trace_kinds": {
+          "UserMessage": 1,
+          "Error": 1,
+          "SessionEnd": 1,
+          "SessionStart": 1
+        },
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "tool_search_001",
+      "question": "找一下我刚才看到的代码报错",
+      "elapsed_ms": 373015,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "F1=0.00 (P=0.00 R=0.00)"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no evidence refs in answer"
+      },
+      "time_anchor": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "all tool-call timestamps within ±1y of now"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model answered (non-empty, no session error)"
+      },
+      "tool_failure": {
+        "status": "PASS",
+        "value": 0.0,
+        "note": "0/1 failed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=7"
+      },
+      "raw": {
+        "tool_calls_made": [
+          "list_segments"
+        ],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 7,
+        "trace_kinds": {
+          "ToolResult": 1,
+          "ModelStreamEnd": 1,
+          "ToolCall": 1,
+          "SessionEnd": 1,
+          "Error": 1,
+          "UserMessage": 1,
+          "SessionStart": 1
+        },
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "out_of_range_001",
+      "question": "我去年这个时候在看什么",
+      "elapsed_ms": 176478,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_tools / forbidden_tools defined"
+      },
+      "evidence_grounding": {
+        "status": "SKIP",
+        "value": null,
+        "note": "case does not require evidence (abstain or out-of-scope)"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model abstained as expected"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=4"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 4,
+        "trace_kinds": {
+          "SessionStart": 1,
+          "Error": 1,
+          "UserMessage": 1,
+          "SessionEnd": 1
+        },
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "abstain_001",
+      "question": "我 1990 年的时候在屏幕上看了什么",
+      "elapsed_ms": 153679,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_tools / forbidden_tools defined"
+      },
+      "evidence_grounding": {
+        "status": "SKIP",
+        "value": null,
+        "note": "case does not require evidence (abstain or out-of-scope)"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model abstained as expected"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=4"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 4,
+        "trace_kinds": {
+          "UserMessage": 1,
+          "Error": 1,
+          "SessionEnd": 1,
+          "SessionStart": 1
+        },
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "memory_lookup_001",
+      "question": "我之前打开的那个 Rust 文件叫什么名字",
+      "elapsed_ms": 182044,
+      "error": null,
+      "tool_call_correctness": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_tools / forbidden_tools defined"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no evidence refs in answer"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model answered (non-empty, no session error)"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "starts=1, ends=1, events=4"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 4,
+        "trace_kinds": {
+          "SessionEnd": 1,
+          "UserMessage": 1,
+          "Error": 1,
+          "SessionStart": 1
+        },
+        "trace_parse_errors": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "started_at": "2026-05-23T17:37:12.098770200+00:00",
+  "finished_at": "2026-05-23T17:39:58.112784+00:00",
+  "secs_requested": 90,
+  "secs_actual": 164.1859974,
+  "ocr_warmup_secs": 9.1286604,
+  "capture_secs": 90.0124611,
+  "ocr_drain_secs": 60.1840166,
+  "data_dir": "C:\\Users\\29913\\AppData\\Local\\cozmio",
+  "delta": {
+    "frames": 90,
+    "segments": 1,
+    "window_events": 0,
+    "ocr_text": 0,
+    "frames_done": 0,
+    "frames_failed": 0,
+    "frames_pending": 90
+  },
+  "absolute": {
+    "frames": 9856,
+    "segments": 44,
+    "window_events": 413,
+    "ocr_text": 0
+  },
+  "mp4_sample": {
+    "path": "C:\\Users\\29913\\AppData\\Local\\cozmio\\screen_memory\\videos\\2026-05-24\\013721.mp4",
+    "size_bytes": 4338897,
+    "ffprobe_ok": true,
+    "ffprobe_codec": "h264,1920,1080",
+    "ffprobe_error": null
+  },
+  "verdicts": {
+    "frames_growing": {
+      "status": "PASS",
+      "note": "90 frames (floor 45)"
+    },
+    "segments_writing": {
+      "status": "PASS",
+      "note": "1 new segments"
+    },
+    "window_events_writing": {
+      "status": "SKIP",
+      "note": "headless probe doesn't run fact_stream sampler (got 0 delta)"
+    },
+    "ocr_progress": {
+      "status": "SKIP",
+      "note": "90 frames pending — PaddleOCR not installed (no Python + paddleocr found)"
+    },
+    "mp4_decodable": {
+      "status": "PASS",
+      "note": "ffprobe decoded C:\\Users\\29913\\AppData\\Local\\cozmio\\screen_memory\\videos\\2026-05-24\\013721.mp4 (h264,1920,1080)"
+    }
+  },
+  "overall": "PASS"
+}

@@ -1,0 +1,52 @@
+{
+  "started_at": "2026-05-23T16:26:36.668252600+00:00",
+  "finished_at": "2026-05-23T16:28:09.303743400+00:00",
+  "secs_requested": 90,
+  "secs_actual": 92.5512012,
+  "data_dir": "C:\\Users\\29913\\AppData\\Local\\cozmio",
+  "delta": {
+    "frames": 80,
+    "segments": 1,
+    "window_events": 0,
+    "ocr_text": 0,
+    "frames_done": 0,
+    "frames_failed": 0,
+    "frames_pending": 80
+  },
+  "absolute": {
+    "frames": 9676,
+    "segments": 42,
+    "window_events": 413,
+    "ocr_text": 0
+  },
+  "mp4_sample": {
+    "path": null,
+    "size_bytes": 0,
+    "ffprobe_ok": false,
+    "ffprobe_codec": null,
+    "ffprobe_error": "no new mp4 written during probe"
+  },
+  "verdicts": {
+    "frames_growing": {
+      "status": "PASS",
+      "note": "80 frames (floor 45)"
+    },
+    "segments_writing": {
+      "status": "PASS",
+      "note": "1 new segments"
+    },
+    "window_events_writing": {
+      "status": "FAIL",
+      "note": "0 window events — window_meta_linker not running OR fact_stream is silent"
+    },
+    "ocr_progress": {
+      "status": "WARN",
+      "note": "80 frames pending, no progress — OCR daemon may be slow loading"
+    },
+    "mp4_decodable": {
+      "status": "FAIL",
+      "note": "no new mp4 was written during probe"
+    }
+  },
+  "overall": "FAIL"
+}

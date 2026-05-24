@@ -1,0 +1,4 @@
+{"event":"SessionStart","ts_ms":1779616153090,"session_id":"01KSCP6Z5174XR06PF9TT58T0T","model":"qwen3-vl:4b","provider":"ollama","cozmio_version":"0.1.0"}
+{"event":"UserMessage","ts_ms":1779616153098,"text":"我 1990 年的时候在屏幕上看了什么"}
+{"event":"Error","ts_ms":1779616281135,"layer":"model","message":"ollama /api/chat error 500 Internal Server Error: {\"error\":\"invalid character '+' after object key:value pair\"}"}
+{"event":"SessionEnd","ts_ms":1779616281144,"end_reason":"eval_complete"}

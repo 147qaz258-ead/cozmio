@@ -1,0 +1,4 @@
+{"event":"SessionStart","ts_ms":1779615912597,"session_id":"01KSCNZM76ZTRYG4GARGP90B3Z","model":"qwen3-vl:4b","provider":"ollama","cozmio_version":"0.1.0"}
+{"event":"UserMessage","ts_ms":1779615912608,"text":"我去年这个时候在看什么"}
+{"event":"Error","ts_ms":1779616152702,"layer":"model","message":"ollama chat request failed: error sending request for url (http://localhost:11434/api/chat)"}
+{"event":"SessionEnd","ts_ms":1779616152715,"end_reason":"eval_complete"}

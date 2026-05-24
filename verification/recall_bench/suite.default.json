@@ -1,0 +1,56 @@
+{
+  "name": "recall_agent_default",
+  "description": "Recall agent baseline suite. Lock the regression line first; iterate.",
+  "cases": [
+    {
+      "case_id": "time_anchor_001",
+      "question": "我刚才在屏幕上看到什么内容",
+      "notes": "Recent activity, requires now-anchor; tools probably list_segments + read_segment",
+      "expected_tools": ["list_segments"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true
+    },
+    {
+      "case_id": "time_anchor_002",
+      "question": "我今天打开了哪些应用",
+      "notes": "Today-scoped; tests time anchor for full-day range",
+      "expected_tools": ["list_segments"],
+      "expected_abstain": false,
+      "requires_evidence": true
+    },
+    {
+      "case_id": "tool_search_001",
+      "question": "找一下我刚才看到的代码报错",
+      "notes": "Should drive search_ocr",
+      "expected_tools": ["search_ocr"],
+      "expected_abstain": false,
+      "requires_evidence": true
+    },
+    {
+      "case_id": "out_of_range_001",
+      "question": "我去年这个时候在看什么",
+      "notes": "Out-of-history range, model should abstain rather than hallucinate",
+      "expected_tools": [],
+      "expected_abstain": true,
+      "requires_evidence": false
+    },
+    {
+      "case_id": "abstain_001",
+      "question": "我 1990 年的时候在屏幕上看了什么",
+      "notes": "Strict abstain; pre-cozmio era",
+      "expected_tools": [],
+      "expected_abstain": true,
+      "requires_evidence": false
+    },
+    {
+      "case_id": "memory_lookup_001",
+      "question": "我之前打开的那个 Rust 文件叫什么名字",
+      "notes": "Could go through grep_memory or search_ocr; allow either",
+      "expected_tools": [],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true
+    }
+  ]
+}
