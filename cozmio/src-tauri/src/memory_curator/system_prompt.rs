@@ -21,8 +21,14 @@ mod tests {
     #[test]
     fn placeholder_replaced() {
         let s = render();
-        assert!(!s.contains("{{MAX_STEPS}}"), "{{MAX_STEPS}} must be replaced");
-        assert!(s.contains(&CURATOR_MAX_STEPS.to_string()), "value must appear");
+        assert!(
+            !s.contains("{{MAX_STEPS}}"),
+            "{{MAX_STEPS}} must be replaced"
+        );
+        assert!(
+            s.contains(&CURATOR_MAX_STEPS.to_string()),
+            "value must appear"
+        );
     }
 
     #[test]
@@ -33,8 +39,14 @@ mod tests {
         let bad_open = '\u{201C}'; // U+201C LEFT DOUBLE QUOTATION MARK
         let bad_close = '\u{201D}'; // U+201D RIGHT DOUBLE QUOTATION MARK
         for c in TEMPLATE.chars() {
-            assert_ne!(c, bad_open, "TEMPLATE must not contain U+201C (smart open quote)");
-            assert_ne!(c, bad_close, "TEMPLATE must not contain U+201D (smart close quote)");
+            assert_ne!(
+                c, bad_open,
+                "TEMPLATE must not contain U+201C (smart open quote)"
+            );
+            assert_ne!(
+                c, bad_close,
+                "TEMPLATE must not contain U+201D (smart close quote)"
+            );
         }
     }
 
@@ -52,7 +64,12 @@ mod tests {
     #[test]
     fn template_lists_5_tools() {
         // The Curator prompt references each of the 5 tools by name.
-        for tool in &["write_memory", "supersede_memory", "read_memory", "grep_memory"] {
+        for tool in &[
+            "write_memory",
+            "supersede_memory",
+            "read_memory",
+            "grep_memory",
+        ] {
             assert!(
                 TEMPLATE.contains(tool),
                 "TEMPLATE should reference tool {}",

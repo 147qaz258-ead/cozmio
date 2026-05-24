@@ -36,14 +36,14 @@ pub const FORBIDDEN_FIELDS: &[&str] = &[
 /// A single video frame captured at ~1 fps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameFact {
-    pub frame_id: String,       // ULID
+    pub frame_id: String, // ULID
     pub timestamp_ms: i64,
     pub video_path: String,
     pub offset_ms: i64,
     pub segment_id: String,
     pub window_event_id: Option<String>,
-    pub ocr_status: String,     // "pending"|"done"|"failed"
-    pub storage_kind: String,   // "mp4"|"jpeg_sequence"
+    pub ocr_status: String,   // "pending"|"done"|"failed"
+    pub storage_kind: String, // "mp4"|"jpeg_sequence"
 }
 
 /// OCR text detected in a frame.
@@ -61,7 +61,7 @@ pub struct OcrHitFact {
 /// A window focus/title change event from Layer 1.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowEventFact {
-    pub event_id: String,       // ULID
+    pub event_id: String, // ULID
     pub timestamp_ms: i64,
     pub trigger_reason: String,
     pub window_title: Option<String>,
@@ -85,7 +85,7 @@ pub struct SegmentFact {
 /// A browser URL visit event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrlVisitFact {
-    pub visit_id: String,       // ULID
+    pub visit_id: String, // ULID
     pub timestamp_ms: i64,
     pub url: String,
     pub nearest_frame_id: Option<String>,

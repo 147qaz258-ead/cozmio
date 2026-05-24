@@ -528,8 +528,7 @@ fn preview_hooks_rejects_invalid_exe_path() {
         .expect("current dir")
         .join("..")
         .join("cozmio-hook.exe");
-    let traversal =
-        preview_hooks(&traversal_path.to_string_lossy(), Some(tmp.path())).unwrap_err();
+    let traversal = preview_hooks(&traversal_path.to_string_lossy(), Some(tmp.path())).unwrap_err();
     assert!(traversal.contains("path traversal"));
 }
 

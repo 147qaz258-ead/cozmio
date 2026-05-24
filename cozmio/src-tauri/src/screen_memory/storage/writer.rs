@@ -1,10 +1,12 @@
 //! Single-writer SQLite writer with mpsc channel and periodic flush.
 
+use rusqlite::Connection;
 use std::path::Path;
 use std::sync::mpsc;
-use rusqlite::Connection;
 
-use crate::screen_memory::types::{FrameFact, OcrHitFact, WindowEventFact, SegmentFact, UrlVisitFact};
+use crate::screen_memory::types::{
+    FrameFact, OcrHitFact, SegmentFact, UrlVisitFact, WindowEventFact,
+};
 
 /// A write request sent through the mpsc channel.
 pub enum WriteRequest {
@@ -58,7 +60,7 @@ impl ScreenMemoryWriter {
                 WriteRequest::AppendFrames(frames) => {
                     for f in &frames {
                         tx.execute(
-                            "INSERT OR IGNORE INTO frames (frame_id, timestamp_ms, video_path, offset_ms, segment_id, window_event_id, ocr_status, storage_kind) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                            "INSERT OR REPLACE INTO frames (frame_id, timestamp_ms, video_path, offset_ms, segment_id, window_event_id, ocr_status, storage_kind) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                             rusqlite::params![f.frame_id, f.timestamp_ms, f.video_path, f.offset_ms, f.segment_id, f.window_event_id, f.ocr_status, f.storage_kind],
                         )?;
                     }
@@ -108,9 +110,9 @@ impl ScreenMemoryWriter {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use super::super::schema::ensure_schema;
     use super::super::reader::ScreenMemoryReader;
+    use super::super::schema::ensure_schema;
+    use super::*;
     use std::path::PathBuf;
 
     fn temp_db_path() -> PathBuf {
@@ -141,9 +143,7 @@ mod tests {
 
         // Send 1000 frames in batches of 100
         for batch_start in (0..1000).step_by(100) {
-            let batch: Vec<FrameFact> = (batch_start..batch_start + 100)
-                .map(make_frame)
-                .collect();
+            let batch: Vec<FrameFact> = (batch_start..batch_start + 100).map(make_frame).collect();
             tx.send(WriteRequest::AppendFrames(batch)).unwrap();
         }
         drop(tx); // Close the sender
@@ -310,7 +310,10 @@ mod tests {
             let reader = ScreenMemoryReader::new(&db_path_clone);
             // Read count -- should see at least 500
             let count = reader.count_frames().unwrap();
-            assert!(count >= 500, "reader should see at least 500 frames, got {count}");
+            assert!(
+                count >= 500,
+                "reader should see at least 500 frames, got {count}"
+            );
             count
         });
 

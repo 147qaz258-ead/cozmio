@@ -71,7 +71,10 @@ mod tests {
             // Small sleep to ensure timestamp_ms differs
             std::thread::sleep(std::time::Duration::from_millis(2));
             let frame = catalog.record_frame("test/video.mp4", "mp4");
-            assert!(frame.timestamp_ms >= prev_ts, "timestamps must be monotonic");
+            assert!(
+                frame.timestamp_ms >= prev_ts,
+                "timestamps must be monotonic"
+            );
             assert!(frame.offset_ms >= 0, "offset_ms must be non-negative");
             prev_ts = frame.timestamp_ms;
         }
@@ -84,7 +87,10 @@ mod tests {
 
         for _ in 0..60 {
             let frame = catalog.record_frame("test/video.mp4", "mp4");
-            assert!(ids.insert(frame.frame_id.clone()), "frame_id must be unique");
+            assert!(
+                ids.insert(frame.frame_id.clone()),
+                "frame_id must be unique"
+            );
             // Verify it's a valid ULID (26 chars, Crockford base32)
             assert_eq!(frame.frame_id.len(), 26, "ULID must be 26 chars");
         }

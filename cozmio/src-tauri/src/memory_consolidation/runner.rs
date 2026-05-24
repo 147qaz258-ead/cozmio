@@ -621,7 +621,8 @@ pub fn run_manual_consolidation_with_packet(
                 if let Err(e) = store.promote_to_active(id) {
                     log::warn!(
                         "[consolidation] promote draft→active failed id={}: {}",
-                        id, e
+                        id,
+                        e
                     );
                 }
             }

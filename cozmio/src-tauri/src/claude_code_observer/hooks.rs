@@ -53,7 +53,9 @@ pub(crate) fn hook_array_has_cozmio(arr: &[serde_json::Value]) -> bool {
 
 /// Remove Cozmio hook entries from a hooks array, returning None if the result
 /// would be empty.
-pub(crate) fn filter_cozmio_from_array(arr: &[serde_json::Value]) -> Option<Vec<serde_json::Value>> {
+pub(crate) fn filter_cozmio_from_array(
+    arr: &[serde_json::Value],
+) -> Option<Vec<serde_json::Value>> {
     let filtered: Vec<_> = arr
         .iter()
         .filter(|entry| !entry_is_cozmio(entry))

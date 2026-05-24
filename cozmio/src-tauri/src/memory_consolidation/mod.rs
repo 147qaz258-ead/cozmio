@@ -1,30 +1,28 @@
-mod types;
-mod output_parser;
-pub(crate) mod runner;
 pub(crate) mod inspector;
+mod output_parser;
 mod privacy;
+pub(crate) mod runner;
+mod types;
 
 #[cfg(test)]
 mod tests;
 
 #[allow(unused_imports)]
-pub use types::*;
+pub use inspector::{get_memory_inspector_snapshot_impl, list_agent_memories_impl};
 pub use runner::{
     hot_context_path, open_memory_db, schedule_consolidation_after_event,
     schedule_idle_consolidation_if_due,
 };
 #[allow(unused_imports)]
-pub use inspector::{
-    get_memory_inspector_snapshot_impl, list_agent_memories_impl,
-};
+pub use types::*;
 
 use cozmio_memory::{AgentMemoryStore, Database};
 
-use runner::{
-    create_memory, now_unix, stable_id, supersede_memory, normalize_source_refs,
-    related_memories_for_packet, source_to_packet_input,
-};
 use output_parser::validate_memory_operation;
+use runner::{
+    create_memory, normalize_source_refs, now_unix, related_memories_for_packet,
+    source_to_packet_input, stable_id, supersede_memory,
+};
 #[allow(unused_imports)]
 use types::*;
 
@@ -282,7 +280,8 @@ pub fn build_replay_comparison_report(
     // 2. WITHOUT MEMORY: build a factual-only packet (no admitted memories, no hot context)
     let inputs_without_memories: Vec<ConsolidationSourceInput> =
         matching.into_iter().map(source_to_packet_input).collect();
-    let mut packet_without_memory = runner::prepare_memory_consolidation_impl(inputs_without_memories)?;
+    let mut packet_without_memory =
+        runner::prepare_memory_consolidation_impl(inputs_without_memories)?;
     // Ensure no admitted memories and no hot context
     packet_without_memory.related_memories = vec![];
     packet_without_memory.current_hot_context = String::new();

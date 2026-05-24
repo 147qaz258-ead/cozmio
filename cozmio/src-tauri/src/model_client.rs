@@ -2,11 +2,9 @@
 use regex::Regex;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
 
 use crate::config::Config;
+use crate::model_call_coordinator::{classify_request_source, model_call_coordinator};
 use crate::window_monitor::WindowSnapshot;
 
 /// Legacy parsed model output modes, retained only for tests.
@@ -106,217 +104,6 @@ fn log_model_call_diagnostics(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelRequestPriority {
-    High,
-    Medium,
-    Low,
-}
-
-impl ModelRequestPriority {
-    fn rank(self) -> u8 {
-        match self {
-            ModelRequestPriority::High => 3,
-            ModelRequestPriority::Medium => 2,
-            ModelRequestPriority::Low => 1,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ModelRequestClass {
-    source: &'static str,
-    priority: ModelRequestPriority,
-    allow_wait: bool,
-}
-
-impl ModelRequestClass {
-    fn describe(self) -> String {
-        format!(
-            "source={} priority={:?} allow_wait={}",
-            self.source, self.priority, self.allow_wait
-        )
-    }
-}
-
-#[derive(Debug, Clone)]
-struct ActiveModelCall {
-    ticket_id: u64,
-    source: &'static str,
-    priority: ModelRequestPriority,
-    started_at_unix: i64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct QueuedModelCall {
-    ticket_id: u64,
-    source: &'static str,
-    priority: ModelRequestPriority,
-    allow_wait: bool,
-    enqueued_at_unix: i64,
-}
-
-struct CoordinatorState {
-    active: Option<ActiveModelCall>,
-    queue: VecDeque<QueuedModelCall>,
-}
-
-struct ModelCallCoordinator {
-    state: Mutex<CoordinatorState>,
-    wake: Condvar,
-    next_ticket_id: AtomicU64,
-}
-
-impl ModelCallCoordinator {
-    fn new() -> Self {
-        Self {
-            state: Mutex::new(CoordinatorState {
-                active: None,
-                queue: VecDeque::new(),
-            }),
-            wake: Condvar::new(),
-            next_ticket_id: AtomicU64::new(1),
-        }
-    }
-
-    fn acquire(&self, class: ModelRequestClass) -> Result<ModelCallPermit<'_>, String> {
-        let ticket_id = self.next_ticket_id.fetch_add(1, Ordering::Relaxed);
-        let queued = QueuedModelCall {
-            ticket_id,
-            source: class.source,
-            priority: class.priority,
-            allow_wait: class.allow_wait,
-            enqueued_at_unix: chrono::Utc::now().timestamp(),
-        };
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| "model call coordinator lock poisoned".to_string())?;
-
-        if !class.allow_wait && (guard.active.is_some() || !guard.queue.is_empty()) {
-            let active_text = guard.active.as_ref().map(|active| {
-                format!(
-                    "当前 {} 优先级 {:?} 已运行 {} 秒",
-                    active.source,
-                    active.priority,
-                    chrono::Utc::now()
-                        .timestamp()
-                        .saturating_sub(active.started_at_unix)
-                )
-            });
-            return Err(format!(
-                "模型调用繁忙：{}；跳过 {}",
-                active_text.unwrap_or_else(|| "队列中已有更早请求".to_string()),
-                class.describe()
-            ));
-        }
-
-        insert_queued_call(&mut guard.queue, queued);
-
-        loop {
-            let can_run_now = guard.active.is_none()
-                && guard
-                    .queue
-                    .front()
-                    .is_some_and(|front| front.ticket_id == ticket_id);
-            if can_run_now {
-                let granted = guard.queue.pop_front().expect("front exists when granting");
-                guard.active = Some(ActiveModelCall {
-                    ticket_id: granted.ticket_id,
-                    source: granted.source,
-                    priority: granted.priority,
-                    started_at_unix: chrono::Utc::now().timestamp(),
-                });
-                return Ok(ModelCallPermit {
-                    coordinator: self,
-                    ticket_id,
-                });
-            }
-
-            guard = self
-                .wake
-                .wait(guard)
-                .map_err(|_| "model call coordinator wait poisoned".to_string())?;
-        }
-    }
-
-    fn release(&self, ticket_id: u64) {
-        if let Ok(mut guard) = self.state.lock() {
-            if guard
-                .active
-                .as_ref()
-                .is_some_and(|active| active.ticket_id == ticket_id)
-            {
-                guard.active = None;
-                self.wake.notify_all();
-            }
-        }
-    }
-}
-
-fn insert_queued_call(queue: &mut VecDeque<QueuedModelCall>, call: QueuedModelCall) {
-    let insert_at = queue
-        .iter()
-        .position(|existing| existing.priority.rank() < call.priority.rank())
-        .unwrap_or(queue.len());
-    queue.insert(insert_at, call);
-}
-
-struct ModelCallPermit<'a> {
-    coordinator: &'a ModelCallCoordinator,
-    ticket_id: u64,
-}
-
-impl Drop for ModelCallPermit<'_> {
-    fn drop(&mut self) {
-        self.coordinator.release(self.ticket_id);
-    }
-}
-
-fn model_call_coordinator() -> &'static ModelCallCoordinator {
-    static COORDINATOR: OnceLock<ModelCallCoordinator> = OnceLock::new();
-    COORDINATOR.get_or_init(ModelCallCoordinator::new)
-}
-
-fn classify_request_source(request_source: &str, has_image: bool) -> ModelRequestClass {
-    match request_source {
-        "main_loop" => ModelRequestClass {
-            source: "main_loop",
-            priority: ModelRequestPriority::High,
-            allow_wait: true,
-        },
-        "chat_with_memory" => ModelRequestClass {
-            source: "chat_with_memory",
-            priority: ModelRequestPriority::Medium,
-            allow_wait: true,
-        },
-        "memory_consolidation" | "memory_compaction" | "daily_dream" => ModelRequestClass {
-            source: if request_source == "memory_consolidation" {
-                "memory_consolidation"
-            } else if request_source == "memory_compaction" {
-                "memory_compaction"
-            } else {
-                "daily_dream"
-            },
-            priority: ModelRequestPriority::Low,
-            allow_wait: true,
-        },
-        _ => ModelRequestClass {
-            source: if has_image {
-                "vision_request"
-            } else {
-                "text_request"
-            },
-            priority: if has_image {
-                ModelRequestPriority::High
-            } else {
-                ModelRequestPriority::Medium
-            },
-            allow_wait: true,
-        },
-    }
-}
-
 impl ModelClient {
     /// Returns the model name to use for consolidation (text-only prompts).
     /// Falls back to the user's configured model_name — never a hidden hardcoded model.
@@ -389,7 +176,8 @@ impl ModelClient {
         popup_context: Option<&str>,
         request_source: &str,
     ) -> Result<ModelRawOutput, String> {
-        let prompt = self.build_prompt_with_context(snapshot, Some(recent_window_activity), popup_context);
+        let prompt =
+            self.build_prompt_with_context(snapshot, Some(recent_window_activity), popup_context);
         let call_started_at = chrono::Utc::now().timestamp();
         let (response_text, model_name, call_duration_ms) =
             self.send_request_timed_from(&prompt, &snapshot.screenshot_base64, request_source)?;
@@ -499,7 +287,9 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![image_base64.to_string()],
             stream: false,
-            options: Some(OllamaOptions { num_predict: Some(2048) }),
+            options: Some(OllamaOptions {
+                num_predict: Some(2048),
+            }),
         };
 
         let response = client
@@ -554,7 +344,9 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![image_base64.to_string()],
             stream: false,
-            options: Some(OllamaOptions { num_predict: Some(2048) }),
+            options: Some(OllamaOptions {
+                num_predict: Some(2048),
+            }),
         };
 
         let start = std::time::Instant::now();
@@ -660,7 +452,9 @@ observer_runtime_surface:
             prompt: prompt.to_string(),
             images: vec![],
             stream: false,
-            options: Some(OllamaOptions { num_predict: Some(2048) }),
+            options: Some(OllamaOptions {
+                num_predict: Some(2048),
+            }),
         };
 
         let start = std::time::Instant::now();
@@ -885,7 +679,8 @@ mod tests {
         let snapshot = create_test_snapshot();
         let recent_window_activity = "recent_window_activity_last_5m:\n- age_seconds=5 trigger=WindowChange window=\"Explorer\" process=\"explorer.exe\" pid=1 png=snap.png";
 
-        let prompt = client.build_prompt_with_context(&snapshot, Some(recent_window_activity), None);
+        let prompt =
+            client.build_prompt_with_context(&snapshot, Some(recent_window_activity), None);
 
         assert!(prompt.contains("recent_window_activity_last_5m:"));
         assert!(prompt.contains("trigger=WindowChange"));
@@ -966,44 +761,5 @@ REASON: 当前证据不足，无法支持继续介入。"#;
         let response = "mode: abstain\nreason: Test reason";
         let output = client.parse_response(response).unwrap();
         assert_eq!(output.mode, InterventionMode::Abstain);
-    }
-
-    #[test]
-    fn test_queue_orders_higher_priority_first() {
-        let mut queue = VecDeque::new();
-        insert_queued_call(
-            &mut queue,
-            QueuedModelCall {
-                ticket_id: 1,
-                source: "memory_compaction",
-                priority: ModelRequestPriority::Low,
-                allow_wait: true,
-                enqueued_at_unix: 1,
-            },
-        );
-        insert_queued_call(
-            &mut queue,
-            QueuedModelCall {
-                ticket_id: 2,
-                source: "main_loop",
-                priority: ModelRequestPriority::High,
-                allow_wait: true,
-                enqueued_at_unix: 2,
-            },
-        );
-        insert_queued_call(
-            &mut queue,
-            QueuedModelCall {
-                ticket_id: 3,
-                source: "chat_with_memory",
-                priority: ModelRequestPriority::Medium,
-                allow_wait: true,
-                enqueued_at_unix: 3,
-            },
-        );
-
-        assert_eq!(queue.pop_front().unwrap().source, "main_loop");
-        assert_eq!(queue.pop_front().unwrap().source, "chat_with_memory");
-        assert_eq!(queue.pop_front().unwrap().source, "memory_compaction");
     }
 }

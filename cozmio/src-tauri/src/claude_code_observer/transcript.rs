@@ -318,7 +318,10 @@ pub(crate) fn classify_event_type(raw_type: &str) -> String {
 /// Parse a single JSONL value into a `TranscriptLine`, extracting the
 /// mechanical event type, role, content, and timestamp. Returns `None` if
 /// the line cannot be meaningfully classified (still logged as skipped).
-pub(crate) fn parse_transcript_line(value: &serde_json::Value, line_number: usize) -> Option<TranscriptLine> {
+pub(crate) fn parse_transcript_line(
+    value: &serde_json::Value,
+    line_number: usize,
+) -> Option<TranscriptLine> {
     let raw_type = value
         .get("type")
         .and_then(|v| v.as_str())

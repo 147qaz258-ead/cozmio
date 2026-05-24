@@ -70,7 +70,13 @@ mod tests {
         let reader = crate::fact_stream::reader::FactStreamReader::new(storage_r);
 
         let snaps: Vec<WindowSnapshot> = (0..20)
-            .map(|i| make_snapshot(&format!("id-{}", i), 1716287400 + i * 30, TriggerReason::Heartbeat))
+            .map(|i| {
+                make_snapshot(
+                    &format!("id-{}", i),
+                    1716287400 + i * 30,
+                    TriggerReason::Heartbeat,
+                )
+            })
             .collect();
 
         for snap in &snaps {

@@ -1,6 +1,8 @@
 use super::*;
 use crate::logging::{ActionLogger, ActionRecord};
-use cozmio_memory::{run_migrations, AgentMemoryStore, Database, EmbeddingProvider, ExperienceSource, MemoryWrite};
+use cozmio_memory::{
+    run_migrations, AgentMemoryStore, Database, EmbeddingProvider, ExperienceSource, MemoryWrite,
+};
 use serial_test::serial;
 use std::fs;
 

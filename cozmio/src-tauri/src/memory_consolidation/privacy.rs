@@ -13,8 +13,8 @@ pub fn get_privacy_routing_status() -> Result<PrivacyRoutingStatus, String> {
     let current_mode = config.memory_maintenance_mode;
 
     // Get recent consolidation runs to analyze route distribution
-    let recent_runs =
-        super::inspector::list_recent_consolidation_runs_impl(&db, 100).map_err(|e| e.to_string())?;
+    let recent_runs = super::inspector::list_recent_consolidation_runs_impl(&db, 100)
+        .map_err(|e| e.to_string())?;
 
     // Build route distribution
     let mut route_counts: std::collections::HashMap<String, usize> =

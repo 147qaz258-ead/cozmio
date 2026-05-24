@@ -1,12 +1,12 @@
-mod types;
 mod admission;
+mod builder;
 mod formatters;
 mod trace;
-mod builder;
+mod types;
 
 #[cfg(test)]
 mod tests;
 
-pub use types::*;
 pub use builder::*;
 pub use trace::load_latest_runtime_recall_trace;
+pub use types::*;

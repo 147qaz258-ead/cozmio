@@ -35,7 +35,8 @@ impl QueryApiServer {
         let _token = ensure_token(&self.data_dir)?;
 
         // Initialize screen memory schema
-        let sm_paths = crate::screen_memory::paths::ScreenMemoryPaths::from_data_dir(&self.data_dir);
+        let sm_paths =
+            crate::screen_memory::paths::ScreenMemoryPaths::from_data_dir(&self.data_dir);
         if let Err(e) = crate::screen_memory::storage::schema::ensure_schema(&sm_paths.db_path) {
             log::error!("Failed to initialize screen memory schema: {}", e);
         } else {
@@ -57,14 +58,35 @@ impl QueryApiServer {
             .route("/timeline/visual/:id", get(handlers::visual))
             // Layer 2 tool routes
             .route("/tools/search_ocr", get(sm_handlers::search_ocr_handler))
-            .route("/tools/list_segments", get(sm_handlers::list_segments_handler))
-            .route("/tools/read_segment", get(sm_handlers::read_segment_handler))
-            .route("/tools/get_screenshot", get(sm_handlers::get_screenshot_handler))
-            .route("/tools/get_neighbors", get(sm_handlers::get_neighbors_handler))
+            .route(
+                "/tools/list_segments",
+                get(sm_handlers::list_segments_handler),
+            )
+            .route(
+                "/tools/read_segment",
+                get(sm_handlers::read_segment_handler),
+            )
+            .route(
+                "/tools/get_screenshot",
+                get(sm_handlers::get_screenshot_handler),
+            )
+            .route(
+                "/tools/get_neighbors",
+                get(sm_handlers::get_neighbors_handler),
+            )
             // Curator read-only tools (shared with Recall agent)
-            .route("/tools/read_memory", get(crate::memory_curator::http_handlers::read_memory_handler))
-            .route("/tools/grep_memory", get(crate::memory_curator::http_handlers::grep_memory_handler))
-            .route("/tools/read_trace", get(crate::memory_curator::http_handlers::read_trace_handler))
+            .route(
+                "/tools/read_memory",
+                get(crate::memory_curator::http_handlers::read_memory_handler),
+            )
+            .route(
+                "/tools/grep_memory",
+                get(crate::memory_curator::http_handlers::grep_memory_handler),
+            )
+            .route(
+                "/tools/read_trace",
+                get(crate::memory_curator::http_handlers::read_trace_handler),
+            )
             // Health (extended with screen_memory)
             .route("/health", get(health_handler_extended))
             .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
@@ -162,7 +184,10 @@ mod tests {
     fn test_extract_bearer_token() {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, "Bearer test-token".parse().unwrap());
-        assert_eq!(extract_bearer_token(&headers).as_deref(), Some("test-token"));
+        assert_eq!(
+            extract_bearer_token(&headers).as_deref(),
+            Some("test-token")
+        );
     }
 
     #[test]

@@ -5,7 +5,12 @@ use tempfile::tempdir;
 fn test_app_state_new() {
     let state = AppState::new();
     assert!(
-        state.config.read().unwrap().ollama_url.starts_with("http://"),
+        state
+            .config
+            .read()
+            .unwrap()
+            .ollama_url
+            .starts_with("http://"),
         "ollama_url should be a valid HTTP URL"
     );
     assert_eq!(*state.tray_state.read().unwrap(), TrayState::Idle);
@@ -61,11 +66,12 @@ fn executor_event_with_marker_creates_pending_suggestion_row() {
     let body = "Done.\nCozmio 记忆建议：\n- Preserve this exact text.\n";
     let event = executor_event("event-1", body);
 
-    let ids = session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db).unwrap();
+    let ids =
+        session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db)
+            .unwrap();
 
     assert_eq!(ids.len(), 1);
-    let store =
-        cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
+    let store = cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
     let suggestion = store.get(ids[0]).unwrap().unwrap();
     assert_eq!(
         suggestion.raw_text,
@@ -85,11 +91,12 @@ fn executor_event_without_marker_creates_no_suggestion_row() {
     let db = test_memory_db();
     let event = executor_event("event-2", "Done without a memory suggestion.");
 
-    let ids = session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db).unwrap();
+    let ids =
+        session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db)
+            .unwrap();
 
     assert!(ids.is_empty());
-    let store =
-        cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
+    let store = cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
     assert!(store.list_all().unwrap().is_empty());
 }
 
@@ -101,14 +108,17 @@ fn executor_event_capture_is_idempotent_and_accept_writes_agent_memory() {
         "Done.\nCozmio Memory Suggestion: keep cargo test evidence",
     );
 
-    let first =
-        session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event.clone()], &db).unwrap();
+    let first = session_commands::capture_executor_memory_suggestions_from_events_with_db(
+        &[event.clone()],
+        &db,
+    )
+    .unwrap();
     let second =
-        session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db).unwrap();
+        session_commands::capture_executor_memory_suggestions_from_events_with_db(&[event], &db)
+            .unwrap();
     assert_eq!(first, second);
 
-    let store =
-        cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
+    let store = cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(&db);
     assert_eq!(store.list_all().unwrap().len(), 1);
 
     let memory_id = store.accept(first[0], None).unwrap();

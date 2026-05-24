@@ -52,7 +52,9 @@ pub(super) fn extract_json_object(text: &str) -> Option<&str> {
 /// Parse model JSON output into MemoryOperationInput list.
 /// Returns error if JSON is malformed or operations fail validation.
 /// Abstain operations with no body are valid and returned as-is.
-pub(super) fn parse_consolidation_model_output(output: &str) -> Result<Vec<MemoryOperationInput>, String> {
+pub(super) fn parse_consolidation_model_output(
+    output: &str,
+) -> Result<Vec<MemoryOperationInput>, String> {
     #[derive(serde::Deserialize)]
     struct OperationsWrapper {
         operations: Vec<RawOperation>,

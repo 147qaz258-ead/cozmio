@@ -319,12 +319,9 @@ async fn extract_frame_from_mp4(video_path: &std::path::Path, offset_ms: i64) ->
         .await;
 
     match output {
-        Ok(out) if out.status.success() && !out.stdout.is_empty() => (
-            StatusCode::OK,
-            [("content-type", "image/png")],
-            out.stdout,
-        )
-            .into_response(),
+        Ok(out) if out.status.success() && !out.stdout.is_empty() => {
+            (StatusCode::OK, [("content-type", "image/png")], out.stdout).into_response()
+        }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             (
@@ -344,12 +341,7 @@ async fn extract_frame_from_mp4(video_path: &std::path::Path, offset_ms: i64) ->
 /// Read a JPEG file and return as-is (Content-Type: image/jpeg).
 async fn read_jpeg_frame(jpeg_path: &std::path::Path) -> Response {
     match std::fs::read(jpeg_path) {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [("content-type", "image/jpeg")],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => (StatusCode::OK, [("content-type", "image/jpeg")], bytes).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": format!("failed to read JPEG: {}", e)})),

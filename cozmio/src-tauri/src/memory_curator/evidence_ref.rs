@@ -22,7 +22,8 @@ static EVIDENCE_REF_RE: OnceLock<Regex> = OnceLock::new();
 
 fn evidence_re() -> &'static Regex {
     EVIDENCE_REF_RE.get_or_init(|| {
-        Regex::new(r"\[(?:frame_id|segment_id):[A-Z0-9]{8,}\]").expect("evidence_ref regex compiles")
+        Regex::new(r"\[(?:frame_id|segment_id):[A-Z0-9]{8,}\]")
+            .expect("evidence_ref regex compiles")
     })
 }
 
@@ -50,7 +51,9 @@ pub fn count_evidence_refs(content: &str) -> usize {
 pub fn validate_content_has_evidence(content: &str) -> Result<(), EvidenceRefError> {
     if count_evidence_refs(content) == 0 {
         return Err(EvidenceRefError {
-            reason: "content must contain at least one [frame_id:<ULID>] or [segment_id:<ULID>] token".to_string(),
+            reason:
+                "content must contain at least one [frame_id:<ULID>] or [segment_id:<ULID>] token"
+                    .to_string(),
         });
     }
     Ok(())
@@ -68,7 +71,8 @@ mod tests {
 
     #[test]
     fn count_counts_frame_and_segment_refs() {
-        let c = "see [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W] and [segment_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8X]";
+        let c =
+            "see [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W] and [segment_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8X]";
         assert_eq!(count_evidence_refs(c), 2);
     }
 

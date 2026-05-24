@@ -71,12 +71,24 @@ fn default_same_window_recheck_secs() -> u64 {
 }
 
 fn default_model_timeout_secs() -> u64 {
-    120
+    // 600s default: qwen3-vl:4b's <thinking> phase + multi-turn tool calls
+    // can exceed several minutes on CPU-only hardware. The previous 120s
+    // value caused frequent "error sending request" timeouts whenever the
+    // model_client and recall_agent both tried to talk to ollama at once.
+    // Migration in `ensure_timeout_floor` bumps existing configs < 300s.
+    600
 }
 
 fn default_text_model_timeout_secs() -> u64 {
-    30
+    // 600s default: matches default_model_timeout_secs so reasoning models
+    // used for consolidation/compaction get the same headroom.
+    600
 }
+
+/// Minimum reasonable timeout for the migration in [`Config::load`].
+/// Older configs persisted 120s / 30s before the qwen3-vl thinking-mode
+/// timeout fix; bump them up to the new default if they're below this floor.
+const TIMEOUT_MIGRATION_FLOOR_SECS: u64 = 300;
 
 impl Default for Config {
     fn default() -> Self {
@@ -89,8 +101,8 @@ impl Default for Config {
             execute_auto: true,
             request_use_native_dialog: false,
             execute_delay_secs: 1,
-            model_timeout_secs: 120,
-            text_model_timeout_secs: 30,
+            model_timeout_secs: default_model_timeout_secs(),
+            text_model_timeout_secs: default_text_model_timeout_secs(),
             shadow_mode_enabled: false,
             memory_flywheel_enabled: true,
             memory_maintenance_mode: "local".to_string(),
@@ -154,7 +166,51 @@ impl Config {
         let content =
             fs::read_to_string(&path).map_err(|e| format!("Failed to read config file: {}", e))?;
 
-        serde_json::from_str(&content).map_err(|e| format!("Failed to parse config file: {}", e))
+        let mut config: Config = serde_json::from_str(&content)
+            .map_err(|e| format!("Failed to parse config file: {}", e))?;
+
+        // Migration: pre-thinking-mode configs persisted very tight timeouts
+        // (120s / 30s) which now cause "error sending request" failures when
+        // qwen3-vl-style models hold the connection open through their long
+        // <thinking> phase. Bump anything below the migration floor up to the
+        // current default. We only ever raise — if a user has manually set a
+        // higher value (e.g. 900s) we respect it.
+        if config.ensure_timeout_floor() {
+            // Persist back so subsequent loads see the migrated values and so
+            // ~/.cozmio/config.json reflects the actual runtime config. We
+            // tolerate write failures (read-only fs, permission issues): the
+            // in-memory copy is already migrated and will be retried next time.
+            if let Err(e) = config.save() {
+                log::warn!(
+                    "[CONFIG] failed to persist timeout migration to disk (continuing with in-memory bump): {}",
+                    e
+                );
+            } else {
+                log::info!(
+                    "[CONFIG] migrated low timeouts to defaults: model_timeout_secs={}, text_model_timeout_secs={}",
+                    config.model_timeout_secs,
+                    config.text_model_timeout_secs
+                );
+            }
+        }
+
+        Ok(config)
+    }
+
+    /// Raise any model timeout below [`TIMEOUT_MIGRATION_FLOOR_SECS`] up to
+    /// the current default. Returns `true` when at least one field was
+    /// modified, so callers can decide whether to persist.
+    fn ensure_timeout_floor(&mut self) -> bool {
+        let mut changed = false;
+        if self.model_timeout_secs < TIMEOUT_MIGRATION_FLOOR_SECS {
+            self.model_timeout_secs = default_model_timeout_secs();
+            changed = true;
+        }
+        if self.text_model_timeout_secs < TIMEOUT_MIGRATION_FLOOR_SECS {
+            self.text_model_timeout_secs = default_text_model_timeout_secs();
+            changed = true;
+        }
+        changed
     }
 
     /// Save configuration to file
@@ -192,8 +248,8 @@ mod tests {
         assert!(config.execute_auto);
         assert!(!config.request_use_native_dialog);
         assert_eq!(config.execute_delay_secs, 1);
-        assert_eq!(config.model_timeout_secs, 120);
-        assert_eq!(config.text_model_timeout_secs, 30);
+        assert_eq!(config.model_timeout_secs, 600);
+        assert_eq!(config.text_model_timeout_secs, 600);
         assert!(!config.shadow_mode_enabled);
         assert!(config.memory_flywheel_enabled);
         assert!(config.screenpipe_enabled);
@@ -290,5 +346,54 @@ mod tests {
 
         // Clean up temp directory
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn ensure_timeout_floor_raises_low_values_to_default() {
+        let mut config = Config {
+            model_timeout_secs: 120,
+            text_model_timeout_secs: 30,
+            ..Config::default()
+        };
+
+        let changed = config.ensure_timeout_floor();
+        assert!(changed, "must report a change when raising values");
+        assert_eq!(config.model_timeout_secs, default_model_timeout_secs());
+        assert_eq!(
+            config.text_model_timeout_secs,
+            default_text_model_timeout_secs()
+        );
+    }
+
+    #[test]
+    fn ensure_timeout_floor_preserves_user_high_values() {
+        let mut config = Config {
+            model_timeout_secs: 900,
+            text_model_timeout_secs: 800,
+            ..Config::default()
+        };
+
+        let changed = config.ensure_timeout_floor();
+        assert!(!changed, "must not change values already above floor");
+        assert_eq!(config.model_timeout_secs, 900);
+        assert_eq!(config.text_model_timeout_secs, 800);
+    }
+
+    #[test]
+    fn ensure_timeout_floor_only_raises_one_field_when_only_one_is_low() {
+        let mut config = Config {
+            model_timeout_secs: 900,
+            text_model_timeout_secs: 30,
+            ..Config::default()
+        };
+
+        let changed = config.ensure_timeout_floor();
+        assert!(changed);
+        assert_eq!(config.model_timeout_secs, 900, "high value preserved");
+        assert_eq!(
+            config.text_model_timeout_secs,
+            default_text_model_timeout_secs(),
+            "low value raised to default"
+        );
     }
 }

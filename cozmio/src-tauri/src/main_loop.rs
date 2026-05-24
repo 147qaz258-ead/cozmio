@@ -1,11 +1,11 @@
+use crate::app_running::is_running;
+use crate::commands::{self, AppState};
+use crate::config::Config;
 use crate::fact_stream::client::FactStreamClient;
 use crate::fact_stream::sampler::Sampler;
 use crate::fact_stream::schema::ScreenRect;
 use crate::fact_stream::storage::FactStreamStorage;
 use crate::fact_stream::writer::FactStreamWriter;
-use crate::app_running::is_running;
-use crate::commands::{self, AppState};
-use crate::config::Config;
 use crate::logging::{
     ActionLogger, ActionRecord, FactualActionRecord, FactualEventType, SystemRoute,
 };
@@ -1283,7 +1283,9 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
 }
 
 fn decode_screenshot_base64(encoded: &str) -> Option<Vec<u8>> {
-    base64::engine::general_purpose::STANDARD.decode(encoded).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()
 }
 
 #[cfg(test)]

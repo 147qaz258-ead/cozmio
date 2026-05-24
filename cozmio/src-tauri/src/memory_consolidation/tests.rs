@@ -1,7 +1,7 @@
-use super::*;
-use super::runner::*;
 use super::inspector::*;
 use super::privacy::*;
+use super::runner::*;
+use super::*;
 use cozmio_memory::{run_migrations, Database, ExperienceSource, MemoryWrite};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -857,4 +857,3 @@ fn automatic_flywheel_gate_disables_experience_and_model_memory_writes() {
     assert!(store.recent_experience_sources(10).unwrap().is_empty());
     assert!(list_agent_memories_impl(&db, 10).unwrap().is_empty());
 }
-

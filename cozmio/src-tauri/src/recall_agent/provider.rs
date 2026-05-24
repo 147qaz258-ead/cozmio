@@ -10,6 +10,13 @@ use std::time::Duration;
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
+    /// Captured "thinking" text emitted by reasoning-mode models (e.g. qwen3-vl).
+    /// Ollama returns this in `message.thinking`; if absent we treat as `None` so
+    /// non-thinking models keep working unchanged. We never serialize it back to
+    /// Ollama (some servers reject `"thinking": null`), and on responses we fold
+    /// it into `content` at the chat() boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCallRequest>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,12 +75,32 @@ pub struct OllamaChatProvider {
     ollama_url: String,
     model: String,
     http: reqwest::Client,
+    /// Caller tag fed into model_call_coordinator::classify_request_source so
+    /// the global ModelCallCoordinator can prioritise/deprioritise this
+    /// provider's calls. Defaults to "recall_agent" (user-blocking, Critical)
+    /// for backwards compatibility; memory_curator overrides it via
+    /// new_with_source.
+    request_source: &'static str,
 }
 
 impl OllamaChatProvider {
     pub fn new(ollama_url: &str, model: &str, timeout_secs: u64) -> Self {
+        Self::new_with_source(ollama_url, model, timeout_secs, "recall_agent")
+    }
+
+    /// Construct a provider tagged with an explicit request_source string.
+    /// The string must be a key understood by
+    /// `model_call_coordinator::classify_request_source` (e.g.
+    /// "recall_agent", "memory_curator"). Unknown tags fall through to the
+    /// catch-all branch with allow_wait=true.
+    pub fn new_with_source(
+        ollama_url: &str,
+        model: &str,
+        timeout_secs: u64,
+        request_source: &'static str,
+    ) -> Self {
         let http = reqwest::Client::builder()
-            .no_proxy()  // ollama is always 127.0.0.1; never route through system proxy
+            .no_proxy() // ollama is always 127.0.0.1; never route through system proxy
             .timeout(Duration::from_secs(timeout_secs.max(10)))
             .build()
             .expect("build reqwest client");
@@ -81,6 +108,7 @@ impl OllamaChatProvider {
             ollama_url: ollama_url.trim_end_matches('/').to_string(),
             model: model.to_string(),
             http,
+            request_source,
         }
     }
 
@@ -105,6 +133,27 @@ impl OllamaChatProvider {
         messages: &[ChatMessage],
         tools: &[serde_json::Value],
     ) -> Result<ChatResponse, String> {
+        // Acquire a slot from the global ModelCallCoordinator before hitting
+        // ollama. The coordinator's `acquire` is a blocking std::sync::Condvar
+        // wait — we run it on a blocking thread so we never freeze the tokio
+        // runtime. The permit is `Send + 'static` (it holds `&'static` to the
+        // OnceLock-backed coordinator), so it can travel back across `await`
+        // and live in the async stack until this function returns; Drop then
+        // releases the slot.
+        //
+        // For background sources (memory_curator etc.), classify_request_source
+        // returns allow_wait=false — the acquire returns Err immediately when
+        // a Critical request is in flight, and we propagate that "busy" error
+        // to the caller so it can skip its tick instead of piling up backlog.
+        let request_source = self.request_source;
+        let _permit = tokio::task::spawn_blocking(move || {
+            crate::model_call_coordinator::model_call_coordinator().acquire(
+                crate::model_call_coordinator::classify_request_source(request_source, true),
+            )
+        })
+        .await
+        .map_err(|e| format!("model coordinator join failed: {}", e))??;
+
         let url = format!("{}/api/chat", self.ollama_url);
         let req = OllamaChatRequest {
             model: &self.model,
@@ -114,7 +163,10 @@ impl OllamaChatProvider {
             options: OllamaChatOptions {
                 temperature: 0.2,
                 top_p: 0.8,
-                num_predict: 2048,
+                // 8192: thinking-mode models (qwen3-vl) need a much larger token
+                // budget; 2048 caused finish_reason="length" before content was
+                // emitted, producing empty answers.
+                num_predict: 8192,
             },
         };
 
@@ -137,11 +189,29 @@ impl OllamaChatProvider {
             .await
             .map_err(|e| format!("parse chat response: {}", e))?;
 
+        // Fold `thinking` (reasoning-mode models like qwen3-vl) into `content`
+        // so the reactor + downstream layers see the model's reasoning instead
+        // of an empty string. Pure string-concat — no semantic interpretation.
+        // Markdown blockquote keeps it visually distinct in the UI.
+        let combined_content = match &body.message.thinking {
+            Some(thinking) if !thinking.trim().is_empty() => {
+                let quoted = thinking.replace('\n', "\n> ");
+                if body.message.content.trim().is_empty() {
+                    // Model only emitted thinking (e.g. hit length budget before
+                    // producing a final answer) — surface it rather than nothing.
+                    format!("> **思考**：\n> {}", quoted)
+                } else {
+                    format!("> **思考**：\n> {}\n\n{}", quoted, body.message.content)
+                }
+            }
+            _ => body.message.content.clone(),
+        };
+
         let tool_calls = body.message.tool_calls.unwrap_or_default();
         let finish_reason = body.done_reason.unwrap_or_else(|| "stop".to_string());
 
         Ok(ChatResponse {
-            content: body.message.content,
+            content: combined_content,
             tool_calls,
             finish_reason,
             prompt_tokens: body.prompt_eval_count,
@@ -267,7 +337,8 @@ mod tests {
     fn recall_tool_specs_returns_expected_names() {
         let specs = recall_tool_specs();
         assert_eq!(specs.len(), 7);
-        let names: Vec<&str> = specs.iter()
+        let names: Vec<&str> = specs
+            .iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(
@@ -290,7 +361,10 @@ mod tests {
         let read_seg = &specs[2];
         let desc = read_seg["function"]["description"].as_str().unwrap();
         assert!(desc.contains("ocr_text"), "must mention ocr_text");
-        assert!(!desc.contains("ocr_text_full"), "must NOT use legacy field name ocr_text_full");
+        assert!(
+            !desc.contains("ocr_text_full"),
+            "must NOT use legacy field name ocr_text_full"
+        );
     }
 
     #[test]
@@ -322,13 +396,62 @@ mod tests {
         let m = ChatMessage {
             role: "user".to_string(),
             content: "hi".to_string(),
+            thinking: None,
             tool_calls: None,
             images: None,
         };
         let s = serde_json::to_string(&m).unwrap();
-        assert!(!s.contains("tool_calls"), "None tool_calls should be skipped");
+        assert!(
+            !s.contains("tool_calls"),
+            "None tool_calls should be skipped"
+        );
         assert!(!s.contains("images"), "None images should be skipped");
+        // CRITICAL: ollama rejects `"thinking": null` — None must be skipped, not
+        // serialized as null. Asserting absence of the key proves the
+        // skip_serializing_if attribute is correctly applied.
+        assert!(
+            !s.contains("thinking"),
+            "None thinking must be skipped (ollama rejects \"thinking\": null), got: {}",
+            s
+        );
         assert!(s.contains("\"role\":\"user\""));
+    }
+
+    #[test]
+    fn ollama_chat_response_parses_thinking_field() {
+        // qwen3-vl and other reasoning-mode models split output into
+        // message.thinking + message.content. We must capture both.
+        let json = r#"{
+            "message": {
+                "role": "assistant",
+                "content": "正文",
+                "thinking": "我先想想..."
+            },
+            "done": true,
+            "done_reason": "stop",
+            "prompt_eval_count": 100,
+            "eval_count": 50
+        }"#;
+        let resp: OllamaChatResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.message.thinking.as_deref(), Some("我先想想..."));
+        assert_eq!(resp.message.content, "正文");
+    }
+
+    #[test]
+    fn ollama_chat_response_without_thinking_still_parses() {
+        // Non-thinking models (qwen2.5, llama3, …) omit the field entirely.
+        // serde(default) on Option<String> means it must deserialize to None.
+        let json = r#"{
+            "message": {
+                "role": "assistant",
+                "content": "hi"
+            },
+            "done": true,
+            "done_reason": "stop"
+        }"#;
+        let resp: OllamaChatResponse = serde_json::from_str(json).unwrap();
+        assert!(resp.message.thinking.is_none());
+        assert_eq!(resp.message.content, "hi");
     }
 
     #[test]
@@ -366,7 +489,11 @@ mod tests {
     async fn integration_health_check_against_real_ollama() {
         let p = OllamaChatProvider::new("http://127.0.0.1:11434", "qwen3-vl:4b", 10);
         let result = p.health_check().await;
-        assert!(result.is_ok(), "ollama health_check must pass with running server: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "ollama health_check must pass with running server: {:?}",
+            result
+        );
     }
 
     #[tokio::test]
@@ -378,6 +505,7 @@ mod tests {
         let messages = vec![ChatMessage {
             role: "user".to_string(),
             content: "用一句话回答：什么是 ReAct 循环？".to_string(),
+            thinking: None,
             tool_calls: None,
             images: None,
         }];
@@ -389,15 +517,20 @@ mod tests {
         let valid_finish = ["stop", "tool_call", "tool_calls", "length"];
         assert!(
             valid_finish.contains(&resp.finish_reason.as_str()),
-            "finish_reason must be one of {:?}, got {:?}", valid_finish, resp.finish_reason
+            "finish_reason must be one of {:?}, got {:?}",
+            valid_finish,
+            resp.finish_reason
         );
         assert!(
             resp.prompt_tokens > 0,
-            "prompt_tokens must be > 0 (proves real roundtrip), got: {}", resp.prompt_tokens
+            "prompt_tokens must be > 0 (proves real roundtrip), got: {}",
+            resp.prompt_tokens
         );
         eprintln!("REAL OLLAMA RESPONSE: {}", resp.content);
-        eprintln!("tokens: prompt={} completion={} finish_reason={}",
-            resp.prompt_tokens, resp.completion_tokens, resp.finish_reason);
+        eprintln!(
+            "tokens: prompt={} completion={} finish_reason={}",
+            resp.prompt_tokens, resp.completion_tokens, resp.finish_reason
+        );
     }
 
     #[tokio::test]
@@ -409,18 +542,23 @@ mod tests {
             ChatMessage {
                 role: "system".to_string(),
                 content: "你只能通过调用 search_ocr 工具来回答用户的问题。如果用户问'我刚才在哪看到 7B 量化'，你应当调用 search_ocr 并 query=\"7B 量化\"。".to_string(),
+                thinking: None,
                 tool_calls: None,
                 images: None,
             },
             ChatMessage {
                 role: "user".to_string(),
                 content: "我刚才在哪看到 7B 量化？".to_string(),
+                thinking: None,
                 tool_calls: None,
                 images: None,
             },
         ];
         let tools = recall_tool_specs();
-        let resp = p.chat(&messages, &tools).await.expect("chat with tools must succeed");
+        let resp = p
+            .chat(&messages, &tools)
+            .await
+            .expect("chat with tools must succeed");
         // RP-4 layer: HTTP transport + response parsing, NOT model semantic correctness.
         // (Model picking the right tool is verified at RP-5/RP-6 end-to-end.)
         assert!(!resp.content.contains("[ERROR]"), "no [ERROR] sentinel");
@@ -429,7 +567,8 @@ mod tests {
         assert!(
             valid_finish.contains(&resp.finish_reason.as_str()),
             "finish_reason must be one of {:?}, got {:?}",
-            valid_finish, resp.finish_reason
+            valid_finish,
+            resp.finish_reason
         );
         // If model did pick a tool, validate it's whitelisted.
         // Mirror tool_client::ALLOWED_TOOLS to avoid drift.
@@ -437,7 +576,8 @@ mod tests {
         for tc in &resp.tool_calls {
             assert!(
                 ALLOWED.contains(&tc.function.name.as_str()),
-                "tool_call name must be in whitelist, got: {}", tc.function.name
+                "tool_call name must be in whitelist, got: {}",
+                tc.function.name
             );
         }
         // Tokens accounted for (proves /api/chat truly returned, not transport stub).
@@ -446,10 +586,17 @@ mod tests {
             "prompt_tokens must be > 0 (proves request roundtripped), got: {}",
             resp.prompt_tokens
         );
-        eprintln!("INTEGRATION: tool_calls.len()={} content={:?} finish_reason={}",
-            resp.tool_calls.len(), resp.content, resp.finish_reason);
+        eprintln!(
+            "INTEGRATION: tool_calls.len()={} content={:?} finish_reason={}",
+            resp.tool_calls.len(),
+            resp.content,
+            resp.finish_reason
+        );
         for tc in &resp.tool_calls {
-            eprintln!("  tool_call: name={} args={}", tc.function.name, tc.function.arguments);
+            eprintln!(
+                "  tool_call: name={} args={}",
+                tc.function.name, tc.function.arguments
+            );
         }
     }
 }

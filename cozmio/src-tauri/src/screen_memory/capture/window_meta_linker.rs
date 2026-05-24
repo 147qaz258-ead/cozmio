@@ -1,14 +1,14 @@
 //! Imports Layer 1 fact_stream window snapshots into Layer 2 window_events.
 
+use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use ulid::Ulid;
-use rusqlite::Connection;
 
 use crate::fact_stream::reader::FactStreamReader;
 use crate::fact_stream::schema::WindowSnapshot;
-use crate::screen_memory::types::WindowEventFact;
 use crate::screen_memory::storage::writer::WriteRequest;
+use crate::screen_memory::types::WindowEventFact;
 
 const IMPORT_KEY: &str = "fact_stream_window_events";
 
@@ -36,10 +36,8 @@ impl WindowMetaLinker {
     /// Import new window events from Layer 1.
     /// Returns the number of events imported.
     pub fn import_new(&self) -> Result<usize, Box<dyn std::error::Error>> {
-        let conn = Connection::open_with_flags(
-            &self.db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
+        let conn =
+            Connection::open_with_flags(&self.db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
 
         // Read bookmark (stored in milliseconds)
         let (last_ts_ms, last_id) = self.read_bookmark(&conn)?;
@@ -54,8 +52,7 @@ impl WindowMetaLinker {
         let new_snapshots: Vec<&WindowSnapshot> = snapshots
             .iter()
             .filter(|s| {
-                s.timestamp_ms > last_ts_ms
-                    || (s.timestamp_ms == last_ts_ms && s.id > last_id)
+                s.timestamp_ms > last_ts_ms || (s.timestamp_ms == last_ts_ms && s.id > last_id)
             })
             .collect();
 
@@ -85,7 +82,9 @@ impl WindowMetaLinker {
         let last_snap = new_snapshots.last().unwrap();
 
         // Send events to writer channel
-        let _ = self.writer_tx.send(WriteRequest::AppendWindowEvents(events));
+        let _ = self
+            .writer_tx
+            .send(WriteRequest::AppendWindowEvents(events));
 
         // Update bookmark (needs write access, so use a separate connection)
         self.update_bookmark(last_snap.timestamp_ms, &last_snap.id)?;
@@ -122,10 +121,8 @@ impl WindowMetaLinker {
         &self,
         event_ts_ms: i64,
     ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-        let conn = Connection::open_with_flags(
-            &self.db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
+        let conn =
+            Connection::open_with_flags(&self.db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let result = conn.query_row(
             "SELECT frame_id FROM frames ORDER BY ABS(timestamp_ms - ?1) LIMIT 1",
             [event_ts_ms],

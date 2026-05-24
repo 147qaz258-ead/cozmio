@@ -1,160 +1,721 @@
-//! OCR runner: processes pending frames via PaddleOCR CLI subprocess.
+//! OCR runner: processes pending frames via a long-running PaddleOCR helper
+//! (`scripts/paddle_ocr_daemon.py`) launched as a child Python process.
 //!
 //! OCR failure MUST NOT block frame writing — if PaddleOCR is unavailable
 //! or a frame fails OCR, it is marked "failed" and the pipeline continues.
+//!
+//! ### Why a daemon rather than per-frame CLI?
+//!
+//! PaddleOCR's CLI loads the detection + recognition models on every
+//! invocation (~30s on this machine). For 1 fps capture that is unusable.
+//! The Rust runner instead spawns the helper script once, keeps stdin/stdout
+//! piped, and exchanges one JSON line per frame:
+//!
+//! ```text
+//! Rust  -> Python : {"frame_id":"...","image_path":"..."}
+//! Python -> Rust  : {"frame_id":"...","ok":true,"hits":[...]}
+//!                |  {"frame_id":"...","ok":false,"error":"..."}
+//! ```
+//!
+//! Models load exactly once. A misbehaving frame produces `ok=false` but
+//! does not kill the daemon. If the daemon process dies (crash, host
+//! shutdown, between worker requests) the next call to `ensure_daemon`
+//! notices via `try_wait` and respawns.
 
 use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::screen_memory::types::{FrameFact, OcrHitFact};
 use crate::screen_memory::storage::writer::WriteRequest;
+use crate::screen_memory::types::{FrameFact, OcrHitFact};
 
-/// Locate the PaddleOCR CLI binary.
+/// How long to wait for the daemon to print `READY` after spawn.
+/// First-run model download / load can take a while; keep generous.
+const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long to wait for the daemon to respond to a single OCR request.
+/// Caps tail latency so a stuck daemon never blocks the capture loop.
+const DAEMON_RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long to wait for `python -c "import paddleocr"` during availability
+/// probing. On some machines (Anaconda + PaddleOCR 3.5.0) the bare import
+/// takes ~37s when run manually but can exceed 60s in a subprocess due to
+/// DLL search path overhead. 120s provides safe headroom.
+const PADDLEOCR_IMPORT_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Maximum pending OCR jobs held in memory. At 1 fps this gives roughly two
+/// minutes of backlog before old jobs are skipped.
+const OCR_QUEUE_CAPACITY: usize = 120;
+
+const OCR_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const DAEMON_RESPONSE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const DAEMON_STOP_GRACE: Duration = Duration::from_secs(2);
+const DAEMON_ERROR_STOP_GRACE: Duration = Duration::from_millis(500);
+const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Locate the Python interpreter that can host `paddle_ocr_daemon.py`.
+///
+/// The name is historical: it predates the CLI→daemon migration and now
+/// returns "the Python interpreter to spawn the daemon with", not the
+/// PaddleOCR CLI binary. The signature (`Option<PathBuf>`) is preserved
+/// because it's the availability gate observed by `OcrRunner::is_available`.
 ///
 /// Search order:
-/// 1. `PADDLEOCR_PATH` environment variable
-/// 2. `paddleocr` on PATH
-/// 3. `paddleocr.exe` on PATH (Windows)
+/// 1. `COZMIO_PADDLE_OCR_PYTHON` env var (full path to a `python.exe`)
+/// 2. `D:\app\Anaconda\python.exe` — the verified Anaconda install on this
+///    machine where PaddleOCR 3.5.0 + Python 3.13 + `enable_mkldnn=False`
+///    is known-good.
+/// 3. `python` / `python.exe` on `PATH`
+///
+/// The candidate must additionally pass `python -c "import paddleocr"`
+/// within `PADDLEOCR_IMPORT_PROBE_TIMEOUT`; otherwise `None` is returned.
+/// This conflates "which interpreter" with "is OCR available", which is
+/// fine because both answers come from the same probe.
 pub fn find_paddleocr() -> Option<PathBuf> {
-    // 1. Environment variable
-    if let Ok(path) = std::env::var("PADDLEOCR_PATH") {
-        let p = PathBuf::from(&path);
-        if p.exists() {
-            return Some(p);
-        }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(p) = std::env::var("COZMIO_PADDLE_OCR_PYTHON") {
+        candidates.push(PathBuf::from(p));
     }
 
-    // 2. Try `paddleocr` / `paddleocr.exe` on PATH
-    for name in &["paddleocr", "paddleocr.exe"] {
-        if Command::new(name)
-            .arg("--help")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok()
-        {
-            return Some(PathBuf::from(name));
+    candidates.push(PathBuf::from(r"D:\app\Anaconda\python.exe"));
+    candidates.push(PathBuf::from("python"));
+    candidates.push(PathBuf::from("python.exe"));
+
+    for cand in candidates {
+        if probe_python_has_paddleocr(&cand) {
+            return Some(cand);
         }
     }
 
     None
 }
 
-/// Result of parsing a single PaddleOCR detection entry.
-struct RawOcrEntry {
-    /// Four-corner polygon: [[x1,y1],[x2,y2],[x3,y3],[x4,y4]]
-    quad: [[f64; 2]; 4],
-    text: String,
-    confidence: f64,
+/// Run `python -c "import paddleocr"` and report whether it exits 0
+/// within `PADDLEOCR_IMPORT_PROBE_TIMEOUT`. Stdout/stderr are dropped.
+///
+/// We don't use `Path::exists()` first because `python` / `python.exe`
+/// candidates are PATH names, not absolute paths.
+fn probe_python_has_paddleocr(python: &Path) -> bool {
+    let child = match Command::new(python)
+        .args(["-c", "import paddleocr"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+
+    wait_with_timeout(child, PADDLEOCR_IMPORT_PROBE_TIMEOUT)
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
-/// Runner that processes pending frames through PaddleOCR.
+/// Best-effort `child.wait()` with a wall-clock timeout.
+///
+/// `std::process::Child::wait` does not support timeouts, so we poll
+/// `try_wait` on a short interval. On timeout we kill the child and
+/// return `None`.
+fn wait_with_timeout(mut child: Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    let poll = Duration::from_millis(50);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(poll);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+fn wait_for_child_or_kill(child: &mut Child, grace: Duration, reason: &str) -> bool {
+    let start = Instant::now();
+    let poll = Duration::from_millis(50);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                log::info!("[OcrRunner] child exited during shutdown ({reason}): {status}");
+                return true;
+            }
+            Ok(None) => {
+                if start.elapsed() >= grace {
+                    log::warn!(
+                        "[OcrRunner] killing child after {}ms grace ({reason})",
+                        grace.as_millis()
+                    );
+                    if let Err(e) = child.kill() {
+                        log::warn!("[OcrRunner] child kill after timeout failed ({reason}): {e}");
+                    }
+                    match child.wait() {
+                        Ok(status) => {
+                            log::info!("[OcrRunner] child reaped after kill ({reason}): {status}");
+                        }
+                        Err(e) => {
+                            log::warn!("[OcrRunner] child wait after kill failed ({reason}): {e}");
+                        }
+                    }
+                    return false;
+                }
+                std::thread::sleep(poll);
+            }
+            Err(e) => {
+                log::warn!("[OcrRunner] child try_wait failed during shutdown ({reason}): {e}");
+                if let Err(e) = child.kill() {
+                    log::warn!("[OcrRunner] child kill after try_wait error failed ({reason}): {e}");
+                }
+                if let Err(e) = child.wait() {
+                    log::warn!("[OcrRunner] child wait after try_wait error failed ({reason}): {e}");
+                }
+                return false;
+            }
+        }
+    }
+}
+
+/// Locate `scripts/paddle_ocr_daemon.py` relative to the cargo manifest.
+///
+/// `CARGO_MANIFEST_DIR` is `cozmio/src-tauri`; the script lives two levels
+/// up at `<repo>/scripts/paddle_ocr_daemon.py`.
+///
+/// NOTE: this resolution is deployment-fragile — the script must ship
+/// alongside the binary in any packaged build. The right long-term fix is
+/// to bundle it as a Tauri resource or embed it via `include_str!`. For
+/// now we accept the dev-mode-only behavior because the daemon itself is
+/// still being shaken down on this machine.
+fn find_daemon_script() -> Option<PathBuf> {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent()?.parent()?;
+    let script = repo_root.join("scripts").join("paddle_ocr_daemon.py");
+    if script.exists() {
+        Some(script)
+    } else {
+        None
+    }
+}
+
+/// Live handle on the daemon child process. Owned by `OcrRunner`.
+struct DaemonHandle {
+    child: Child,
+    stdin: ChildStdin,
+    /// Lines produced on the child's stdout, fed by a background reader
+    /// thread. We use a channel so the main thread can apply bounded
+    /// polling for response reads — `ChildStdout` itself has no read
+    /// timeout API.
+    rx: mpsc::Receiver<String>,
+}
+
+impl DaemonHandle {
+    fn shutdown(self, reason: &str, grace: Duration) -> bool {
+        let DaemonHandle {
+            mut child, stdin, ..
+        } = self;
+        log::info!("[OcrRunner] shutting down OCR daemon: {reason}");
+        drop(stdin);
+        wait_for_child_or_kill(&mut child, grace, reason)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OcrRunnerStatus {
+    pub queue_length: usize,
+    pub total_enqueued: u64,
+    pub completed: u64,
+    pub failed: u64,
+    pub dropped_due_queue_full: u64,
+    pub last_success_at_ms: Option<i64>,
+    pub last_error: Option<String>,
+    pub worker_running: bool,
+}
+
+#[derive(Default)]
+struct OcrQueueState {
+    pending: VecDeque<FrameFact>,
+    shutdown_requested: bool,
+    shutdown_deadline: Option<Instant>,
+}
+
+#[derive(Default)]
+struct OcrQueue {
+    state: Mutex<OcrQueueState>,
+    wake: Condvar,
+}
+
+struct OcrWorkerCore {
+    videos_dir: PathBuf,
+    writer_tx: mpsc::Sender<WriteRequest>,
+    python_path: Option<PathBuf>,
+    script_path: Option<PathBuf>,
+    daemon: Option<DaemonHandle>,
+}
+
+/// Runner that accepts OCR jobs and delegates slow OCR work to a background
+/// worker thread.
 pub struct OcrRunner {
     videos_dir: PathBuf,
     writer_tx: mpsc::Sender<WriteRequest>,
-    paddleocr_bin: Option<PathBuf>,
-    pending: VecDeque<FrameFact>,
+    /// Path to the Python interpreter to spawn the daemon with.
+    /// `None` => OCR is unavailable; all frames are marked failed.
+    python_path: Option<PathBuf>,
+    /// Path to `paddle_ocr_daemon.py`. `None` (with `python_path = Some`)
+    /// also disables OCR.
+    script_path: Option<PathBuf>,
+    queue: Arc<OcrQueue>,
+    status: Arc<Mutex<OcrRunnerStatus>>,
+    worker: Option<JoinHandle<()>>,
+    worker_done_rx: Option<mpsc::Receiver<()>>,
 }
 
 impl OcrRunner {
     /// Create a new OcrRunner.
     ///
     /// `videos_dir` is the root directory where video/segment files live.
-    /// `writer_tx` is the channel to send completed OCR results back to the writer.
+    /// `writer_tx` is the channel to send completed OCR results back to
+    /// the writer.
     pub fn new(videos_dir: PathBuf, writer_tx: mpsc::Sender<WriteRequest>) -> Self {
-        let paddleocr_bin = find_paddleocr();
-        if paddleocr_bin.is_none() {
-            log::warn!("[OcrRunner] PaddleOCR not found; all frames will be marked ocr_status=\"failed\"");
+        let python_path = find_paddleocr();
+        let script_path = find_daemon_script();
+
+        if python_path.is_none() {
+            log::warn!(
+                "[OcrRunner] No usable Python interpreter with paddleocr found; \
+                 all frames will be marked ocr_status=\"failed\""
+            );
         }
+        if script_path.is_none() {
+            log::warn!(
+                "[OcrRunner] paddle_ocr_daemon.py not found relative to \
+                 CARGO_MANIFEST_DIR; OCR disabled"
+            );
+        }
+
         Self {
             videos_dir,
             writer_tx,
-            paddleocr_bin,
-            pending: VecDeque::new(),
+            python_path,
+            script_path,
+            queue: Arc::new(OcrQueue::default()),
+            status: Arc::new(Mutex::new(OcrRunnerStatus::default())),
+            worker: None,
+            worker_done_rx: None,
         }
     }
 
-    /// Returns true if PaddleOCR is available on this system.
+    /// Returns true if both the Python interpreter and the daemon script
+    /// were located. Does not guarantee the daemon has started yet —
+    /// startup is lazy on the first frame.
     pub fn is_available(&self) -> bool {
-        self.paddleocr_bin.is_some()
+        self.python_path.is_some() && self.script_path.is_some()
+    }
+
+    /// Start the background OCR worker. Calling this more than once is safe.
+    pub fn start_worker(&mut self) -> bool {
+        if !self.is_available() {
+            return false;
+        }
+
+        if matches!(self.worker.as_ref(), Some(worker) if !worker.is_finished()) {
+            return true;
+        }
+
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+
+        {
+            let mut state = self.queue.state.lock().unwrap();
+            state.shutdown_requested = false;
+            state.shutdown_deadline = None;
+        }
+
+        {
+            let mut status = self.status.lock().unwrap();
+            status.worker_running = true;
+            status.queue_length = self.pending_count();
+        }
+
+        let queue = Arc::clone(&self.queue);
+        let status = Arc::clone(&self.status);
+        let videos_dir = self.videos_dir.clone();
+        let writer_tx = self.writer_tx.clone();
+        let python_path = self.python_path.clone();
+        let script_path = self.script_path.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+
+        self.worker = Some(std::thread::spawn(move || {
+            let mut core = OcrWorkerCore {
+                videos_dir,
+                writer_tx,
+                python_path,
+                script_path,
+                daemon: None,
+            };
+            run_worker_loop(&mut core, queue, Arc::clone(&status));
+            if let Ok(mut s) = status.lock() {
+                s.worker_running = false;
+            }
+            let _ = done_tx.send(());
+        }));
+        self.worker_done_rx = Some(done_rx);
+        true
     }
 
     /// Enqueue a frame for OCR processing.
     ///
-    /// If PaddleOCR is unavailable, immediately marks the frame as "failed"
-    /// and sends the updated frame via the writer channel.
+    /// If OCR is unavailable, immediately marks the frame as "failed" and
+    /// sends the updated frame via the writer channel.
     pub fn enqueue(&mut self, mut frame: FrameFact) {
-        if self.paddleocr_bin.is_none() {
+        if !self.is_available() {
             frame.ocr_status = "failed".to_string();
             let _ = self.writer_tx.send(WriteRequest::AppendFrames(vec![frame]));
+            if let Ok(mut status) = self.status.lock() {
+                status.failed += 1;
+                status.last_error = Some("ocr backend unavailable at enqueue".to_string());
+            }
             return;
         }
-        self.pending.push_back(frame);
-    }
 
-    /// Process all pending frames. Each frame is OCR'd sequentially.
-    ///
-    /// On OCR failure for an individual frame, it is marked "failed" and
-    /// written; processing continues with the next frame.
-    pub fn process_pending(&mut self) {
-        while let Some(frame) = self.pending.pop_front() {
-            match self.run_ocr_on_frame(&frame) {
-                Ok(hits) => {
-                    // Update frame status to "done" and send hits
-                    let mut done_frame = frame;
-                    done_frame.ocr_status = "done".to_string();
-                    let _ = self.writer_tx.send(WriteRequest::AppendFrames(vec![done_frame]));
-                    if !hits.is_empty() {
-                        let _ = self.writer_tx.send(WriteRequest::AppendOcrHits(hits));
-                    }
+        let mut dropped = None;
+        let queue_len = {
+            let mut state = self.queue.state.lock().unwrap();
+            if state.shutdown_requested {
+                frame.ocr_status = "failed".to_string();
+                dropped = Some(frame);
+                state.pending.len()
+            } else {
+                if state.pending.len() >= OCR_QUEUE_CAPACITY {
+                    dropped = state.pending.pop_front();
                 }
-                Err(e) => {
-                    log::warn!("[OcrRunner] OCR failed for frame {}: {e}", frame.frame_id);
-                    let mut failed_frame = frame;
-                    failed_frame.ocr_status = "failed".to_string();
-                    let _ = self.writer_tx.send(WriteRequest::AppendFrames(vec![failed_frame]));
-                }
+                state.pending.push_back(frame);
+                let len = state.pending.len();
+                self.queue.wake.notify_one();
+                len
+            }
+        };
+
+        if let Some(mut dropped_frame) = dropped {
+            dropped_frame.ocr_status = "failed".to_string();
+            log::warn!(
+                "[OcrRunner] dropping pending OCR job for frame {}: queue full or shutting down",
+                dropped_frame.frame_id
+            );
+            let _ = self
+                .writer_tx
+                .send(WriteRequest::AppendFrames(vec![dropped_frame]));
+            if let Ok(mut status) = self.status.lock() {
+                status.failed += 1;
+                status.dropped_due_queue_full += 1;
+                status.last_error = Some("pending OCR queue full; dropped oldest job".to_string());
+                status.queue_length = queue_len;
             }
         }
+
+        if let Ok(mut status) = self.status.lock() {
+            status.total_enqueued += 1;
+            status.queue_length = queue_len;
+        }
+    }
+
+    /// Legacy synchronous drain surface. The capture supervisor must not call
+    /// this; OCR work is now owned by the background worker.
+    pub fn process_pending(&mut self) {
+        self.start_worker();
     }
 
     /// Number of frames waiting to be processed.
     pub fn pending_count(&self) -> usize {
-        self.pending.len()
+        self.queue.state.lock().unwrap().pending.len()
     }
 
-    /// Resolve the image file path for a frame and run PaddleOCR on it.
-    ///
-    /// - `jpeg_sequence` storage: `video_path` is a directory like `YYYY-MM-DD/HHMMSS/`,
-    ///   the actual image is `{:06}.jpg` inside based on `offset_ms`.
-    /// - `mp4` storage: extract a single frame with ffmpeg then OCR it.
-    fn run_ocr_on_frame(&self, frame: &FrameFact) -> Result<Vec<OcrHitFact>, String> {
-        let bin = self.paddleocr_bin.as_ref()
-            .ok_or_else(|| "PaddleOCR not available".to_string())?;
+    pub fn status(&self) -> OcrRunnerStatus {
+        let queue_length = self.pending_count();
+        let mut status = self.status.lock().unwrap().clone();
+        status.queue_length = queue_length;
+        status
+    }
 
-        let image_path = self.resolve_image_path(frame)?;
-
-        // Run PaddleOCR CLI: `paddleocr --image_dir <path> --type=ocr --lang=en`
-        let output = Command::new(bin)
-            .args([
-                "--image_dir", image_path.to_str().unwrap_or(""),
-                "--type", "ocr",
-                "--lang", "en",
-                "--return_format", "json",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-            .map_err(|e| format!("failed to run paddleocr: {e}"))?;
-
-        if !output.status.success() {
-            return Err(format!("paddleocr exited with status: {}", output.status));
+    /// Request the worker to drain pending jobs for at most `timeout`.
+    /// Returns `true` if the worker exited before the timeout.
+    pub fn flush_on_shutdown(&mut self, timeout: Duration) -> bool {
+        {
+            let mut state = self.queue.state.lock().unwrap();
+            state.shutdown_requested = true;
+            state.shutdown_deadline = Some(Instant::now() + timeout);
+            self.queue.wake.notify_all();
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        Self::parse_paddleocr_output(&frame.frame_id, &stdout)
+        let Some(done_rx) = self.worker_done_rx.as_ref() else {
+            return true;
+        };
+
+        match done_rx.recv_timeout(timeout) {
+            Ok(()) => {
+                if let Some(worker) = self.worker.take() {
+                    let _ = worker.join();
+                }
+                self.worker_done_rx = None;
+                true
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                log::warn!(
+                    "[OcrRunner] OCR worker did not stop within {}s; shutdown continues",
+                    timeout.as_secs()
+                );
+                false
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => true,
+        }
+    }
+
+    /// Legacy parser for the old PaddleOCR CLI stdout format
+    /// (`[ [quad, [text, conf]], ... ]`).
+    ///
+    /// Kept for backward compatibility with tests and any external caller;
+    /// the daemon path no longer uses it.
+    pub fn parse_paddleocr_output(
+        frame_id: &str,
+        json_str: &str,
+    ) -> Result<Vec<OcrHitFact>, String> {
+        parse_paddleocr_cli_output(frame_id, json_str)
+    }
+}
+
+impl OcrWorkerCore {
+    /// Ensure a live daemon is available; (re)spawn one if not.
+    ///
+    /// On every call we check `child.try_wait()`:
+    /// - `Ok(None)` → still running, reuse.
+    /// - `Ok(Some(_))` or `Err(_)` → dead/unknown, drop and respawn.
+    ///
+    /// Spawn writes models to disk on first run, so we wait up to
+    /// `DAEMON_READY_TIMEOUT` for the daemon's "READY" line on stdout.
+    fn stop_daemon(&mut self, reason: &str, grace: Duration) {
+        if let Some(daemon) = self.daemon.take() {
+            let _ = daemon.shutdown(reason, grace);
+        }
+    }
+
+    pub(crate) fn ensure_daemon(&mut self) -> Result<(), String> {
+        if let Some(d) = self.daemon.as_mut() {
+            let stale_reason = match d.child.try_wait() {
+                Ok(None) => return Ok(()), // still alive
+                Ok(Some(status)) => Some(format!("daemon already exited ({status}); respawning")),
+                Err(e) => Some(format!("daemon try_wait failed ({e}); respawning")),
+            };
+
+            if let Some(reason) = stale_reason {
+                self.stop_daemon(&reason, DAEMON_ERROR_STOP_GRACE);
+            }
+        }
+
+        let python = self
+            .python_path
+            .as_ref()
+            .ok_or_else(|| "no python interpreter available".to_string())?;
+        let script = self
+            .script_path
+            .as_ref()
+            .ok_or_else(|| "paddle_ocr_daemon.py not found".to_string())?;
+
+        let mut child = Command::new(python)
+            .arg("-u") // unbuffered stdio so READY appears promptly
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("failed to spawn paddle_ocr_daemon: {e}"))?;
+
+        let stdin = match child.stdin.take() {
+            Some(stdin) => stdin,
+            None => {
+                let reason = "daemon stdin handle missing";
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, reason);
+                return Err(reason.to_string());
+            }
+        };
+        let stdout = match child.stdout.take() {
+            Some(stdout) => stdout,
+            None => {
+                let reason = "daemon stdout handle missing";
+                drop(stdin);
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, reason);
+                return Err(reason.to_string());
+            }
+        };
+        let stderr = match child.stderr.take() {
+            Some(stderr) => stderr,
+            None => {
+                let reason = "daemon stderr handle missing";
+                drop(stdin);
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, reason);
+                return Err(reason.to_string());
+            }
+        };
+
+        let (tx, rx) = mpsc::channel::<String>();
+
+        // Background thread: forward stdout lines into the channel.
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                match line {
+                    Ok(l) => {
+                        if tx.send(l).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // Background thread: drain stderr to log so it never fills the
+        // pipe buffer and blocks the daemon.
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines() {
+                if let Ok(l) = line {
+                    log::debug!("[paddle_ocr_daemon] {l}");
+                }
+            }
+        });
+
+        // Wait for "READY" on stdout.
+        match rx.recv_timeout(DAEMON_READY_TIMEOUT) {
+            Ok(line) if line.trim() == "READY" => {
+                self.daemon = Some(DaemonHandle { child, stdin, rx });
+                Ok(())
+            }
+            Ok(other) => {
+                let reason = format!("expected READY from daemon, got: {}", other.trim());
+                drop(stdin);
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
+                Err(reason)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let reason = format!(
+                    "daemon did not become READY within {}s",
+                    DAEMON_READY_TIMEOUT.as_secs()
+                );
+                drop(stdin);
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
+                Err(reason)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let reason = "daemon stdout closed before READY".to_string();
+                drop(stdin);
+                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
+                Err(reason)
+            }
+        }
+    }
+
+    /// Resolve the image file path for a frame and run PaddleOCR on it
+    /// via the daemon.
+    fn run_ocr_on_frame(
+        &mut self,
+        frame: &FrameFact,
+        shutdown_deadline: Option<Instant>,
+    ) -> Result<Vec<OcrHitFact>, String> {
+        if let Some(deadline) = shutdown_deadline {
+            if Instant::now() >= deadline {
+                self.stop_daemon("shutdown deadline before OCR", DAEMON_ERROR_STOP_GRACE);
+                return Err("ocr worker shutdown deadline reached".to_string());
+            }
+        }
+
+        self.ensure_daemon()?;
+        let image_path = self.resolve_image_path(frame)?;
+
+        let req = serde_json::json!({
+            "frame_id": frame.frame_id,
+            "image_path": image_path.to_string_lossy(),
+        });
+        let line = format!(
+            "{}\n",
+            serde_json::to_string(&req)
+                .map_err(|e| format!("failed to serialize OCR request: {e}"))?
+        );
+
+        // Borrow the daemon only for individual operations so shutdown can
+        // take ownership immediately when the global shutdown deadline fires.
+        let write_result = {
+            let d = self
+                .daemon
+                .as_mut()
+                .ok_or_else(|| "daemon unexpectedly missing".to_string())?;
+            d.stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| d.stdin.flush())
+        };
+        if let Err(e) = write_result {
+            self.stop_daemon("daemon stdin write/flush failed", DAEMON_ERROR_STOP_GRACE);
+            return Err(format!("write to daemon stdin failed: {e}"));
+        }
+
+        let response_start = Instant::now();
+        let response_line = loop {
+            if let Some(deadline) = shutdown_deadline {
+                if Instant::now() >= deadline {
+                    self.stop_daemon(
+                        "shutdown deadline while waiting for OCR response",
+                        DAEMON_ERROR_STOP_GRACE,
+                    );
+                    return Err("ocr worker shutdown deadline reached".to_string());
+                }
+            }
+
+            if response_start.elapsed() >= DAEMON_RESPONSE_TIMEOUT {
+                self.stop_daemon("daemon response timeout", DAEMON_ERROR_STOP_GRACE);
+                return Err(format!(
+                    "daemon response timed out after {}s",
+                    DAEMON_RESPONSE_TIMEOUT.as_secs()
+                ));
+            }
+
+            let recv_result = {
+                let d = self
+                    .daemon
+                    .as_mut()
+                    .ok_or_else(|| "daemon unexpectedly missing".to_string())?;
+                d.rx.recv_timeout(DAEMON_RESPONSE_POLL_INTERVAL)
+            };
+
+            match recv_result {
+                Ok(line) => break line,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    self.stop_daemon("daemon stdout disconnected", DAEMON_ERROR_STOP_GRACE);
+                    return Err("daemon stdout closed".to_string());
+                }
+            }
+        };
+
+        match parse_daemon_response(&frame.frame_id, &response_line) {
+            Ok(hits) => Ok(hits),
+            Err(e) if is_daemon_protocol_error(&e) => {
+                self.stop_daemon("unexpected daemon protocol", DAEMON_ERROR_STOP_GRACE);
+                Err(e)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Resolve the actual image file path for a frame.
@@ -173,132 +734,409 @@ impl OcrRunner {
                 }
             }
             "mp4" => {
-                // Extract a single frame from the MP4 at the given offset
+                // Extract a single frame from the MP4 at the given offset.
+                // During recording, ffmpeg writes to a .tmp file; the final
+                // .mp4 only exists after finalize_mp4 renames it. Try the
+                // .tmp variant as a fallback so OCR can run mid-capture.
                 let mp4_path = self.videos_dir.join(&frame.video_path);
-                if !mp4_path.exists() {
-                    return Err(format!("MP4 file not found: {}", mp4_path.display()));
-                }
+                let mp4_path = if mp4_path.exists() {
+                    mp4_path
+                } else {
+                    let tmp_path = mp4_path.with_extension("mp4.tmp");
+                    if tmp_path.exists() {
+                        tmp_path
+                    } else {
+                        return Err(format!("MP4 file not found: {}", mp4_path.display()));
+                    }
+                };
 
                 let tmp_dir = std::env::temp_dir().join("cozmio_ocr");
                 let _ = std::fs::create_dir_all(&tmp_dir);
                 let tmp_path = tmp_dir.join(format!("{}.jpg", frame.frame_id));
 
                 let offset_secs = frame.offset_ms as f64 / 1000.0;
-                let status = Command::new("ffmpeg")
+                let child = Command::new("ffmpeg")
                     .args([
                         "-y",
-                        "-ss", &offset_secs.to_string(),
-                        "-i", mp4_path.to_str().unwrap_or(""),
-                        "-frames:v", "1",
-                        "-q:v", "2",
+                        "-ss",
+                        &offset_secs.to_string(),
+                        "-i",
+                        mp4_path.to_str().unwrap_or(""),
+                        "-frames:v",
+                        "1",
+                        "-q:v",
+                        "2",
                         tmp_path.to_str().unwrap_or(""),
                     ])
+                    .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
-                    .status()
-                    .map_err(|e| format!("ffmpeg failed: {e}"))?;
+                    .spawn()
+                    .map_err(|e| format!("ffmpeg failed to spawn: {e}"))?;
 
-                if !status.success() {
-                    return Err(format!("ffmpeg frame extraction failed: {status}"));
+                let status = wait_with_timeout(child, FFMPEG_EXTRACT_TIMEOUT);
+                let Some(status) = status else {
+                    log::warn!(
+                        "[OcrRunner] ffmpeg frame extraction timed out after {}s for frame {}",
+                        FFMPEG_EXTRACT_TIMEOUT.as_secs(),
+                        frame.frame_id
+                    );
+                    return self.capture_live_screenshot(frame);
+                };
+
+                if !status.success() || !tmp_path.exists() {
+                    // ffmpeg can't seek into a fragmented mp4 that's still
+                    // being written. Fall back to a live screenshot.
+                    return self.capture_live_screenshot(frame);
                 }
 
-                if tmp_path.exists() {
-                    Ok(tmp_path)
-                } else {
-                    Err("ffmpeg did not produce output file".to_string())
-                }
+                Ok(tmp_path)
             }
             other => Err(format!("unknown storage_kind: {other}")),
         }
     }
 
-    /// Parse PaddleOCR JSON output into OcrHitFact entries.
-    ///
-    /// Expected format (list of detections):
-    /// ```json
-    /// [
-    ///   [[[x1,y1],[x2,y2],[x3,y3],[x4,y4]], ["text", confidence]],
-    ///   ...
-    /// ]
-    /// ```
-    ///
-    /// The bounding box is converted from four-corner polygon to axis-aligned
-    /// rectangle (min/max of x and y coordinates).
-    pub fn parse_paddleocr_output(frame_id: &str, json_str: &str) -> Result<Vec<OcrHitFact>, String> {
-        let trimmed = json_str.trim();
-        if trimmed.is_empty() || trimmed == "null" || trimmed == "[]" {
-            return Ok(Vec::new());
-        }
+    /// Fallback: take a live screenshot and save as JPEG for OCR.
+    /// Used when ffmpeg can't extract from a fragmented mp4 mid-recording.
+    fn capture_live_screenshot(&self, frame: &FrameFact) -> Result<PathBuf, String> {
+        let tmp_dir = std::env::temp_dir().join("cozmio_ocr");
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let tmp_path = tmp_dir.join(format!("{}.jpg", frame.frame_id));
 
-        // PaddleOCR returns: [ [quad, [text, conf]], ... ]
-        // Each quad is [[x1,y1],[x2,y2],[x3,y3],[x4,y4]]
-        let entries: Vec<RawOcrEntry> = serde_json::from_str::<Vec<serde_json::Value>>(trimmed)
-            .map_err(|e| format!("JSON parse error: {e}"))?
-            .into_iter()
-            .filter_map(|entry| parse_single_entry(entry))
-            .collect();
+        let captured = cozmio_core::Screenshot::capture(0)
+            .map_err(|e| format!("screenshot capture failed: {e:?}"))?;
 
-        let hits: Vec<OcrHitFact> = entries
-            .into_iter()
-            .map(|entry| {
-                // Convert quad to axis-aligned bounding box
-                let xs: Vec<f64> = entry.quad.iter().map(|p| p[0]).collect();
-                let ys: Vec<f64> = entry.quad.iter().map(|p| p[1]).collect();
+        use base64::Engine;
+        let png_bytes = base64::engine::general_purpose::STANDARD
+            .decode(&captured.image_base64)
+            .map_err(|e| format!("base64 decode failed: {e}"))?;
 
-                OcrHitFact {
-                    frame_id: frame_id.to_string(),
-                    text: entry.text,
-                    bbox_x1: xs.iter().cloned().fold(f64::INFINITY, f64::min) as i32,
-                    bbox_y1: ys.iter().cloned().fold(f64::INFINITY, f64::min) as i32,
-                    bbox_x2: xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max) as i32,
-                    bbox_y2: ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max) as i32,
-                    confidence: entry.confidence,
-                }
-            })
-            .collect();
+        let img = image::load_from_memory(&png_bytes).map_err(|e| format!("image decode: {e}"))?;
+        let rgb = img.to_rgb8();
 
-        Ok(hits)
+        let mut buf = std::io::BufWriter::new(
+            std::fs::File::create(&tmp_path).map_err(|e| format!("file create: {e}"))?,
+        );
+        rgb.write_to(&mut buf, image::ImageFormat::Jpeg)
+            .map_err(|e| format!("jpeg encode: {e}"))?;
+
+        Ok(tmp_path)
     }
 }
 
-/// Parse a single PaddleOCR detection entry from JSON value.
-///
-/// Format: `[[[x1,y1],[x2,y2],[x3,y3],[x4,y4]], ["text", confidence]]`
-fn parse_single_entry(val: serde_json::Value) -> Option<RawOcrEntry> {
-    let arr = val.as_array()?;
-    if arr.len() < 2 {
-        return None;
+impl Drop for OcrWorkerCore {
+    fn drop(&mut self) {
+        self.stop_daemon("worker core drop", Duration::from_millis(500));
     }
+}
 
-    // Parse quad
-    let quad_val = arr[0].as_array()?;
-    if quad_val.len() < 4 {
-        return None;
+impl Drop for OcrRunner {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            let _ = self.flush_on_shutdown(DAEMON_STOP_GRACE);
+        }
     }
+}
 
-    let mut quad = [[0.0f64; 2]; 4];
-    for (i, point) in quad_val.iter().enumerate().take(4) {
-        let pt = point.as_array()?;
-        if pt.len() < 2 {
+fn run_worker_loop(
+    core: &mut OcrWorkerCore,
+    queue: Arc<OcrQueue>,
+    status: Arc<Mutex<OcrRunnerStatus>>,
+) {
+    loop {
+        let frame = match pop_next_worker_frame(&queue, &status, &core.writer_tx) {
+            Some(frame) => frame,
+            None => return,
+        };
+
+        let shutdown_deadline = queue.state.lock().unwrap().shutdown_deadline;
+        match core.run_ocr_on_frame(&frame, shutdown_deadline) {
+            Ok(hits) => {
+                let mut done_frame = frame;
+                done_frame.ocr_status = "done".to_string();
+                let _ = core
+                    .writer_tx
+                    .send(WriteRequest::AppendFrames(vec![done_frame]));
+                if !hits.is_empty() {
+                    let _ = core.writer_tx.send(WriteRequest::AppendOcrHits(hits));
+                }
+                if let Ok(mut s) = status.lock() {
+                    s.completed += 1;
+                    s.last_success_at_ms = Some(now_ms());
+                }
+            }
+            Err(e) => {
+                let frame_id = frame.frame_id.clone();
+                log::warn!("[OcrRunner] OCR failed for frame {frame_id}: {e}");
+                mark_frame_failed(&core.writer_tx, frame);
+                if let Ok(mut s) = status.lock() {
+                    s.failed += 1;
+                    s.last_error = Some(e);
+                }
+            }
+        }
+    }
+}
+
+fn pop_next_worker_frame(
+    queue: &Arc<OcrQueue>,
+    status: &Arc<Mutex<OcrRunnerStatus>>,
+    writer_tx: &mpsc::Sender<WriteRequest>,
+) -> Option<FrameFact> {
+    let mut state = queue.state.lock().unwrap();
+    loop {
+        if let Some(deadline) = state.shutdown_deadline {
+            if Instant::now() >= deadline {
+                let remaining: Vec<_> = state.pending.drain(..).collect();
+                let remaining_count = remaining.len() as u64;
+                if let Ok(mut s) = status.lock() {
+                    s.queue_length = 0;
+                    s.failed += remaining_count;
+                    s.last_error = Some("ocr worker shutdown drain deadline reached".to_string());
+                }
+                drop(state);
+                for frame in remaining {
+                    log::warn!(
+                        "[OcrRunner] OCR skipped for frame {}: shutdown drain deadline reached",
+                        frame.frame_id
+                    );
+                    mark_frame_failed(writer_tx, frame);
+                }
+                return None;
+            }
+        }
+
+        if let Some(frame) = state.pending.pop_front() {
+            let queue_length = state.pending.len();
+            if let Ok(mut s) = status.lock() {
+                s.queue_length = queue_length;
+            }
+            return Some(frame);
+        }
+
+        if state.shutdown_requested {
             return None;
         }
-        quad[i][0] = pt[0].as_f64()?;
-        quad[i][1] = pt[1].as_f64()?;
+
+        state = queue
+            .wake
+            .wait_timeout(state, OCR_WORKER_POLL_INTERVAL)
+            .unwrap()
+            .0;
+    }
+}
+
+fn is_daemon_protocol_error(error: &str) -> bool {
+    error.starts_with("daemon response not JSON") || error.starts_with("daemon protocol")
+}
+fn mark_frame_failed(writer_tx: &mpsc::Sender<WriteRequest>, mut frame: FrameFact) {
+    frame.ocr_status = "failed".to_string();
+    let _ = writer_tx.send(WriteRequest::AppendFrames(vec![frame]));
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn parse_paddleocr_cli_output(frame_id: &str, json_str: &str) -> Result<Vec<OcrHitFact>, String> {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() || trimmed == "null" || trimmed == "[]" {
+        return Ok(Vec::new());
     }
 
-    // Parse [text, confidence]
-    let text_conf = arr[1].as_array()?;
-    if text_conf.len() < 2 {
-        return None;
-    }
-    let text = text_conf[0].as_str()?.to_string();
-    let confidence = text_conf[1].as_f64()?;
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(trimmed).map_err(|e| format!("JSON parse error: {e}"))?;
 
-    Some(RawOcrEntry {
-        quad,
-        text,
-        confidence,
-    })
+    let mut hits = Vec::new();
+    for val in entries {
+        let arr = match val.as_array() {
+            Some(a) if a.len() >= 2 => a,
+            _ => continue,
+        };
+        let quad_val = match arr[0].as_array() {
+            Some(q) if q.len() >= 4 => q,
+            _ => continue,
+        };
+        let mut quad = [[0i32; 2]; 4];
+        let mut quad_ok = true;
+        for (i, point) in quad_val.iter().enumerate().take(4) {
+            let pt = match point.as_array() {
+                Some(p) if p.len() >= 2 => p,
+                _ => {
+                    quad_ok = false;
+                    break;
+                }
+            };
+            let x = match pt[0].as_f64() {
+                Some(v) => v,
+                None => {
+                    quad_ok = false;
+                    break;
+                }
+            };
+            let y = match pt[1].as_f64() {
+                Some(v) => v,
+                None => {
+                    quad_ok = false;
+                    break;
+                }
+            };
+            quad[i] = [x.round() as i32, y.round() as i32];
+        }
+        if !quad_ok {
+            continue;
+        }
+        let text_conf = match arr[1].as_array() {
+            Some(tc) if tc.len() >= 2 => tc,
+            _ => continue,
+        };
+        let text = match text_conf[0].as_str() {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        let confidence = match text_conf[1].as_f64() {
+            Some(c) => c,
+            None => continue,
+        };
+        let (l, t, r, b) = polys_to_bbox(&quad);
+        hits.push(OcrHitFact {
+            frame_id: frame_id.to_string(),
+            text,
+            bbox_x1: l,
+            bbox_y1: t,
+            bbox_x2: r,
+            bbox_y2: b,
+            confidence,
+        });
+    }
+    Ok(hits)
+}
+
+/// Parse a single line of daemon stdout into `Vec<OcrHitFact>`.
+///
+/// Expected shape:
+/// ```json
+/// {"frame_id":"...","ok":true,"hits":[
+///   {"text":"...","score":0.95,"poly":[[x,y],[x,y],[x,y],[x,y]]},
+///   ...
+/// ]}
+/// ```
+/// Or on per-frame failure:
+/// ```json
+/// {"frame_id":"...","ok":false,"error":"..."}
+/// ```
+fn parse_daemon_response(frame_id: &str, line: &str) -> Result<Vec<OcrHitFact>, String> {
+    let v: serde_json::Value = serde_json::from_str(line.trim())
+        .map_err(|e| format!("daemon response not JSON ({e}): {line}"))?;
+
+    if let Some(response_frame_id) = v.get("frame_id").and_then(|x| x.as_str()) {
+        if response_frame_id != frame_id {
+            return Err(format!(
+                "daemon protocol frame_id mismatch: expected {frame_id}, got {response_frame_id}"
+            ));
+        }
+    }
+
+    let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+    if !ok {
+        let err = v
+            .get("error")
+            .and_then(|x| x.as_str())
+            .unwrap_or("unknown daemon error");
+        return Err(format!("daemon: {err}"));
+    }
+
+    let hits_val = match v.get("hits").and_then(|x| x.as_array()) {
+        Some(a) => a,
+        None => return Ok(Vec::new()),
+    };
+
+    let mut hits = Vec::with_capacity(hits_val.len());
+    for h in hits_val {
+        let text = match h.get("text").and_then(|x| x.as_str()) {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        let score = match h.get("score").and_then(|x| x.as_f64()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let poly_val = match h.get("poly").and_then(|x| x.as_array()) {
+            Some(p) if p.len() >= 4 => p,
+            _ => continue,
+        };
+        let mut poly = [[0i32; 2]; 4];
+        let mut poly_ok = true;
+        for (i, pt) in poly_val.iter().enumerate().take(4) {
+            let arr = match pt.as_array() {
+                Some(a) if a.len() >= 2 => a,
+                _ => {
+                    poly_ok = false;
+                    break;
+                }
+            };
+            let x = match arr[0].as_f64() {
+                Some(v) => v,
+                None => {
+                    poly_ok = false;
+                    break;
+                }
+            };
+            let y = match arr[1].as_f64() {
+                Some(v) => v,
+                None => {
+                    poly_ok = false;
+                    break;
+                }
+            };
+            poly[i] = [x.round() as i32, y.round() as i32];
+        }
+        if !poly_ok {
+            continue;
+        }
+        let (l, t, r, b) = polys_to_bbox(&poly);
+        hits.push(OcrHitFact {
+            frame_id: frame_id.to_string(),
+            text,
+            bbox_x1: l,
+            bbox_y1: t,
+            bbox_x2: r,
+            bbox_y2: b,
+            confidence: score,
+        });
+    }
+    Ok(hits)
+}
+
+/// Convert a 4-corner polygon to its axis-aligned tight bounding box.
+///
+/// Returns `(left, top, right, bottom)`.
+///
+/// Operates on the daemon's `[[x,y]*4]` shape. Identical math to the
+/// legacy CLI's quad→bbox conversion.
+fn polys_to_bbox(poly: &[[i32; 2]; 4]) -> (i32, i32, i32, i32) {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for [x, y] in poly {
+        if *x < min_x {
+            min_x = *x;
+        }
+        if *y < min_y {
+            min_y = *y;
+        }
+        if *x > max_x {
+            max_x = *x;
+        }
+        if *y > max_y {
+            max_y = *y;
+        }
+    }
+    (min_x, min_y, max_x, max_y)
 }
 
 #[cfg(test)]
@@ -307,8 +1145,17 @@ mod tests {
     use crate::screen_memory::types::FrameFact;
 
     fn make_test_frame(storage_kind: &str, video_path: &str, offset_ms: i64) -> FrameFact {
+        make_test_frame_with_id("test_frame_001", storage_kind, video_path, offset_ms)
+    }
+
+    fn make_test_frame_with_id(
+        frame_id: &str,
+        storage_kind: &str,
+        video_path: &str,
+        offset_ms: i64,
+    ) -> FrameFact {
         FrameFact {
-            frame_id: "test_frame_001".to_string(),
+            frame_id: frame_id.to_string(),
             timestamp_ms: 1000,
             video_path: video_path.to_string(),
             offset_ms,
@@ -319,17 +1166,29 @@ mod tests {
         }
     }
 
+    fn runner_for_test(
+        videos_dir: PathBuf,
+        writer_tx: mpsc::Sender<WriteRequest>,
+        available: bool,
+    ) -> OcrRunner {
+        OcrRunner {
+            videos_dir,
+            writer_tx,
+            python_path: available.then(|| PathBuf::from("/fake/python")),
+            script_path: available.then(|| PathBuf::from("/fake/paddle_ocr_daemon.py")),
+            queue: Arc::new(OcrQueue::default()),
+            status: Arc::new(Mutex::new(OcrRunnerStatus::default())),
+            worker: None,
+            worker_done_rx: None,
+        }
+    }
+
     #[test]
     fn enqueue_marks_frame_failed_when_ocr_unavailable() {
         let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
         let tmp = tempfile::tempdir().unwrap();
 
-        let mut runner = OcrRunner {
-            videos_dir: tmp.path().to_path_buf(),
-            writer_tx: tx,
-            paddleocr_bin: None, // Force unavailable
-            pending: VecDeque::new(),
-        };
+        let mut runner = runner_for_test(tmp.path().to_path_buf(), tx, false);
 
         let frame = make_test_frame("jpeg_sequence", "2026-05-21/120000/", 5000);
         runner.enqueue(frame);
@@ -354,12 +1213,7 @@ mod tests {
         let (tx, _rx) = crate::screen_memory::storage::writer::create_writer_channel();
         let tmp = tempfile::tempdir().unwrap();
 
-        let mut runner = OcrRunner {
-            videos_dir: tmp.path().to_path_buf(),
-            writer_tx: tx,
-            paddleocr_bin: Some(PathBuf::from("/fake/paddleocr")),
-            pending: VecDeque::new(),
-        };
+        let mut runner = runner_for_test(tmp.path().to_path_buf(), tx, true);
 
         let frame = make_test_frame("jpeg_sequence", "2026-05-21/120000/", 5000);
         runner.enqueue(frame);
@@ -368,88 +1222,31 @@ mod tests {
     }
 
     #[test]
-    fn parse_paddleocr_output_with_valid_json() {
-        let json = r#"[
-            [[[10, 20], [200, 20], [200, 50], [10, 50]], ["Hello World", 0.95]],
-            [[[10, 60], [300, 60], [300, 90], [10, 90]], ["Test Document", 0.88]]
-        ]"#;
-
-        let hits = OcrRunner::parse_paddleocr_output("frame_001", json).unwrap();
-        assert_eq!(hits.len(), 2);
-
-        assert_eq!(hits[0].frame_id, "frame_001");
-        assert_eq!(hits[0].text, "Hello World");
-        assert_eq!(hits[0].bbox_x1, 10);
-        assert_eq!(hits[0].bbox_y1, 20);
-        assert_eq!(hits[0].bbox_x2, 200);
-        assert_eq!(hits[0].bbox_y2, 50);
-        assert!((hits[0].confidence - 0.95).abs() < 1e-6);
-
-        assert_eq!(hits[1].text, "Test Document");
-        assert_eq!(hits[1].bbox_x1, 10);
-        assert_eq!(hits[1].bbox_y1, 60);
-        assert_eq!(hits[1].bbox_x2, 300);
-        assert_eq!(hits[1].bbox_y2, 90);
-        assert!((hits[1].confidence - 0.88).abs() < 1e-6);
-    }
-
-    #[test]
-    fn parse_paddleocr_output_empty() {
-        let hits = OcrRunner::parse_paddleocr_output("f1", "[]").unwrap();
-        assert!(hits.is_empty());
-
-        let hits = OcrRunner::parse_paddleocr_output("f1", "").unwrap();
-        assert!(hits.is_empty());
-
-        let hits = OcrRunner::parse_paddleocr_output("f1", "null").unwrap();
-        assert!(hits.is_empty());
-    }
-
-    #[test]
-    fn parse_paddleocr_output_skips_malformed_entries() {
-        // Valid entry followed by a malformed one
-        let json = r#"[
-            [[[10, 20], [200, 20], [200, 50], [10, 50]], ["Valid", 0.9]],
-            "not_an_array"
-        ]"#;
-
-        let hits = OcrRunner::parse_paddleocr_output("f1", json).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].text, "Valid");
-    }
-
-    #[test]
-    fn process_pending_sends_done_frame_and_hits() {
+    fn enqueue_drops_oldest_when_queue_is_full() {
         let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
         let tmp = tempfile::tempdir().unwrap();
+        let mut runner = runner_for_test(tmp.path().to_path_buf(), tx, true);
 
-        // Create a real JPEG file so resolve_image_path finds it
-        let segment_dir = tmp.path().join("2026-05-21").join("120000");
-        std::fs::create_dir_all(&segment_dir).unwrap();
-        // Frame with offset_ms=0 -> index = (0/1000)+1 = 1 -> 000001.jpg
-        std::fs::write(segment_dir.join("000001.jpg"), b"fake jpeg").unwrap();
+        for i in 0..=OCR_QUEUE_CAPACITY {
+            runner.enqueue(make_test_frame_with_id(
+                &format!("frame_{i:03}"),
+                "jpeg_sequence",
+                "2026-05-21/120000/",
+                i as i64 * 1000,
+            ));
+        }
 
-        let mut runner = OcrRunner {
-            videos_dir: tmp.path().to_path_buf(),
-            writer_tx: tx,
-            paddleocr_bin: Some(PathBuf::from("/nonexistent/paddleocr")),
-            pending: VecDeque::new(),
-        };
+        assert_eq!(runner.pending_count(), OCR_QUEUE_CAPACITY);
+        let status = runner.status();
+        assert_eq!(status.total_enqueued, (OCR_QUEUE_CAPACITY + 1) as u64);
+        assert_eq!(status.dropped_due_queue_full, 1);
+        assert_eq!(status.failed, 1);
 
-        let frame = make_test_frame("jpeg_sequence", "2026-05-21/120000/", 0);
-        runner.enqueue(frame);
-        assert_eq!(runner.pending_count(), 1);
-
-        // process_pending will try to run paddleocr and fail, marking as "failed"
-        runner.process_pending();
-        assert_eq!(runner.pending_count(), 0);
-
-        drop(runner);
         let msg = rx.recv().unwrap();
         match msg {
             WriteRequest::AppendFrames(frames) => {
                 assert_eq!(frames.len(), 1);
-                // PaddleOCR binary doesn't exist, so it should be "failed"
+                assert_eq!(frames[0].frame_id, "frame_000");
                 assert_eq!(frames[0].ocr_status, "failed");
             }
             _ => panic!("expected AppendFrames"),
@@ -457,10 +1254,136 @@ mod tests {
     }
 
     #[test]
-    fn find_paddleocr_returns_none_when_not_installed() {
-        // This test relies on paddleocr not being on PATH in the test environment.
-        // If it IS installed, the test would need adjustment.
-        // We just verify the function doesn't panic.
-        let _result = find_paddleocr();
+    fn enqueue_stays_non_blocking_with_full_queue() {
+        let (tx, _rx) = crate::screen_memory::storage::writer::create_writer_channel();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = runner_for_test(tmp.path().to_path_buf(), tx, true);
+
+        let start = Instant::now();
+        for i in 0..500 {
+            runner.enqueue(make_test_frame_with_id(
+                &format!("frame_{i:03}"),
+                "jpeg_sequence",
+                "2026-05-21/120000/",
+                i as i64 * 1000,
+            ));
+        }
+
+        assert!(
+            start.elapsed() < Duration::from_millis(100),
+            "enqueue should only push/drop queue entries, not run OCR"
+        );
+        assert_eq!(runner.pending_count(), OCR_QUEUE_CAPACITY);
+    }
+
+    #[test]
+    fn poly_to_bbox_axis_aligned() {
+        // Quad with rotation; bbox must be the axis-aligned tight rectangle.
+        let poly = [[100, 50], [200, 60], [195, 90], [95, 80]];
+        let (l, t, r, b) = polys_to_bbox(&poly);
+        assert_eq!(l, 95);
+        assert_eq!(t, 50);
+        assert_eq!(r, 200);
+        assert_eq!(b, 90);
+    }
+
+    #[test]
+    fn parse_daemon_response_ok_with_hits() {
+        let line = r#"{"frame_id":"f1","ok":true,"hits":[
+            {"text":"Hello","score":0.95,"poly":[[10,20],[200,20],[200,50],[10,50]]},
+            {"text":"World","score":0.88,"poly":[[10,60],[300,60],[300,90],[10,90]]}
+        ]}"#;
+        let hits = parse_daemon_response("f1", line).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].frame_id, "f1");
+        assert_eq!(hits[0].text, "Hello");
+        assert_eq!(hits[0].bbox_x1, 10);
+        assert_eq!(hits[0].bbox_y1, 20);
+        assert_eq!(hits[0].bbox_x2, 200);
+        assert_eq!(hits[0].bbox_y2, 50);
+        assert!((hits[0].confidence - 0.95).abs() < 1e-6);
+
+        assert_eq!(hits[1].text, "World");
+        assert_eq!(hits[1].bbox_x1, 10);
+        assert_eq!(hits[1].bbox_y2, 90);
+    }
+
+    #[test]
+    fn parse_daemon_response_ok_empty_hits() {
+        let line = r#"{"frame_id":"f1","ok":true,"hits":[]}"#;
+        let hits = parse_daemon_response("f1", line).unwrap();
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn parse_daemon_response_error_propagates() {
+        let line = r#"{"frame_id":"f1","ok":false,"error":"boom"}"#;
+        let err = parse_daemon_response("f1", line).unwrap_err();
+        assert!(err.contains("boom"));
+    }
+
+    #[cfg(windows)]
+    fn spawn_long_running_child() -> Child {
+        Command::new("cmd")
+            .args(["/C", "ping -n 6 127.0.0.1 >NUL"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(not(windows))]
+    fn spawn_long_running_child() -> Child {
+        Command::new("sh")
+            .args(["-c", "sleep 5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn wait_with_timeout_kills_long_running_child() {
+        let start = Instant::now();
+        let status = wait_with_timeout(spawn_long_running_child(), Duration::from_millis(100));
+
+        assert!(status.is_none());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "wait_with_timeout should kill and wait promptly"
+        );
+    }
+    #[test]
+    fn daemon_shutdown_kills_and_reaps_long_running_child() {
+        let mut child = spawn_long_running_child();
+        let stdin = child.stdin.take().unwrap();
+        let (_tx, rx) = mpsc::channel();
+        let daemon = DaemonHandle { child, stdin, rx };
+
+        let start = Instant::now();
+        let exited_gracefully = daemon.shutdown("test timeout", Duration::from_millis(100));
+
+        assert!(!exited_gracefully);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "daemon shutdown helper should kill and wait promptly"
+        );
+    }
+
+    #[test]
+    fn parse_daemon_response_rejects_mismatched_frame_id() {
+        let line = r#"{"frame_id":"other","ok":true,"hits":[]}"#;
+        let err = parse_daemon_response("expected", line).unwrap_err();
+        assert!(err.contains("frame_id mismatch"));
+        assert!(is_daemon_protocol_error(&err));
+    }
+
+    #[test]
+    fn find_paddleocr_does_not_panic() {
+        // Whether paddleocr is on this machine or not, the probe must
+        // never panic. Result is non-deterministic across machines.
+        let _ = find_paddleocr();
     }
 }

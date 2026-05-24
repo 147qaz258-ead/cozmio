@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::screen_memory::storage::reader::{ScreenMemoryReader, OcrSearchHit};
+use crate::screen_memory::storage::reader::{OcrSearchHit, ScreenMemoryReader};
 
 /// Default limit when caller does not specify one.
 const DEFAULT_LIMIT: usize = 50;
@@ -38,10 +38,7 @@ pub struct SearchOcrResponse {
 /// - Caps limit at MAX_LIMIT (200), defaults to DEFAULT_LIMIT (50).
 /// - Returns empty results for empty/whitespace-only queries.
 pub fn run(reader: &ScreenMemoryReader, params: SearchOcrParams) -> SearchOcrResponse {
-    let limit = params
-        .limit
-        .unwrap_or(DEFAULT_LIMIT)
-        .min(MAX_LIMIT);
+    let limit = params.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
 
     // Empty query returns nothing
     if params.query.trim().is_empty() {

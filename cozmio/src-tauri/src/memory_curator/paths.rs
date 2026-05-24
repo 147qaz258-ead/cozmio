@@ -57,7 +57,10 @@ mod tests {
         let p = CuratorPaths::from_data_dir(&base);
         assert_eq!(p.memory_root, base.join("memory"));
         assert_eq!(p.memory_curator_root, base.join("memory_curator"));
-        assert_eq!(p.ledger_file, base.join("memory_curator").join("consumption.jsonl"));
+        assert_eq!(
+            p.ledger_file,
+            base.join("memory_curator").join("consumption.jsonl")
+        );
     }
 
     #[test]

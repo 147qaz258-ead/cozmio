@@ -29,7 +29,9 @@ impl RecallAgentPaths {
     }
 
     pub fn session_trace_path(&self, date: &str, session_id: &str) -> PathBuf {
-        self.traces_dir.join(date).join(format!("{}.jsonl", session_id))
+        self.traces_dir
+            .join(date)
+            .join(format!("{}.jsonl", session_id))
     }
 }
 
@@ -67,8 +69,12 @@ mod tests {
         let base = PathBuf::from("/tmp/test-cozmio");
         let p = RecallAgentPaths::from_data_dir(&base);
         let path = p.session_trace_path("2026-05-21", "01HX123");
-        assert!(path.to_string_lossy().ends_with("2026-05-21/01HX123.jsonl")
-             || path.to_string_lossy().ends_with("2026-05-21\\01HX123.jsonl"));
+        assert!(
+            path.to_string_lossy().ends_with("2026-05-21/01HX123.jsonl")
+                || path
+                    .to_string_lossy()
+                    .ends_with("2026-05-21\\01HX123.jsonl")
+        );
     }
 
     #[test]

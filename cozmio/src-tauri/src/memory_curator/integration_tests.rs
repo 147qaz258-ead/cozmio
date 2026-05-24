@@ -86,7 +86,13 @@ async fn flywheel_step_1_write_new_memory_from_trace() {
     .await
     .expect("read_trace should succeed");
     assert_eq!(read_result["found"], true);
-    assert!(read_result["events"].as_array().expect("events array").len() >= 4);
+    assert!(
+        read_result["events"]
+            .as_array()
+            .expect("events array")
+            .len()
+            >= 4
+    );
 
     let write_result = tools::dispatch(
         "write_memory",
@@ -387,8 +393,8 @@ async fn flywheel_5_steps_in_sequence_compose_correctly() {
     .await
     .expect("step5 supersede");
 
-    let old = fs::read_to_string(paths.memory_root.join("decisions").join("s1.md"))
-        .expect("re-read s1");
+    let old =
+        fs::read_to_string(paths.memory_root.join("decisions").join("s1.md")).expect("re-read s1");
     assert!(old.contains("superseded_by:"));
     assert!(paths
         .memory_root

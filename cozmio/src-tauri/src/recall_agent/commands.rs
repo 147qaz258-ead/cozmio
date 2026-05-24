@@ -4,26 +4,45 @@ use crate::config::Config;
 use crate::recall_agent::session::{sessions, RecallSession};
 
 /// Start a new Recall Agent session. Returns the session_id (ULID string).
+///
+/// `app` is auto-injected by Tauri; we keep a clone on the session so the
+/// reactor can stream progress events back to the chat panel via
+/// `recall_progress:<session_id>`.
 #[tauri::command]
-pub async fn recall_start_session() -> Result<String, String> {
+pub async fn recall_start_session(app: tauri::AppHandle) -> Result<String, String> {
     let config = Config::load().unwrap_or_default();
     let data_dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("cozmio");
 
-    let sess = RecallSession::new(&config, &data_dir).await?;
+    let mut sess = RecallSession::new(&config, &data_dir).await?;
+    sess.set_app_handle(app);
     let session_id = sess.session_id.clone();
     sessions().lock().await.insert(session_id.clone(), sess);
     Ok(session_id)
 }
 
 /// Send a message to an existing Recall Agent session. Returns agent's response text.
+///
+/// Progress events (step_start, tool_call, tool_result, model_step_end, etc.)
+/// are streamed back to the frontend on the `recall_progress:<session_id>`
+/// channel while this future is awaiting; the final answer is returned via
+/// the normal Result path. The frontend should subscribe to the channel
+/// after `recall_start_session` returns and unsubscribe in `recall_close_session`.
 #[tauri::command]
-pub async fn recall_send_message(session_id: String, text: String) -> Result<String, String> {
+pub async fn recall_send_message(
+    app: tauri::AppHandle,
+    session_id: String,
+    text: String,
+) -> Result<String, String> {
     let mut guard = sessions().lock().await;
     let sess = guard
         .get_mut(&session_id)
         .ok_or_else(|| format!("session not found: {}", session_id))?;
+    // Refresh the AppHandle on every call: the session map outlives any
+    // single window, and a parallel panel mount could otherwise hold a stale
+    // handle pointing at a destroyed webview.
+    sess.set_app_handle(app);
     sess.send(&text).await
 }
 

@@ -28,8 +28,8 @@ pub enum RecordingMode {
 pub struct VideoRecorder {
     videos_dir: PathBuf,
     current_segment_start: Instant,
-    current_mp4_path: Option<PathBuf>,  // the .tmp path during recording
-    current_mp4_rel: Option<String>,    // relative path for FrameFact
+    current_mp4_path: Option<PathBuf>, // the .tmp path during recording
+    current_mp4_rel: Option<String>,   // relative path for FrameFact
     ffmpeg_child: Option<Child>,
     current_jpeg_dir: Option<PathBuf>,
     jpeg_frame_index: u32,
@@ -108,16 +108,37 @@ impl VideoRecorder {
         match Command::new("ffmpeg")
             .args([
                 "-y",
-                "-f", "gdigrab",
-                "-framerate", "1",
-                "-i", "desktop",
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "28",
-                "-r", "1",
-                "-t", &self.segment_duration_secs.to_string(),
+                "-f",
+                "gdigrab",
+                "-framerate",
+                "1",
+                "-i",
+                "desktop",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "28",
+                "-r",
+                "1",
+                "-t",
+                &self.segment_duration_secs.to_string(),
+                "-f",
+                "mp4",
+                // Fragmented MP4: each keyframe writes a self-contained
+                // moof+mdat fragment, so even if ffmpeg is killed mid-write
+                // the file is still playable up to the last keyframe (vs
+                // the default mp4 layout, where a non-graceful exit means
+                // moov atom never gets written and ffprobe rejects the
+                // whole file with "moov atom not found"). This is required
+                // because rotate_segment + process exit can both terminate
+                // ffmpeg before the trailer is written.
+                "-movflags",
+                "frag_keyframe+empty_moov+default_base_moof",
                 tmp_path.to_str().unwrap_or(""),
             ])
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -164,14 +185,56 @@ impl VideoRecorder {
 
     fn finalize_mp4(&mut self) {
         if let Some(tmp_path) = self.current_mp4_path.take() {
-            // Rename .tmp → final
-            let final_path = tmp_path.with_extension("mp4");
+            // Strip the trailing ".tmp" extension to get the final ".mp4" path.
+            // The temp path is shaped like "<stem>.mp4.tmp"; with_extension("")
+            // removes only the last extension (".tmp"), yielding "<stem>.mp4".
+            // Using with_extension("mp4") would replace ".tmp" with ".mp4" and
+            // produce "<stem>.mp4.mp4" — that's the bug we're fixing.
+            let final_path: PathBuf =
+                if tmp_path.extension().and_then(|e| e.to_str()) == Some("tmp") {
+                    tmp_path.with_extension("")
+                } else {
+                    tmp_path.clone()
+                };
             if let Err(e) = fs::rename(&tmp_path, &final_path) {
                 log::error!("[VideoRecorder] Failed to rename {tmp_path:?} → {final_path:?}: {e}");
             }
         }
         self.current_mp4_rel = None;
         self.ffmpeg_child = None;
+    }
+
+    /// Graceful shutdown — send 'q' to ffmpeg's stdin (the universal "stop
+    /// recording cleanly" signal in ffmpeg), wait up to 5s for it to flush
+    /// the moov atom and exit, then finalize the .mp4.tmp → .mp4 rename.
+    /// Falls back to kill if 5s elapses.
+    pub fn graceful_shutdown(&mut self) {
+        if self.mode != Some(RecordingMode::Mp4) {
+            return;
+        }
+        if let Some(ref mut child) = self.ffmpeg_child {
+            if let Some(stdin) = child.stdin.as_mut() {
+                use std::io::Write;
+                let _ = stdin.write_all(b"q\n");
+                let _ = stdin.flush();
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    _ => {
+                        log::warn!("[VideoRecorder] graceful_shutdown timeout, force-killing");
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+        }
+        self.finalize_mp4();
     }
 
     fn next_mp4_path(&self) -> (PathBuf, String) {
@@ -220,13 +283,14 @@ impl VideoRecorder {
 
         // Decode base64 PNG and save as JPEG
         use base64::Engine;
-        let png_bytes = match base64::engine::general_purpose::STANDARD.decode(&captured.image_base64) {
-            Ok(b) => b,
-            Err(e) => {
-                log::error!("[VideoRecorder] base64 decode failed: {e}");
-                return None;
-            }
-        };
+        let png_bytes =
+            match base64::engine::general_purpose::STANDARD.decode(&captured.image_base64) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("[VideoRecorder] base64 decode failed: {e}");
+                    return None;
+                }
+            };
 
         match save_as_jpeg(&png_bytes, &file_path) {
             Ok(()) => {}
@@ -249,10 +313,33 @@ impl VideoRecorder {
     fn rotate_segment(&mut self) {
         match self.mode {
             Some(RecordingMode::Mp4) => {
-                // Kill current ffmpeg, finalize, start new segment
+                // Don't kill the running ffmpeg ourselves: the `-t` flag in
+                // start_mp4_recording already tells ffmpeg how long to run,
+                // and tick_mp4 detects natural exit + finalizes + restarts.
+                // The previous implementation called child.kill() which
+                // never gave ffmpeg a chance to write the moov atom; even
+                // with frag_keyframe (which makes already-flushed fragments
+                // playable), letting ffmpeg exit on its own gives a clean
+                // trailer and avoids partial last-second loss.
+                //
+                // If ffmpeg is somehow still running well past its -t budget
+                // (clock drift on a heavily loaded box), we fall back to
+                // killing it so the loop never deadlocks.
                 if let Some(ref mut child) = self.ffmpeg_child {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    match child.try_wait() {
+                        Ok(Some(_)) => { /* already exited; tick_mp4 will finalize */ }
+                        _ => {
+                            // Still running past its -t window — force-stop
+                            // as a safety net. With frag_keyframe enabled
+                            // the file is still playable up to the last
+                            // flushed fragment.
+                            log::warn!(
+                                "[VideoRecorder] ffmpeg overran its -t budget; force-killing"
+                            );
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
                 }
                 self.finalize_mp4();
                 self.start_mp4_recording();
@@ -270,8 +357,7 @@ impl VideoRecorder {
 fn save_as_jpeg(png_bytes: &[u8], path: &std::path::Path) -> Result<(), String> {
     use image::ImageFormat;
 
-    let img = image::load_from_memory(png_bytes)
-        .map_err(|e| format!("image decode: {e}"))?;
+    let img = image::load_from_memory(png_bytes).map_err(|e| format!("image decode: {e}"))?;
     let rgb = img.to_rgb8();
 
     let mut buf = std::io::BufWriter::new(
@@ -302,7 +388,10 @@ mod tests {
 
         let dir = recorder.current_jpeg_dir.as_ref().unwrap();
         assert!(dir.exists(), "JPEG segment dir should exist");
-        assert!(dir.starts_with(&videos_dir), "dir should be under videos_dir");
+        assert!(
+            dir.starts_with(&videos_dir),
+            "dir should be under videos_dir"
+        );
 
         // Check it has date/time structure: videos/YYYY-MM-DD/HHMMSS/
         let components: Vec<_> = dir.iter().collect();
@@ -327,5 +416,29 @@ mod tests {
         assert!(!rel.contains(".tmp"));
         // rel should be "YYYY-MM-DD/HHMMSS.mp4"
         assert!(rel.contains('/'));
+    }
+
+    #[test]
+    fn graceful_shutdown_when_no_recording_is_noop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut r = VideoRecorder::new(tmp.path().join("videos"));
+        r.graceful_shutdown();
+    }
+
+    #[test]
+    fn stripping_tmp_extension_yields_mp4_path() {
+        // Lock-in for the finalize_mp4 bug: with_extension("") must strip
+        // exactly the trailing ".tmp" segment, NOT replace ".tmp" with ".mp4"
+        // (which would produce ".mp4.mp4").
+        use std::path::Path;
+
+        let tmp_path = Path::new("/tmp_root/2026-05-23/013004.mp4.tmp");
+        let final_path: PathBuf = if tmp_path.extension().and_then(|e| e.to_str()) == Some("tmp") {
+            tmp_path.with_extension("")
+        } else {
+            tmp_path.to_path_buf()
+        };
+
+        assert_eq!(final_path, PathBuf::from("/tmp_root/2026-05-23/013004.mp4"));
     }
 }

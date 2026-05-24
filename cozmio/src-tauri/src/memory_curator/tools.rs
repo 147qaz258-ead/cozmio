@@ -8,9 +8,7 @@
 //! introducing a second auth token. See plan §"一个关键的鉴权决策".
 
 use crate::memory_curator::paths::CuratorPaths;
-use crate::memory_curator::storage::{
-    self, GrepHit, StorageError, WriteOp,
-};
+use crate::memory_curator::storage::{self, GrepHit, StorageError, WriteOp};
 use crate::recall_agent::paths::RecallAgentPaths;
 use crate::recall_agent::trace::{read_trace_file, TraceEventOwned};
 
@@ -139,12 +137,8 @@ pub async fn dispatch(
         "grep_memory" => {
             let a: GrepMemoryArgs = serde_json::from_value(args.clone())
                 .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
-            let hits: Vec<GrepHit> = storage::grep_md(
-                paths,
-                &a.query,
-                a.type_filter.as_deref(),
-                a.limit,
-            )?;
+            let hits: Vec<GrepHit> =
+                storage::grep_md(paths, &a.query, a.type_filter.as_deref(), a.limit)?;
             let count = hits.len();
             Ok(serde_json::json!({
                 "hits": hits,
@@ -168,13 +162,7 @@ pub async fn dispatch(
         "supersede_memory" => {
             let a: SupersedeArgs = serde_json::from_value(args.clone())
                 .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
-            storage::supersede(
-                paths,
-                &a.old_path,
-                &a.new_path,
-                &a.new_content,
-                &a.reason,
-            )?;
+            storage::supersede(paths, &a.old_path, &a.new_path, &a.new_content, &a.reason)?;
             Ok(serde_json::json!({
                 "ok": true,
                 "old_path": a.old_path,
@@ -376,8 +364,7 @@ mod tests {
     use super::*;
     use crate::recall_agent::trace::{TraceEvent, TraceWriter};
 
-    const SAMPLE_BODY: &str =
-        "decision body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nsecond line\n";
+    const SAMPLE_BODY: &str = "decision body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nsecond line\n";
 
     fn setup() -> (tempfile::TempDir, CuratorPaths, RecallAgentPaths) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -422,11 +409,7 @@ mod tests {
         }
         // Whitelist coverage: every allowed tool must have a spec.
         for t in CURATOR_ALLOWED_TOOLS {
-            assert!(
-                names.contains(t),
-                "missing spec for whitelisted tool {}",
-                t
-            );
+            assert!(names.contains(t), "missing spec for whitelisted tool {}", t);
         }
     }
 

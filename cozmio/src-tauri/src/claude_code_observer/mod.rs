@@ -1,25 +1,42 @@
 use std::io::Read;
 use std::path::{Component, Path};
 
-mod types;
 mod event_store;
+mod hooks;
 mod session_linker;
 mod transcript;
-mod hooks;
+mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub use hooks::{
+    build_hook_config, install_hooks, preview_hooks, remove_hooks, settings_local_path,
+};
+pub use session_linker::{
+    auto_link_by_cwd, find_linked_trace, link_claude_session_to_cozmio_trace,
+};
+pub use transcript::{
+    get_import_state, import_transcript, read_transcript_lines, transcript_line_to_executor_parts,
+};
 pub use types::*;
-pub use session_linker::{link_claude_session_to_cozmio_trace, find_linked_trace, auto_link_by_cwd};
-pub use transcript::{import_transcript, read_transcript_lines, get_import_state, transcript_line_to_executor_parts};
-pub use hooks::{settings_local_path, build_hook_config, preview_hooks, install_hooks, remove_hooks};
 
 // Crate-internal re-exports for tests and cross-module access
 pub(crate) use event_store::*;
-pub(crate) use session_linker::{session_links_path, session_link_store, load_links_from_disk, append_link_to_disk, rewrite_links_to_disk, link_claude_session_to_cozmio_trace_with_method, ensure_trace_link_for_event};
-pub(crate) use transcript::{import_states_path, load_import_states_from_disk, save_import_state_to_disk, import_state_store, set_import_state, classify_event_type, parse_transcript_line, extract_message_content, extract_transcript_timestamp, redact_sensitive, truncate_content};
-pub(crate) use hooks::{COZMIO_HOOK_MARKER, hook_array_has_cozmio, filter_cozmio_from_array, read_settings_local, merge_hooks_into_settings, entry_is_cozmio, validate_hook_exe_path};
+pub(crate) use hooks::{
+    entry_is_cozmio, filter_cozmio_from_array, hook_array_has_cozmio, merge_hooks_into_settings,
+    read_settings_local, validate_hook_exe_path, COZMIO_HOOK_MARKER,
+};
+pub(crate) use session_linker::{
+    append_link_to_disk, ensure_trace_link_for_event,
+    link_claude_session_to_cozmio_trace_with_method, load_links_from_disk, rewrite_links_to_disk,
+    session_link_store, session_links_path,
+};
+pub(crate) use transcript::{
+    classify_event_type, extract_message_content, extract_transcript_timestamp, import_state_store,
+    import_states_path, load_import_states_from_disk, parse_transcript_line, redact_sensitive,
+    save_import_state_to_disk, set_import_state, truncate_content,
+};
 
 pub fn ingest_hook_json(payload: serde_json::Value) -> Result<ClaudeCodeObserverStatus, String> {
     let event = parse_hook_event(payload)?;

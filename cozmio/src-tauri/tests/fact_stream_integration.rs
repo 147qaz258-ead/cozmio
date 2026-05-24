@@ -199,9 +199,11 @@ async fn integration_visual_endpoint_returns_png() {
         .write_visual(snap.timestamp, &snap.id, b"real-png-bytes")
         .unwrap();
 
-    let response =
-        handlers::visual(make_state(&tmp, reader), axum::extract::Path("snap-visual".to_string()))
-            .await;
+    let response = handlers::visual(
+        make_state(&tmp, reader),
+        axum::extract::Path("snap-visual".to_string()),
+    )
+    .await;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
 
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)

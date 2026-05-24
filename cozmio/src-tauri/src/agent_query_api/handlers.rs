@@ -121,10 +121,7 @@ pub async fn cursor(State(state): State<AppState>) -> Response {
     }
 }
 
-pub async fn visual(
-    State(state): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-) -> Response {
+pub async fn visual(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
     let now_ts = chrono::Local::now().timestamp();
     let range = state.reader.range(now_ts - 86400 * 30, now_ts);
     let snapshots = match range {
@@ -180,12 +177,9 @@ pub async fn visual(
                 .join(path);
 
             match std::fs::read(&full_path) {
-                Ok(bytes) => (
-                    StatusCode::OK,
-                    [("content-type", "image/png")],
-                    bytes,
-                )
-                    .into_response(),
+                Ok(bytes) => {
+                    (StatusCode::OK, [("content-type", "image/png")], bytes).into_response()
+                }
                 Err(_) => (
                     StatusCode::NOT_FOUND,
                     Json(ErrorResponse {

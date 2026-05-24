@@ -112,11 +112,7 @@ fn admitted_memories(
     // Count non-active memories excluded by lifecycle filter
     let lifecycle_skipped_count = store
         .list_non_archived()
-        .map(|all| {
-            all.iter()
-                .filter(|m| m.lifecycle != "active")
-                .count()
-        })
+        .map(|all| all.iter().filter(|m| m.lifecycle != "active").count())
         .unwrap_or(0);
 
     let facts = MemoryRecallFacts {

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_query_api;
 mod app_running;
 mod autonomy;
 mod built_in_source_adapter;
@@ -19,30 +20,30 @@ mod executor_adapter;
 mod executor_suggestion_commands;
 mod experience_recorder;
 mod fact_stream;
-mod agent_query_api;
-mod screen_memory;
-mod recall_agent;
-mod memory_curator;
 mod ledger;
 mod logging;
 mod main_loop;
 mod memory_commands;
 mod memory_compaction;
 mod memory_consolidation;
+mod memory_curator;
 mod memory_layers;
 mod memory_protocol;
 mod mini_window;
+mod model_call_coordinator;
 mod model_client;
 mod notification_manager;
 mod popup_tool;
 mod prompt_context;
 mod protocol_handler;
+mod recall_agent;
 mod recovery;
 mod relay_bridge;
 mod resonance;
 mod run_guide;
 mod runtime_state;
 mod scene_packet;
+mod screen_memory;
 mod self_iteration;
 mod session_episode;
 mod shadow_mode;
@@ -185,11 +186,15 @@ use crate::tray::TrayManager;
 
 mod cozmio {
     use super::*;
+    use built_in_source_adapter::{
+        import_agent_transcript_file_to_memory, import_app_log_to_memory,
+        import_file_path_to_memory, record_command_output_to_memory, record_link_to_memory,
+    };
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
         confirm_pending_task, confirm_pending_task_by_token, create_self_iteration_session,
         dismiss_pending_task, dismiss_update_reminder, dispatch_self_iteration_session,
-        get_claude_code_observer_status, get_config, get_execution_sessions,
+        get_app_version, get_claude_code_observer_status, get_config, get_execution_sessions,
         get_executor_session_detail, get_history, get_running_state, get_runtime_state,
         get_session_progress, get_tray_state, get_ui_state, get_update_state,
         get_verification_result, hide_main_window, ingest_claude_code_hook_event,
@@ -205,10 +210,6 @@ mod cozmio {
         get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
         import_eval_case_fixtures, list_eval_cases, mark_evaluation_feedback_reviewed,
         save_evaluation_sample, score_eval_case_run,
-    };
-    use built_in_source_adapter::{
-        import_agent_transcript_file_to_memory, import_app_log_to_memory, import_file_path_to_memory,
-        record_command_output_to_memory, record_link_to_memory,
     };
     use memory_commands::{
         add_decision, archive_memory, build_activity_context, check_screenpipe_health,
@@ -324,6 +325,7 @@ mod cozmio {
                 archive_memory,
                 mini_action,
                 get_update_state,
+                get_app_version,
                 check_for_updates,
                 restart_application,
                 dismiss_update_reminder,
@@ -511,10 +513,16 @@ mod cozmio {
                         }
                     });
 
-                    // Start capture supervisor
+                    // Start capture supervisor.
+                    // The supervisor wires together VideoRecorder + SegmentBuilder
+                    // + OcrRunner + WindowMetaLinker. It builds its own
+                    // FactStreamReader internally from `sm_data_dir`, the same
+                    // path passed to the agent_query_api server above (line ~474).
                     let mut supervisor = crate::screen_memory::capture::supervisor::CaptureSupervisor::new(
                         sm_paths.videos_dir.clone(),
                         tx,
+                        sm_data_dir.clone(),
+                        sm_paths.db_path.clone(),
                     );
                     supervisor.start();
                     log::info!(
@@ -552,10 +560,16 @@ mod cozmio {
                     }
 
                     let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());
-                    let provider = Arc::new(crate::recall_agent::provider::OllamaChatProvider::new(
+                    // Tag the provider as "memory_curator" so the global
+                    // ModelCallCoordinator routes its calls to Low priority +
+                    // allow_wait=false: curator must yield to user-driven
+                    // recall_agent / chat_with_memory requests instead of
+                    // queuing behind them and blocking the user.
+                    let provider = Arc::new(crate::recall_agent::provider::OllamaChatProvider::new_with_source(
                         &cfg.ollama_url,
                         &effective_model,
                         cfg.model_timeout_secs,
+                        "memory_curator",
                     ));
                     let effective_model_arc = Arc::new(RwLock::new(effective_model.clone()));
                     let cozmio_version = env!("CARGO_PKG_VERSION").to_string();

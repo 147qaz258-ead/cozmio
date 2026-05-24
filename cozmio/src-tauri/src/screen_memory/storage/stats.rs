@@ -1,7 +1,7 @@
 //! Health statistics for the screen memory subsystem.
 
-use std::path::Path;
 use rusqlite::Connection;
+use std::path::Path;
 
 /// Total disk usage in MB for the screen_memory directory tree.
 pub fn disk_used_mb(path: &Path) -> u64 {
@@ -61,9 +61,9 @@ pub fn segments_total(db_path: &Path) -> rusqlite::Result<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::schema::ensure_schema;
-    use super::super::writer::{ScreenMemoryWriter, create_writer_channel, WriteRequest};
+    use super::super::writer::{create_writer_channel, ScreenMemoryWriter, WriteRequest};
+    use super::*;
     use crate::screen_memory::types::FrameFact;
     use std::path::PathBuf;
 

@@ -1,13 +1,13 @@
 mod config_commands;
-mod state_commands;
-mod task_commands;
+mod iteration_commands;
+mod model_commands;
+mod observer_commands;
 mod relay_commands;
 mod session_commands;
-mod observer_commands;
-mod iteration_commands;
-mod update_commands;
-mod model_commands;
+mod state_commands;
+mod task_commands;
 mod toast_commands;
+mod update_commands;
 
 #[cfg(test)]
 mod tests;
@@ -15,22 +15,22 @@ mod tests;
 // Re-export all sub-module public items
 #[allow(unused_imports)]
 pub use config_commands::*;
+#[allow(unused_imports)]
+pub use iteration_commands::*;
+#[allow(unused_imports)]
+pub use model_commands::*;
+#[allow(unused_imports)]
+pub use observer_commands::*;
+#[allow(unused_imports)]
+pub use relay_commands::*;
+pub use session_commands::*;
 pub use state_commands::*;
 #[allow(unused_imports)]
 pub use task_commands::*;
 #[allow(unused_imports)]
-pub use relay_commands::*;
-pub use session_commands::*;
-#[allow(unused_imports)]
-pub use observer_commands::*;
-#[allow(unused_imports)]
-pub use iteration_commands::*;
+pub use toast_commands::*;
 #[allow(unused_imports)]
 pub use update_commands::*;
-#[allow(unused_imports)]
-pub use model_commands::*;
-#[allow(unused_imports)]
-pub use toast_commands::*;
 
 use crate::app_running::{is_running, set_running};
 use crate::config::Config;
@@ -1153,6 +1153,12 @@ pub fn reset_verification() -> Result<String, String> {
 #[tauri::command]
 pub fn get_update_state(state: State<AppState>) -> Result<crate::updater::UpdateState, String> {
     Ok(state.update_state.read().unwrap().clone())
+}
+
+/// Get the application version baked into the binary.
+#[tauri::command]
+pub fn get_app_version() -> Result<String, String> {
+    Ok(env!("CARGO_PKG_VERSION").to_string())
 }
 
 /// Trigger update check manually

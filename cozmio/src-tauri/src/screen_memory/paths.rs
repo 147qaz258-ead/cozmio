@@ -55,7 +55,10 @@ mod tests {
         let base = PathBuf::from("/tmp/test-cozmio");
         let paths = ScreenMemoryPaths::from_data_dir(&base);
         assert_eq!(paths.root_dir, base.join("screen_memory"));
-        assert_eq!(paths.db_path, base.join("screen_memory").join("screen_memory.db"));
+        assert_eq!(
+            paths.db_path,
+            base.join("screen_memory").join("screen_memory.db")
+        );
         assert_eq!(paths.videos_dir, base.join("screen_memory").join("videos"));
     }
 

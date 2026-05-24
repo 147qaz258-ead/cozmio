@@ -252,17 +252,20 @@ mod tests {
             model: "qwen3-vl:4b",
             provider: "ollama",
             cozmio_version: "0.1.0",
-        }).unwrap();
+        })
+        .unwrap();
 
         w.append(&TraceEvent::UserMessage {
             ts_ms: 1100,
             text: "test question",
-        }).unwrap();
+        })
+        .unwrap();
 
         w.append(&TraceEvent::SessionEnd {
             ts_ms: 1200,
             end_reason: "user_close",
-        }).unwrap();
+        })
+        .unwrap();
 
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 3);
@@ -285,14 +288,21 @@ mod tests {
         {
             let mut w = TraceWriter::open(path.clone()).unwrap();
             w.append(&TraceEvent::SessionStart {
-                ts_ms: 1, session_id: "s1", model: "m", provider: "p", cozmio_version: "v",
-            }).unwrap();
+                ts_ms: 1,
+                session_id: "s1",
+                model: "m",
+                provider: "p",
+                cozmio_version: "v",
+            })
+            .unwrap();
         }
         {
             let mut w = TraceWriter::open(path.clone()).unwrap();
             w.append(&TraceEvent::SessionEnd {
-                ts_ms: 2, end_reason: "user_close",
-            }).unwrap();
+                ts_ms: 2,
+                end_reason: "user_close",
+            })
+            .unwrap();
         }
         let lines = read_lines(&path);
         assert_eq!(lines.len(), 2);
@@ -302,28 +312,57 @@ mod tests {
     fn now_ms_returns_positive_recent_time() {
         let t = TraceWriter::now_ms();
         // Sanity: >= 2026-01-01 (1767225600000)
-        assert!(t >= 1_767_225_600_000, "now_ms must be >= 2026-01-01 ms epoch, got {}", t);
+        assert!(
+            t >= 1_767_225_600_000,
+            "now_ms must be >= 2026-01-01 ms epoch, got {}",
+            t
+        );
     }
 
     #[test]
     fn no_forbidden_fields_in_trace_events() {
         const RA_FORBIDDEN: &[&str] = &[
-            "quality_score", "intent_label", "relevance_score",
-            "answer_quality", "importance", "session_label",
+            "quality_score",
+            "intent_label",
+            "relevance_score",
+            "answer_quality",
+            "importance",
+            "session_label",
         ];
         // Manually enumerated public field names appearing in TraceEvent variants
         let all_fields = vec![
-            "ts_ms", "session_id", "model", "provider", "cozmio_version",
-            "text", "step", "full_response", "finish_reason",
-            "prompt_tokens", "completion_tokens",
-            "tool_name", "arguments", "ok", "result", "error",
-            "duration_ms", "retry_count",
-            "evidence_refs", "no_evidence_warning",
-            "reason", "feedback", "end_reason", "layer", "message",
+            "ts_ms",
+            "session_id",
+            "model",
+            "provider",
+            "cozmio_version",
+            "text",
+            "step",
+            "full_response",
+            "finish_reason",
+            "prompt_tokens",
+            "completion_tokens",
+            "tool_name",
+            "arguments",
+            "ok",
+            "result",
+            "error",
+            "duration_ms",
+            "retry_count",
+            "evidence_refs",
+            "no_evidence_warning",
+            "reason",
+            "feedback",
+            "end_reason",
+            "layer",
+            "message",
         ];
         for field in &all_fields {
-            assert!(!RA_FORBIDDEN.contains(field),
-                "Forbidden field '{}' in recall_agent TraceEvent", field);
+            assert!(
+                !RA_FORBIDDEN.contains(field),
+                "Forbidden field '{}' in recall_agent TraceEvent",
+                field
+            );
         }
     }
 
@@ -334,14 +373,58 @@ mod tests {
         let mut w = TraceWriter::open(path.clone()).unwrap();
         let args = serde_json::json!({"query": "7B 量化", "limit": 10});
         w.append(&TraceEvent::ToolCall {
-            ts_ms: 1, step: 0, tool_name: "search_ocr", arguments: &args,
-        }).unwrap();
+            ts_ms: 1,
+            step: 0,
+            tool_name: "search_ocr",
+            arguments: &args,
+        })
+        .unwrap();
         let line = std::fs::read_to_string(&path).unwrap();
         let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(v["event"], "ToolCall");
         assert_eq!(v["tool_name"], "search_ocr");
         assert_eq!(v["arguments"]["query"], "7B 量化");
         assert_eq!(v["arguments"]["limit"], 10);
+    }
+
+    #[test]
+    fn trace_tool_result_error_not_truncated() {
+        // Verify that a ToolResult with a long error string round-trips through
+        // the trace JSONL writer without truncation.
+        // Regression test for the parse_failed root cause investigation (RP-2):
+        // the production trace showed error="parse_failed" (bare), but the code
+        // should produce "parse_failed: <serde_err>: body=<excerpt>".
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("session.jsonl");
+        let mut w = TraceWriter::open(path.clone()).unwrap();
+
+        let long_error = "parse_failed: expected value at line 1 column 1: body=<html>not json</html>...more stuff";
+        let result_val =
+            serde_json::json!({"error": "parse_failed", "raw_body": "<html>not json</html>"});
+        w.append(&TraceEvent::ToolResult {
+            ts_ms: 1234567890,
+            step: 0,
+            tool_name: "list_segments",
+            ok: false,
+            result: &result_val,
+            error: Some(long_error),
+            duration_ms: 100,
+            retry_count: 0,
+        })
+        .unwrap();
+
+        // Read back and verify the error string survived serialization intact.
+        let content = std::fs::read_to_string(&path).unwrap();
+        let line = content.lines().next().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            parsed["error"].as_str().unwrap(),
+            long_error,
+            "error must not be truncated through trace round-trip"
+        );
+        assert_eq!(parsed["event"], "ToolResult");
+        assert_eq!(parsed["tool_name"], "list_segments");
+        assert_eq!(parsed["ok"], false);
     }
 }
 
@@ -365,10 +448,23 @@ mod read_tests {
         let p = tmp.path().join("s.jsonl");
         let mut w = TraceWriter::open(p.clone()).unwrap();
         w.append(&TraceEvent::SessionStart {
-            ts_ms: 1, session_id: "s1", model: "m", provider: "ollama", cozmio_version: "0.1.0",
-        }).unwrap();
-        w.append(&TraceEvent::UserMessage { ts_ms: 2, text: "hello" }).unwrap();
-        w.append(&TraceEvent::SessionEnd { ts_ms: 3, end_reason: "user_close" }).unwrap();
+            ts_ms: 1,
+            session_id: "s1",
+            model: "m",
+            provider: "ollama",
+            cozmio_version: "0.1.0",
+        })
+        .unwrap();
+        w.append(&TraceEvent::UserMessage {
+            ts_ms: 2,
+            text: "hello",
+        })
+        .unwrap();
+        w.append(&TraceEvent::SessionEnd {
+            ts_ms: 3,
+            end_reason: "user_close",
+        })
+        .unwrap();
 
         let (ev, next, tr) = read_trace_file(&p, 0, 10).unwrap();
         assert_eq!(ev.len(), 3);
@@ -392,7 +488,8 @@ mod read_tests {
                 step: i,
                 tool_name: "x",
                 arguments: &serde_json::json!({}),
-            }).unwrap();
+            })
+            .unwrap();
         }
         let (ev, next, _) = read_trace_file(&p, 5, 3).unwrap();
         assert_eq!(ev.len(), 3);

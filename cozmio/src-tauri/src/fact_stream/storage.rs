@@ -164,8 +164,14 @@ impl FactStreamStorage {
         let content = fs::read_to_string(&path)?;
         let val: serde_json::Value = serde_json::from_str(&content)?;
         Ok(Some(IndexData {
-            first_day: val.get("first_day").and_then(|v| v.as_str()).map(String::from),
-            last_day: val.get("last_day").and_then(|v| v.as_str()).map(String::from),
+            first_day: val
+                .get("first_day")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            last_day: val
+                .get("last_day")
+                .and_then(|v| v.as_str())
+                .map(String::from),
         }))
     }
 }
@@ -235,7 +241,13 @@ mod tests {
         let storage = test_storage(tmp.path());
 
         let snaps: Vec<WindowSnapshot> = (0..5)
-            .map(|i| make_snapshot(&format!("id-{}", i), 1716287400 + i * 60, TriggerReason::Heartbeat))
+            .map(|i| {
+                make_snapshot(
+                    &format!("id-{}", i),
+                    1716287400 + i * 60,
+                    TriggerReason::Heartbeat,
+                )
+            })
             .collect();
 
         for snap in &snaps {
@@ -271,7 +283,9 @@ mod tests {
         assert!(final_path.exists());
         assert_eq!(fs::read(&final_path).unwrap(), b"fake-png");
 
-        let tmp_path = storage.screenshots_dir("2026-05-21").join("test-id.png.tmp");
+        let tmp_path = storage
+            .screenshots_dir("2026-05-21")
+            .join("test-id.png.tmp");
         assert!(!tmp_path.exists());
     }
 
@@ -283,10 +297,18 @@ mod tests {
         assert!(storage.read_latest().unwrap().is_none());
 
         storage
-            .append_snapshot(&make_snapshot("first", 1716287400, TriggerReason::Bootstrap))
+            .append_snapshot(&make_snapshot(
+                "first",
+                1716287400,
+                TriggerReason::Bootstrap,
+            ))
             .unwrap();
         storage
-            .append_snapshot(&make_snapshot("second", 1716287460, TriggerReason::Heartbeat))
+            .append_snapshot(&make_snapshot(
+                "second",
+                1716287460,
+                TriggerReason::Heartbeat,
+            ))
             .unwrap();
 
         let latest = storage.read_latest().unwrap().unwrap();

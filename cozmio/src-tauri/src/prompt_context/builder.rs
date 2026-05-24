@@ -1,7 +1,8 @@
 use super::admission::build_recall_admission;
 use super::formatters::{
-    clip, format_action_log_tail, format_compact_run_guide_channel, format_hot_stable_context_channel,
-    format_recent_window_activity, format_recall_admission_block, format_run_guide_channel,
+    clip, format_action_log_tail, format_compact_run_guide_channel,
+    format_hot_stable_context_channel, format_recall_admission_block,
+    format_recent_window_activity, format_run_guide_channel,
 };
 use super::trace::persist_runtime_recall_trace;
 use super::types::*;
@@ -40,7 +41,7 @@ pub fn build_popup_context_debug(
         }
     };
 
-        build_popup_context_debug_with_recent_and_store(
+    build_popup_context_debug_with_recent_and_store(
         &recent,
         window_title,
         process_name,
@@ -60,7 +61,8 @@ pub fn build_popup_context(
     process_name: &str,
     recent_window_activity: &str,
 ) -> String {
-    build_popup_context_debug(logger, window_title, process_name, recent_window_activity).final_context
+    build_popup_context_debug(logger, window_title, process_name, recent_window_activity)
+        .final_context
 }
 
 pub(super) fn build_popup_context_with_recent_and_store(

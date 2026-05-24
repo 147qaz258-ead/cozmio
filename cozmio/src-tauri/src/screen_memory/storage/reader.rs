@@ -1,8 +1,8 @@
 //! Per-query readonly SQLite reader.
 
-use std::path::Path;
-use rusqlite::Connection;
 use crate::screen_memory::types::{FrameFact, OcrHitFact, SegmentFact, WindowEventFact};
+use rusqlite::Connection;
+use std::path::Path;
 
 /// A readonly reader that opens a fresh connection per query.
 /// This avoids holding any lock and allows concurrent reads while
@@ -90,8 +90,16 @@ impl ScreenMemoryReader {
              {from_clause} {to_clause} \
              ORDER BY rank \
              LIMIT ?4",
-            from_clause = if from_ts.is_some() { "AND f.timestamp_ms >= ?2" } else { "" },
-            to_clause = if to_ts.is_some() { "AND f.timestamp_ms <= ?3" } else { "" },
+            from_clause = if from_ts.is_some() {
+                "AND f.timestamp_ms >= ?2"
+            } else {
+                ""
+            },
+            to_clause = if to_ts.is_some() {
+                "AND f.timestamp_ms <= ?3"
+            } else {
+                ""
+            },
         );
 
         let mut stmt = conn.prepare(&sql)?;
@@ -107,7 +115,8 @@ impl ScreenMemoryReader {
             p
         };
 
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
 
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(OcrSearchHit {
@@ -115,12 +124,7 @@ impl ScreenMemoryReader {
                 segment_id: row.get(1)?,
                 timestamp_ms: row.get(2)?,
                 matched_text: row.get(3)?,
-                bbox: [
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                ],
+                bbox: [row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?],
                 confidence: row.get(8)?,
             })
         })?;
@@ -395,9 +399,9 @@ impl ScreenMemoryReader {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::schema::ensure_schema;
-    use super::super::writer::{ScreenMemoryWriter, create_writer_channel, WriteRequest};
+    use super::super::writer::{create_writer_channel, ScreenMemoryWriter, WriteRequest};
+    use super::*;
     use crate::screen_memory::types::FrameFact;
     use std::path::PathBuf;
 
@@ -479,13 +483,19 @@ mod tests {
             OcrHitFact {
                 frame_id: fid1.clone(),
                 text: "Hello World from Rust".to_string(),
-                bbox_x1: 0, bbox_y1: 0, bbox_x2: 100, bbox_y2: 20,
+                bbox_x1: 0,
+                bbox_y1: 0,
+                bbox_x2: 100,
+                bbox_y2: 20,
                 confidence: 0.95,
             },
             OcrHitFact {
                 frame_id: fid2.clone(),
                 text: "Goodbye World".to_string(),
-                bbox_x1: 0, bbox_y1: 0, bbox_x2: 100, bbox_y2: 20,
+                bbox_x1: 0,
+                bbox_y1: 0,
+                bbox_x2: 100,
+                bbox_y2: 20,
                 confidence: 0.90,
             },
         ];
@@ -529,16 +539,23 @@ mod tests {
             OcrHitFact {
                 frame_id: fid1.clone(),
                 text: "alpha test".to_string(),
-                bbox_x1: 0, bbox_y1: 0, bbox_x2: 100, bbox_y2: 20,
+                bbox_x1: 0,
+                bbox_y1: 0,
+                bbox_x2: 100,
+                bbox_y2: 20,
                 confidence: 0.9,
             },
             OcrHitFact {
                 frame_id: fid2.clone(),
                 text: "beta test".to_string(),
-                bbox_x1: 0, bbox_y1: 0, bbox_x2: 100, bbox_y2: 20,
+                bbox_x1: 0,
+                bbox_y1: 0,
+                bbox_x2: 100,
+                bbox_y2: 20,
                 confidence: 0.9,
             },
-        ])).unwrap();
+        ]))
+        .unwrap();
         drop(tx);
         writer.flush_pending().unwrap();
 
@@ -555,7 +572,9 @@ mod tests {
         assert_eq!(results[0].frame_id, fid1);
 
         // Search "test" with from_ts=3000 to_ts=6000 — should find f2
-        let results = reader.search_ocr("test", Some(3000), Some(6000), 10).unwrap();
+        let results = reader
+            .search_ocr("test", Some(3000), Some(6000), 10)
+            .unwrap();
         assert_eq!(results.len(), 1);
     }
 
@@ -599,7 +618,8 @@ mod tests {
         let f1 = make_frame(0, 1000);
         let f2 = make_frame(1, 3000);
         let f3 = make_frame(2, 7000);
-        tx.send(WriteRequest::AppendFrames(vec![f1, f2, f3])).unwrap();
+        tx.send(WriteRequest::AppendFrames(vec![f1, f2, f3]))
+            .unwrap();
         drop(tx);
         writer.flush_pending().unwrap();
 
@@ -631,7 +651,8 @@ mod tests {
         let f1 = make_frame(0, 1000);
         let f2 = make_frame(1, 3000);
         let f3 = make_frame(2, 7000);
-        tx.send(WriteRequest::AppendFrames(vec![f1, f2, f3])).unwrap();
+        tx.send(WriteRequest::AppendFrames(vec![f1, f2, f3]))
+            .unwrap();
         drop(tx);
         writer.flush_pending().unwrap();
 

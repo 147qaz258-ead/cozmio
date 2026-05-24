@@ -71,7 +71,10 @@ impl Sampler {
 
         if trigger == TriggerReason::WindowChange {
             if let Some(bytes) = screenshot_bytes {
-                match self.writer.write_visual(snapshot.timestamp, &snapshot.id, &bytes) {
+                match self
+                    .writer
+                    .write_visual(snapshot.timestamp, &snapshot.id, &bytes)
+                {
                     Ok(path) => {
                         snapshot.visual_ref = Some(VisualRef::Png { path });
                     }
@@ -132,47 +135,81 @@ mod tests {
 
     #[test]
     fn test_decide_trigger_bootstrap() {
-        let result = decide_trigger(None, "Chrome", "chrome.exe", Duration::MAX, Duration::from_secs(30));
+        let result = decide_trigger(
+            None,
+            "Chrome",
+            "chrome.exe",
+            Duration::MAX,
+            Duration::from_secs(30),
+        );
         assert_eq!(result, Some(TriggerReason::Bootstrap));
     }
 
     #[test]
     fn test_decide_trigger_window_change_title() {
         let last = make_last("Chrome", "chrome.exe");
-        let result = decide_trigger(Some(&last), "VSCode", "chrome.exe", Duration::from_secs(5), Duration::from_secs(30));
+        let result = decide_trigger(
+            Some(&last),
+            "VSCode",
+            "chrome.exe",
+            Duration::from_secs(5),
+            Duration::from_secs(30),
+        );
         assert_eq!(result, Some(TriggerReason::WindowChange));
     }
 
     #[test]
     fn test_decide_trigger_window_change_process() {
         let last = make_last("Chrome", "chrome.exe");
-        let result = decide_trigger(Some(&last), "Chrome", "code.exe", Duration::from_secs(5), Duration::from_secs(30));
+        let result = decide_trigger(
+            Some(&last),
+            "Chrome",
+            "code.exe",
+            Duration::from_secs(5),
+            Duration::from_secs(30),
+        );
         assert_eq!(result, Some(TriggerReason::WindowChange));
     }
 
     #[test]
     fn test_decide_trigger_heartbeat() {
         let last = make_last("Chrome", "chrome.exe");
-        let result = decide_trigger(Some(&last), "Chrome", "chrome.exe", Duration::from_secs(35), Duration::from_secs(30));
+        let result = decide_trigger(
+            Some(&last),
+            "Chrome",
+            "chrome.exe",
+            Duration::from_secs(35),
+            Duration::from_secs(30),
+        );
         assert_eq!(result, Some(TriggerReason::Heartbeat));
     }
 
     #[test]
     fn test_decide_trigger_no_trigger() {
         let last = make_last("Chrome", "chrome.exe");
-        let result = decide_trigger(Some(&last), "Chrome", "chrome.exe", Duration::from_secs(10), Duration::from_secs(30));
+        let result = decide_trigger(
+            Some(&last),
+            "Chrome",
+            "chrome.exe",
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+        );
         assert_eq!(result, None);
     }
 
     #[test]
     fn test_sampler_produces_correct_trigger_sequence() {
         let tmp = tempfile::tempdir().unwrap();
-        let storage =
-            crate::fact_stream::storage::FactStreamStorage::new(tmp.path());
+        let storage = crate::fact_stream::storage::FactStreamStorage::new(tmp.path());
         let writer = FactStreamWriter::new(storage);
         let mut sampler = Sampler::new(writer);
 
-        let rect = ScreenRect { x: 0, y: 0, width: 1920, height: 1080 };
+        let rect = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
 
         // T+0: bootstrap
         let now = Instant::now();
@@ -184,7 +221,15 @@ mod tests {
 
         // T+5: window change
         let s1 = sampler
-            .process_capture("Window B", "app_b.exe", 2, None, rect.clone(), Some(b"fake-png".to_vec()), now + Duration::from_secs(5))
+            .process_capture(
+                "Window B",
+                "app_b.exe",
+                2,
+                None,
+                rect.clone(),
+                Some(b"fake-png".to_vec()),
+                now + Duration::from_secs(5),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(s1.trigger_reason, TriggerReason::WindowChange);
@@ -192,7 +237,15 @@ mod tests {
 
         // T+35: heartbeat (same window, 30s+ elapsed)
         let s2 = sampler
-            .process_capture("Window B", "app_b.exe", 2, None, rect.clone(), None, now + Duration::from_secs(35))
+            .process_capture(
+                "Window B",
+                "app_b.exe",
+                2,
+                None,
+                rect.clone(),
+                None,
+                now + Duration::from_secs(35),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(s2.trigger_reason, TriggerReason::Heartbeat);
@@ -200,7 +253,15 @@ mod tests {
 
         // T+40: window change
         let s3 = sampler
-            .process_capture("Window C", "app_c.exe", 3, None, rect.clone(), Some(b"fake-png2".to_vec()), now + Duration::from_secs(40))
+            .process_capture(
+                "Window C",
+                "app_c.exe",
+                3,
+                None,
+                rect.clone(),
+                Some(b"fake-png2".to_vec()),
+                now + Duration::from_secs(40),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(s3.trigger_reason, TriggerReason::WindowChange);

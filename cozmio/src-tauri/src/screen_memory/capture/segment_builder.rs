@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use ulid::Ulid;
 
-use crate::screen_memory::types::{FrameFact, SegmentFact};
 use crate::screen_memory::storage::writer::WriteRequest;
+use crate::screen_memory::types::{FrameFact, SegmentFact};
 
 /// Maximum gap in milliseconds before a new segment is started.
 const MAX_GAP_MS: i64 = 60_000;
@@ -106,8 +106,14 @@ impl SegmentBuilder {
                 .iter()
                 .max_by(|(name_a, count_a), (name_b, count_b)| {
                     count_a.cmp(count_b).then_with(|| {
-                        let first_a = seg.process_first_seen.get(name_a.as_str()).unwrap_or(&i32::MAX);
-                        let first_b = seg.process_first_seen.get(name_b.as_str()).unwrap_or(&i32::MAX);
+                        let first_a = seg
+                            .process_first_seen
+                            .get(name_a.as_str())
+                            .unwrap_or(&i32::MAX);
+                        let first_b = seg
+                            .process_first_seen
+                            .get(name_b.as_str())
+                            .unwrap_or(&i32::MAX);
                         // Earlier first-seen wins (lower index)
                         first_b.cmp(first_a)
                     })
@@ -276,11 +282,9 @@ mod tests {
 
         // Verify all 3 titles are collected
         let titles_json: String = conn
-            .query_row(
-                "SELECT window_titles_json FROM segments LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT window_titles_json FROM segments LIMIT 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let titles: Vec<String> = serde_json::from_str(&titles_json).unwrap();
         assert_eq!(titles.len(), 3, "should have 3 distinct titles");
@@ -312,11 +316,9 @@ mod tests {
 
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         let main_proc: Option<String> = conn
-            .query_row(
-                "SELECT main_process_name FROM segments LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT main_process_name FROM segments LIMIT 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(
             main_proc,

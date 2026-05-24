@@ -233,7 +233,9 @@ fn format_event_admission_section(events: &[EventAdmission], max_chars: usize) -
     clip(&lines.join("\n"), max_chars)
 }
 
-pub(super) fn format_hot_stable_context_channel(admission: &HotStableContextAdmission) -> Option<String> {
+pub(super) fn format_hot_stable_context_channel(
+    admission: &HotStableContextAdmission,
+) -> Option<String> {
     if admission.body.trim().is_empty() {
         return None;
     }

@@ -13,8 +13,8 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "read_segment",
     "get_screenshot",
     "get_neighbors",
-    "read_memory",   // Curator read-only API shared with Recall
-    "grep_memory",   // Curator read-only API shared with Recall
+    "read_memory", // Curator read-only API shared with Recall
+    "grep_memory", // Curator read-only API shared with Recall
 ];
 
 #[derive(Debug)]
@@ -38,10 +38,22 @@ impl RecallToolClient {
     /// Construct with an explicit base_url (used by tests to point at a mock server).
     pub fn with_base_url(base_url: String, token: String, data_dir: PathBuf) -> Self {
         let http = reqwest::Client::builder()
+            // The recall_agent always talks to a 127.0.0.1 endpoint. On Windows
+            // hosts with a local HTTP proxy (Clash, V2Ray, corporate proxy),
+            // reqwest's default proxy detection routes loopback requests
+            // through that proxy and the proxy synthesizes 5xx because it can
+            // not reach the (already-local) target. See
+            // `fact_stream::client::build_http_client` for the same fix.
+            .no_proxy()
             .timeout(Duration::from_secs(30))
             .build()
             .expect("build reqwest client");
-        Self { base_url, token, data_dir, http }
+        Self {
+            base_url,
+            token,
+            data_dir,
+            http,
+        }
     }
 
     /// Read the live endpoint + token from data_dir/cozmio/.
@@ -59,11 +71,7 @@ impl RecallToolClient {
 
     /// Execute a tool call. Whitelist-checked. Retries 5xx/network errors up to 2 times.
     /// Returns ToolResponse with ok flag, body, optional image_bytes (only get_screenshot).
-    pub async fn call(
-        &mut self,
-        tool_name: &str,
-        args: &serde_json::Value,
-    ) -> ToolResponse {
+    pub async fn call(&mut self, tool_name: &str, args: &serde_json::Value) -> ToolResponse {
         if !ALLOWED_TOOLS.contains(&tool_name) {
             return ToolResponse {
                 ok: false,
@@ -102,9 +110,9 @@ impl RecallToolClient {
 
                     if status.as_u16() == 401 && !token_reread_attempted {
                         token_reread_attempted = true;
-                        if let Ok(t) = std::fs::read_to_string(
-                            self.data_dir.join("cozmio").join("api_token"),
-                        ) {
+                        if let Ok(t) =
+                            std::fs::read_to_string(self.data_dir.join("cozmio").join("api_token"))
+                        {
                             self.token = t.trim().to_string();
                         }
                         continue;
@@ -123,11 +131,16 @@ impl RecallToolClient {
                         };
                     }
 
+                    let status_code = status.as_u16();
+                    let is_success = status.is_success();
                     let is_5xx = status.is_server_error();
-                    let body: serde_json::Value = resp
-                        .json()
-                        .await
-                        .unwrap_or(serde_json::json!({"error": "parse_failed"}));
+
+                    // Read raw bytes first so we can surface the body excerpt
+                    // even when it isn't JSON (proxy HTML, axum's plain-text
+                    // query-deserialization errors, empty bodies, etc.).
+                    let raw_bytes = resp.bytes().await.unwrap_or_default();
+                    let parsed: Result<serde_json::Value, serde_json::Error> =
+                        serde_json::from_slice(&raw_bytes);
 
                     if is_5xx && retry_count < max_retries {
                         let backoff = if retry_count == 0 {
@@ -140,22 +153,86 @@ impl RecallToolClient {
                         continue;
                     }
 
-                    let ok = status.is_success();
-                    let error = if !ok {
-                        body.get("error")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                            .or_else(|| Some(format!("http_status_{}", status.as_u16())))
-                    } else {
-                        None
+                    if is_success {
+                        match parsed {
+                            Ok(body) => {
+                                return ToolResponse {
+                                    ok: true,
+                                    body,
+                                    image_bytes: None,
+                                    duration_ms,
+                                    retry_count,
+                                    error: None,
+                                };
+                            }
+                            Err(e) => {
+                                // 2xx but body wasn't JSON — surface the parse
+                                // error and a clipped raw-body excerpt so the
+                                // model and trace can both see what came back.
+                                let excerpt = body_excerpt(&raw_bytes, 500);
+                                let err_msg = format!(
+                                    "parse_failed: {}: body={}",
+                                    clip_str(&e.to_string(), 200),
+                                    excerpt
+                                );
+                                return ToolResponse {
+                                    ok: false,
+                                    body: serde_json::json!({
+                                        "error": "parse_failed",
+                                        "raw_body": excerpt,
+                                    }),
+                                    image_bytes: None,
+                                    duration_ms,
+                                    retry_count,
+                                    error: Some(err_msg),
+                                };
+                            }
+                        }
+                    }
+
+                    // Non-2xx: tell the model what status came back, plus the
+                    // server's structured error fields when available, plus a
+                    // raw-body excerpt as a last resort for non-JSON bodies.
+                    let (body, err_msg) = match parsed {
+                        Ok(body) => {
+                            let server_err =
+                                body.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                            let server_detail =
+                                body.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+                            let mut msg = format!("http_{}", status_code);
+                            if !server_err.is_empty() {
+                                msg.push_str(": ");
+                                msg.push_str(server_err);
+                            }
+                            if !server_detail.is_empty() {
+                                msg.push_str(": ");
+                                msg.push_str(server_detail);
+                            }
+                            (body, msg)
+                        }
+                        Err(_) => {
+                            let excerpt = body_excerpt(&raw_bytes, 500);
+                            let msg = if excerpt.is_empty() {
+                                format!("http_{}", status_code)
+                            } else {
+                                format!("http_{}: {}", status_code, excerpt)
+                            };
+                            (
+                                serde_json::json!({
+                                    "error": format!("http_{}", status_code),
+                                    "raw_body": excerpt,
+                                }),
+                                msg,
+                            )
+                        }
                     };
                     return ToolResponse {
-                        ok,
+                        ok: false,
                         body,
                         image_bytes: None,
                         duration_ms,
                         retry_count,
-                        error,
+                        error: Some(err_msg),
                     };
                 }
                 Err(e) => {
@@ -199,6 +276,27 @@ fn build_query_string(args: &serde_json::Value) -> String {
         .join("&")
 }
 
+/// Clip a UTF-8 string to at most `max_chars` characters (not bytes), preserving
+/// codepoint boundaries so error strings containing non-ASCII don't panic.
+fn clip_str(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i >= max_chars {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Build a human-readable excerpt of an HTTP response body, clipped to
+/// `max_chars`. Bytes that aren't valid UTF-8 are replaced with U+FFFD.
+fn body_excerpt(bytes: &[u8], max_chars: usize) -> String {
+    let s = String::from_utf8_lossy(bytes);
+    clip_str(s.trim(), max_chars)
+}
+
 fn urlencode(s: &str) -> String {
     // Minimal percent-encoding for typical query values (Chinese keywords incl).
     let mut out = String::with_capacity(s.len());
@@ -219,7 +317,7 @@ mod tests {
 
     fn fake_client() -> RecallToolClient {
         RecallToolClient::with_base_url(
-            "http://127.0.0.1:1".to_string(),  // never reached for whitelist test
+            "http://127.0.0.1:1".to_string(), // never reached for whitelist test
             "tok".to_string(),
             std::env::temp_dir(),
         )
@@ -228,14 +326,15 @@ mod tests {
     #[tokio::test]
     async fn whitelist_rejects_unknown_tool_without_http_call() {
         let mut c = fake_client();
-        let resp = c
-            .call("delete_everything", &serde_json::json!({}))
-            .await;
+        let resp = c.call("delete_everything", &serde_json::json!({})).await;
         assert!(!resp.ok);
         assert_eq!(resp.duration_ms, 0, "no HTTP issued so duration is 0");
         assert_eq!(resp.retry_count, 0);
         assert!(
-            resp.error.as_deref().unwrap_or("").contains("tool_not_in_whitelist"),
+            resp.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("tool_not_in_whitelist"),
             "error must mention whitelist, got: {:?}",
             resp.error
         );
@@ -251,7 +350,11 @@ mod tests {
             );
             let resp = c.call(name, &serde_json::json!({})).await;
             assert!(
-                resp.error.as_deref().unwrap_or("").contains("tool_not_in_whitelist") == false,
+                resp.error
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("tool_not_in_whitelist")
+                    == false,
                 "tool {} must not be rejected by whitelist",
                 name
             );
@@ -263,14 +366,22 @@ mod tests {
         let args = serde_json::json!({"query": "7B 量化", "limit": 10});
         let qs = build_query_string(&args);
         // Two known fragments must appear (BTreeMap order preserves limit before query).
-        assert!(qs.contains("limit=10"), "limit fragment present, got: {}", qs);
-        assert!(qs.contains("query=7B%20"), "query is percent-encoded, got: {}", qs);
+        assert!(
+            qs.contains("limit=10"),
+            "limit fragment present, got: {}",
+            qs
+        );
+        assert!(
+            qs.contains("query=7B%20"),
+            "query is percent-encoded, got: {}",
+            qs
+        );
     }
 
     #[test]
     fn build_query_string_empty_for_non_object() {
         assert_eq!(build_query_string(&serde_json::json!(null)), "");
-        assert_eq!(build_query_string(&serde_json::json!([1,2,3])), "");
+        assert_eq!(build_query_string(&serde_json::json!([1, 2, 3])), "");
     }
 
     #[test]
@@ -292,5 +403,214 @@ mod tests {
         let c = r.unwrap();
         assert!(c.base_url.starts_with("http://127.0.0.1"));
         assert_eq!(c.token, "deadbeef");
+    }
+
+    // ------------------------------------------------------------------------
+    // Mock-server tests for the call() outcome surface.
+    //
+    // These cover the bug where any non-2xx response (or any 2xx with a
+    // non-JSON body) collapsed to err="parse_failed", hiding both the HTTP
+    // status code and the server-provided error/detail from the model.
+    // The pattern mirrors fact_stream::client::tests — bind on 127.0.0.1:0,
+    // serve a single handler, drive the client, then shut down.
+    // ------------------------------------------------------------------------
+
+    use axum::http::StatusCode as AxStatus;
+    use axum::routing::get as ax_get;
+    use axum::{Json as AxJson, Router};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    /// Spawn an axum mock on 127.0.0.1:0 with the supplied router and return
+    /// (port, shutdown_tx). The caller drops the runtime to terminate.
+    async fn spawn_mock(router: Router) -> (u16, tokio::sync::oneshot::Sender<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async {
+                    let _ = shutdown_rx.await;
+                })
+                .await
+                .ok();
+        });
+        // Brief delay so the listener is ready before the first request.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (port, shutdown_tx)
+    }
+
+    /// Mock returns 400 + the same JSON shape the real handler emits for
+    /// validation errors. Client must surface http_400 + error + detail
+    /// instead of the historic opaque "parse_failed".
+    #[tokio::test]
+    async fn list_segments_non_2xx_surfaces_status_and_server_error() {
+        let hits = Arc::new(AtomicU32::new(0));
+        let hits_for_route = hits.clone();
+
+        let app = Router::new().route(
+            "/tools/list_segments",
+            ax_get(move || {
+                let hits = hits_for_route.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (
+                        AxStatus::BAD_REQUEST,
+                        AxJson(json!({
+                            "error": "bad_range",
+                            "detail": "to_ts must be > from_ts"
+                        })),
+                    )
+                }
+            }),
+        );
+
+        let (port, shutdown) = spawn_mock(app).await;
+        let mut client = RecallToolClient::with_base_url(
+            format!("http://127.0.0.1:{port}"),
+            "tok".into(),
+            std::env::temp_dir(),
+        );
+
+        let resp = client
+            .call(
+                "list_segments",
+                &json!({"from_ts": 1, "to_ts": 1, "limit": 10}),
+            )
+            .await;
+
+        let _ = shutdown.send(());
+
+        assert!(!resp.ok, "non-2xx must mark ok=false");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "request must reach mock");
+        let err = resp.error.as_deref().unwrap_or("");
+        assert!(
+            err.contains("http_400"),
+            "error must surface the HTTP status, got: {err}"
+        );
+        assert!(
+            err.contains("bad_range"),
+            "error must surface the server's error field, got: {err}"
+        );
+        assert!(
+            err.contains("to_ts must be > from_ts"),
+            "error must surface the server's detail field, got: {err}"
+        );
+        assert!(
+            !err.starts_with("parse_failed"),
+            "non-2xx must NOT be reported as parse_failed, got: {err}"
+        );
+    }
+
+    /// Mock returns 200 + the exact JSON shape the real list_segments handler
+    /// produces. Client must mark ok=true and pass through the body fields.
+    #[tokio::test]
+    async fn list_segments_2xx_parses_real_response_shape() {
+        let app = Router::new().route(
+            "/tools/list_segments",
+            ax_get(|| async {
+                AxJson(json!({
+                    "segments": [
+                        {
+                            "segment_id": "seg-1",
+                            "started_at_ms": 1_700_000_000_000_i64,
+                            "ended_at_ms": 1_700_000_010_000_i64,
+                            "duration_ms": 10_000_i64,
+                            "main_process_name": "code.exe",
+                            "window_titles": ["VS Code"],
+                            "frame_count": 7,
+                            "thumbnail_frame_id": null
+                        }
+                    ],
+                    "count": 1
+                }))
+            }),
+        );
+
+        let (port, shutdown) = spawn_mock(app).await;
+        let mut client = RecallToolClient::with_base_url(
+            format!("http://127.0.0.1:{port}"),
+            "tok".into(),
+            std::env::temp_dir(),
+        );
+
+        let resp = client
+            .call(
+                "list_segments",
+                &json!({"from_ts": 1, "to_ts": 2, "limit": 10}),
+            )
+            .await;
+
+        let _ = shutdown.send(());
+
+        assert!(resp.ok, "2xx must mark ok=true, error={:?}", resp.error);
+        assert!(resp.error.is_none());
+        assert_eq!(resp.body["count"], 1, "count field must round-trip");
+        assert_eq!(
+            resp.body["segments"][0]["segment_id"], "seg-1",
+            "segments array must round-trip"
+        );
+    }
+
+    /// Mock returns 200 with a non-JSON body (e.g. an HTML page from a
+    /// misconfigured local proxy). Client must report parse_failed AND
+    /// include the body excerpt so the divergence is debuggable.
+    #[tokio::test]
+    async fn list_segments_2xx_with_non_json_body_reports_parse_failed_with_excerpt() {
+        let app = Router::new().route(
+            "/tools/list_segments",
+            ax_get(|| async {
+                (
+                    AxStatus::OK,
+                    [("content-type", "text/html")],
+                    "<html>not json at all</html>",
+                )
+            }),
+        );
+
+        let (port, shutdown) = spawn_mock(app).await;
+        let mut client = RecallToolClient::with_base_url(
+            format!("http://127.0.0.1:{port}"),
+            "tok".into(),
+            std::env::temp_dir(),
+        );
+
+        let resp = client
+            .call(
+                "list_segments",
+                &json!({"from_ts": 1, "to_ts": 2, "limit": 10}),
+            )
+            .await;
+
+        let _ = shutdown.send(());
+
+        assert!(!resp.ok);
+        let err = resp.error.as_deref().unwrap_or("");
+        assert!(
+            err.starts_with("parse_failed:"),
+            "2xx + non-JSON must be parse_failed, got: {err}"
+        );
+        assert!(
+            err.contains("not json at all"),
+            "parse_failed error must include body excerpt, got: {err}"
+        );
+    }
+
+    #[test]
+    fn clip_str_clips_unicode_safely() {
+        // Non-ASCII chars must not panic on byte-boundary slicing.
+        let s = "中文测试字符串非常长".repeat(50);
+        let clipped = clip_str(&s, 5);
+        // 5 chars of "中文测试字" plus the "..." marker
+        assert_eq!(clipped, "中文测试字...");
+    }
+
+    #[test]
+    fn body_excerpt_handles_invalid_utf8() {
+        let bytes = vec![b'h', b'i', 0xFF, 0xFE];
+        let out = body_excerpt(&bytes, 100);
+        // Should not panic; replacement char appears for the invalid bytes.
+        assert!(out.starts_with("hi"));
     }
 }
