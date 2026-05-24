@@ -1,11 +1,37 @@
 # OCR Runtime Acceleration Locked Plan
 
 Date: 2026-05-24
-Status: Locked draft for user review
+Status: Implementation in progress; execution ledger below is source-of-truth for this slice
 Type: Bugfix + performance infrastructure
 Scope: `screen_memory` OCR runtime only; no recall-agent prompt/model behavior changes
 
 ---
+
+## Execution Ledger — 2026-05-24 Evening
+
+This section anchors the current implementation work to the RP list below. Do not treat the OCR runtime slice as complete unless the relevant RP is marked `DONE`.
+
+| RP | Status | Evidence |
+|---|---|---|
+| RP-1 Benchmark harness | DONE | `scripts/ocr_benchmark.py`; `verification/ocr_runtime/bench_current_cpu.json`; `verification/ocr_runtime/bench_cpu_matrix.json`; `verification/ocr_runtime/bench_gpu.json`; `verification/ocr_runtime/bench_gpu_736.json` |
+| RP-2 Runtime capability probe | DONE | `scripts/paddle_ocr_daemon.py --probe --json --backend-id paddle_gpu_736 --device gpu:0 --det-limit-side-len 736` reports `compiled_with_cuda=true`, `cuda_device_count=1`, `ocr_init_ok=true`; Rust backend discovery now uses daemon probe rather than bare import |
+| RP-3 GPU isolated env | DONE_WITH_CAVEAT | `verification/ocr_runtime/venv-gpu/Scripts/python.exe` is Python 3.12.13 with `paddlepaddle-gpu 3.2.2` and `paddleocr 3.5.0`; `gpu_python_path.txt` points to it; `paddle_gpu_736` benchmark passes latency gate. Caveat: `scripts/setup_ocr_gpu_env.ps1 -VerifyOnly` still uses a fragile `paddle.utils.run_check()` verification path and must be switched to daemon probe once Windows mapped-file lock releases. |
+| RP-4 CPU optimized matrix | DONE_FAIL | `verification/ocr_runtime/bench_cpu_matrix.json` records all CPU candidates failing at `import_paddleocr` in base Anaconda, rooted in broken base PaddleOCR/Paddle DLL environment. This is evidence to avoid base Anaconda for runtime selection, not evidence to delete PaddleOCR. |
+| RP-5 Remove supervisor blocking | DONE | `capture_probe_ocr_runtime_after_encoding_fix.json`: 90s capture wrote 89 frames and 1 segment while OCR ran in background; MP4 sample decodable. OCR no longer blocks frame capture. |
+| RP-6 Remove per-frame MP4 extraction | NOT_STARTED | Current live MP4 path still falls back to temp JPEG/live screenshot for OCR; sidecar image stream is still the next concrete task. |
+| RP-7 Capture-probe latency gate | PARTIAL | `capture_probe_ocr_runtime_after_encoding_fix.json` proves OCR progress (`48` done frames, `4415` `ocr_text` rows), but report still lacks structured `ocr_backend` and `ocr_latency` fields. `bench_gpu_736.json` contains the latency evidence for now: `predict_ms.p50=1614.98`, `total_ms.p95=2124.72`. |
+| RP-8 Flywheel docs update | IN_PROGRESS | Must update `verification/last_result.json`, `feature_list.json`, and `claude-progress.txt` after final verification. |
+
+Current selected backend:
+
+```text
+Selected OCR backend: paddle_gpu_736
+Reason: isolated GPU env is reliable enough for daemon init and fixture benchmark; 736 detection side length is the first measured candidate with p95 total latency below 3000ms.
+GPU result: PASS on benchmark (`total_ms.p95=2124.72`); PASS on capture-probe progress (`48` done frames, `4415` OCR rows); live 1080p throughput still below 1Hz.
+Best CPU result: FAIL in base Anaconda (`import_paddleocr` failure across CPU matrix).
+Capture-probe result: PASS for OCR progress, frames, segments, and MP4 decodability; PARTIAL for latency gate because structured latency fields are not in `capture_probe.rs` yet.
+Next step: implement RP-6 OCR sidecar image stream and RP-7 structured latency fields, then rerun capture-probe.
+```
 
 ## 0. Goal
 
@@ -566,4 +592,3 @@ Out of scope:
 - D. The plan fixes architecture-level blocking, not just package installation.
 - E. All persisted OCR data remains factual text/bbox/confidence/frame refs.
 - F. The final decision is evidence-gated through benchmark JSON and capture-probe.
-

@@ -72,6 +72,12 @@ BACKENDS: Dict[str, Dict[str, Any]] = {
         det_limit_side_len=736,
     ),
     "paddle_gpu": backend_config("paddle_gpu", device="gpu:0", enable_mkldnn=False),
+    "paddle_gpu_736": backend_config(
+        "paddle_gpu_736",
+        device="gpu:0",
+        enable_mkldnn=False,
+        det_limit_side_len=736,
+    ),
 }
 
 MATRICES: Dict[str, List[str]] = {
@@ -83,6 +89,7 @@ MATRICES: Dict[str, List[str]] = {
         "cpu_hpi_8",
         "cpu_mkldnn_8_736",
     ],
+    "gpu": ["paddle_gpu", "paddle_gpu_736"],
 }
 
 SYNTHETIC_LINES = [

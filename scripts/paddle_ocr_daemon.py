@@ -224,7 +224,7 @@ def emit_probe(args):
             ocr_init_ok=ocr_init_ok,
         )
         exit_code = 1
-    print(json.dumps(diagnostics, ensure_ascii=False), flush=True)
+    print(json.dumps(diagnostics, ensure_ascii=True), flush=True)
     return exit_code
 
 
@@ -269,7 +269,7 @@ def main():
         paddleocr_import_ok=True,
         ocr_init_ok=False,
     )
-    log("runtime_diagnostics " + json.dumps(diagnostics, ensure_ascii=False))
+    log("runtime_diagnostics " + json.dumps(diagnostics, ensure_ascii=True))
     log(
         "loading PaddleOCR "
         f"(backend_id={args.backend_id}, device={args.device}, "
@@ -338,7 +338,7 @@ def main():
             "parse_ms": parse_ms,
             "total_ms": elapsed_ms(total_start),
         }
-        print(json.dumps(resp, ensure_ascii=False), flush=True)
+        print(json.dumps(resp, ensure_ascii=True), flush=True)
     return 0
 
 
