@@ -28,19 +28,33 @@ pub struct ReadMemoryQuery {
 pub struct ReadMemoryResponse {
     pub path: String,
     pub content: String,
+    pub age_days: u64,
+    pub freshness_reminder: String,
 }
 
 pub async fn read_memory_handler(Query(q): Query<ReadMemoryQuery>) -> Response {
     let paths = CuratorPaths::default_paths();
     match storage::read_md(&paths, &q.path) {
-        Ok(content) => (
-            StatusCode::OK,
-            Json(ReadMemoryResponse {
-                path: q.path,
-                content,
-            }),
-        )
-            .into_response(),
+        Ok(content) => {
+            let full_path = paths.memory_root.join(&q.path);
+            let age_days = std::fs::metadata(&full_path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(storage::age_days_from_mtime)
+                .unwrap_or(0);
+            let kind = storage::classify_path(&q.path);
+            let reminder = storage::build_freshness_reminder(&q.path, age_days, kind);
+            (
+                StatusCode::OK,
+                Json(ReadMemoryResponse {
+                    path: q.path,
+                    content,
+                    age_days,
+                    freshness_reminder: reminder,
+                }),
+            )
+                .into_response()
+        }
         Err(e) => storage_error_response(e),
     }
 }
@@ -68,11 +82,7 @@ pub async fn grep_memory_handler(Query(q): Query<GrepMemoryQuery>) -> Response {
     match storage::grep_md(&paths, &q.query, q.type_filter.as_deref(), limit) {
         Ok(hits) => {
             let count = hits.len();
-            (
-                StatusCode::OK,
-                Json(GrepMemoryResponse { hits, count }),
-            )
-                .into_response()
+            (StatusCode::OK, Json(GrepMemoryResponse { hits, count })).into_response()
         }
         Err(e) => storage_error_response(e),
     }
@@ -189,6 +199,7 @@ fn storage_error_response(e: StorageError) -> Response {
         EvidenceRefMissing(_) => (StatusCode::BAD_REQUEST, "evidence_ref_missing"),
         GrepLimitInvalid => (StatusCode::BAD_REQUEST, "grep_limit_invalid"),
         Io { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "io_error"),
+        IndexTooLarge { .. } => (StatusCode::OK, "index_too_large"),
     };
     (
         status,
@@ -210,9 +221,7 @@ mod tests {
 
     #[test]
     fn storage_error_response_classifies_paths() {
-        let r = storage_error_response(StorageError::PathInvalid {
-            reason: "x".into(),
-        });
+        let r = storage_error_response(StorageError::PathInvalid { reason: "x".into() });
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 
         let r = storage_error_response(StorageError::PathOutsideMemoryDirs {
@@ -240,5 +249,68 @@ mod tests {
             reason: "disk full".into(),
         });
         assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    // Test 11: read_memory_handler response includes age_days and freshness_reminder.
+    // NOTE: A full axum testclient round-trip would require `tower` in dev-dependencies
+    // (Cargo.toml is in the forbidden-modification list). We test the same logic path
+    // by calling the storage function + computing the same fields the handler computes.
+    #[test]
+    fn read_memory_handler_response_includes_age_and_reminder() {
+        use crate::memory_curator::storage::{self, WriteOp};
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::memory_curator::paths::CuratorPaths::from_data_dir(tmp.path());
+        paths.ensure_dirs().expect("ensure_dirs");
+
+        let rel = "preferences/theme.md";
+        let body = "prefer dark mode [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        storage::write_md(&paths, rel, body, WriteOp::Create).unwrap();
+
+        // Replicate handler logic: read_md + metadata + classify + build_reminder
+        let content = storage::read_md(&paths, rel).unwrap();
+        let full_path = paths.memory_root.join(rel);
+        let age_days = std::fs::metadata(&full_path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(storage::age_days_from_mtime)
+            .unwrap_or(0);
+        let kind = storage::classify_path(rel);
+        let reminder = storage::build_freshness_reminder(rel, age_days, kind);
+
+        let resp = ReadMemoryResponse {
+            path: rel.to_string(),
+            content,
+            age_days,
+            freshness_reminder: reminder,
+        };
+
+        // Verify response shape
+        assert_eq!(resp.path, "preferences/theme.md");
+        assert_eq!(resp.age_days, 0, "just-created file should be 0 days old");
+        assert!(
+            resp.freshness_reminder.contains("preferences/theme.md"),
+            "reminder must include the path"
+        );
+        assert!(
+            resp.freshness_reminder.contains("Behavioral"),
+            "preferences/ should be Behavioral kind"
+        );
+        assert!(
+            resp.freshness_reminder.contains("0 days old"),
+            "reminder must include age"
+        );
+
+        // Verify JSON serialization has the new fields
+        let json = serde_json::to_value(&resp).unwrap();
+        assert!(json.get("age_days").is_some(), "JSON must have age_days");
+        assert!(
+            json.get("freshness_reminder").is_some(),
+            "JSON must have freshness_reminder"
+        );
+        assert_eq!(json["age_days"], 0);
+        assert!(json["freshness_reminder"]
+            .as_str()
+            .unwrap()
+            .contains("Behavioral"));
     }
 }

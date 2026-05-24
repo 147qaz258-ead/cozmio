@@ -40,9 +40,7 @@ pub fn append(paths: &CuratorPaths, entry: &ConsumptionLedgerEntry) -> std::io::
 /// Scan all ledger entries and return per-session-id the highest
 /// `consumed_to_event_idx`. Sessions never appearing in any entry are absent
 /// from the map. Malformed lines are silently skipped.
-pub fn scan_consumed_cursors(
-    paths: &CuratorPaths,
-) -> std::io::Result<HashMap<String, u64>> {
+pub fn scan_consumed_cursors(paths: &CuratorPaths) -> std::io::Result<HashMap<String, u64>> {
     let mut map: HashMap<String, u64> = HashMap::new();
     if !paths.ledger_file.exists() {
         return Ok(map);
@@ -161,11 +159,51 @@ pub fn entry_count(paths: &CuratorPaths) -> std::io::Result<usize> {
     Ok(count)
 }
 
+/// Count runs by abstain reason over the last `last_n` entries.
+///
+/// Returns a map from reason string to count. Entries with `abstain: None`
+/// are counted under key `"completed"`. Malformed lines are silently skipped.
+pub fn count_runs_by_abstain_reason(
+    paths: &CuratorPaths,
+    last_n: usize,
+) -> std::io::Result<HashMap<String, u32>> {
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    if !paths.ledger_file.exists() {
+        return Ok(counts);
+    }
+    // Read all entries, then take the last N.
+    let file = File::open(&paths.ledger_file)?;
+    let reader = BufReader::new(file);
+    let mut entries: Vec<ConsumptionLedgerEntry> = Vec::new();
+    for line in reader.lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<ConsumptionLedgerEntry>(&line) {
+            entries.push(entry);
+        }
+    }
+    // Take the last N entries (chronologically most recent).
+    let start = entries.len().saturating_sub(last_n);
+    for entry in &entries[start..] {
+        let key = match &entry.abstain {
+            Some(a) => a.reason.clone(),
+            None => "completed".to_string(),
+        };
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    Ok(counts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::memory_curator::schema::{
-        ConsumedTrace, ConsumptionLedgerEntry, TokensUsed, TriggerReason,
+        AbstainReason, ConsumedTrace, ConsumptionLedgerEntry, TokensUsed, TriggerReason,
     };
     use std::io::Write as _;
 
@@ -326,17 +364,25 @@ mod tests {
         // New empty replacement exists.
         assert!(p.ledger_file.exists());
         let content = std::fs::read_to_string(&p.ledger_file).unwrap();
-        assert!(content.is_empty(), "replacement must be empty, got {:?}", content);
+        assert!(
+            content.is_empty(),
+            "replacement must be empty, got {:?}",
+            content
+        );
         // Quarantined file exists.
         let entries: Vec<_> = std::fs::read_dir(&p.memory_curator_root)
             .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
-        let any_broken = entries.iter().any(|n| {
-            n.starts_with("consumption.broken-") && n.ends_with(".jsonl")
-        });
-        assert!(any_broken, "expected a consumption.broken-*.jsonl file in {:?}", entries);
+        let any_broken = entries
+            .iter()
+            .any(|n| n.starts_with("consumption.broken-") && n.ends_with(".jsonl"));
+        assert!(
+            any_broken,
+            "expected a consumption.broken-*.jsonl file in {:?}",
+            entries
+        );
     }
 
     #[test]
@@ -369,5 +415,126 @@ mod tests {
         }
         append(&p, &make_entry("r3", 3, 3000)).unwrap();
         assert_eq!(entry_count(&p).unwrap(), 3);
+    }
+
+    // ---------- RP-V2-3: count_runs_by_abstain_reason tests ----------
+
+    fn make_entry_with_abstain(
+        id: &str,
+        session_a_to: u64,
+        ended_at: i64,
+        abstain: Option<AbstainReason>,
+    ) -> ConsumptionLedgerEntry {
+        ConsumptionLedgerEntry {
+            curator_run_id: id.to_string(),
+            started_at_ms: 0,
+            ended_at_ms: ended_at,
+            trigger_reason: TriggerReason::Manual,
+            consumed_traces: vec![ConsumedTrace {
+                session_id: "session_a".to_string(),
+                consumed_event_count: session_a_to + 1,
+                consumed_to_event_idx: session_a_to,
+            }],
+            actions: vec![],
+            abstain,
+            tokens_used: TokensUsed::default(),
+            total_steps: 0,
+            model: "test-model".to_string(),
+            cozmio_version: "0.1.0".to_string(),
+        }
+    }
+
+    #[test]
+    fn count_runs_by_abstain_reason_groups_correctly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths_for(&tmp);
+
+        // 2 completed (no abstain)
+        append(&p, &make_entry_with_abstain("r1", 1, 1000, None)).unwrap();
+        append(&p, &make_entry_with_abstain("r2", 2, 2000, None)).unwrap();
+        // 1 no_op_gate
+        append(
+            &p,
+            &make_entry_with_abstain(
+                "r3",
+                3,
+                3000,
+                Some(AbstainReason {
+                    reason: "no_op_gate".to_string(),
+                    detail: None,
+                }),
+            ),
+        )
+        .unwrap();
+        // 2 model_self_abstain
+        append(
+            &p,
+            &make_entry_with_abstain(
+                "r4",
+                4,
+                4000,
+                Some(AbstainReason {
+                    reason: "model_self_abstain".to_string(),
+                    detail: None,
+                }),
+            ),
+        )
+        .unwrap();
+        append(
+            &p,
+            &make_entry_with_abstain(
+                "r5",
+                5,
+                5000,
+                Some(AbstainReason {
+                    reason: "model_self_abstain".to_string(),
+                    detail: None,
+                }),
+            ),
+        )
+        .unwrap();
+
+        let counts = count_runs_by_abstain_reason(&p, 100).unwrap();
+        assert_eq!(counts.get("completed"), Some(&2));
+        assert_eq!(counts.get("no_op_gate"), Some(&1));
+        assert_eq!(counts.get("model_self_abstain"), Some(&2));
+        assert_eq!(counts.len(), 3);
+    }
+
+    #[test]
+    fn count_runs_by_abstain_reason_handles_empty_ledger() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths_for(&tmp);
+        let counts = count_runs_by_abstain_reason(&p, 10).unwrap();
+        assert!(counts.is_empty());
+    }
+
+    #[test]
+    fn count_runs_by_abstain_reason_respects_last_n_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths_for(&tmp);
+
+        // 3 entries: r1 (completed), r2 (no_op_gate), r3 (completed)
+        append(&p, &make_entry_with_abstain("r1", 1, 1000, None)).unwrap();
+        append(
+            &p,
+            &make_entry_with_abstain(
+                "r2",
+                2,
+                2000,
+                Some(AbstainReason {
+                    reason: "no_op_gate".to_string(),
+                    detail: None,
+                }),
+            ),
+        )
+        .unwrap();
+        append(&p, &make_entry_with_abstain("r3", 3, 3000, None)).unwrap();
+
+        // last_n=2 should only count r2 and r3
+        let counts = count_runs_by_abstain_reason(&p, 2).unwrap();
+        assert_eq!(counts.get("completed"), Some(&1));
+        assert_eq!(counts.get("no_op_gate"), Some(&1));
+        assert_eq!(counts.len(), 2);
     }
 }

@@ -34,6 +34,20 @@ pub const TRIGGER_TRACE_TOKEN_THRESHOLD: u64 = 5000;
 /// Single memory md file token threshold to fire trigger.
 pub const TRIGGER_MEMORY_FILE_TOKEN_THRESHOLD: u64 = 8000;
 
+/// Idle threshold in seconds before non-emergency triggers fire.
+pub const IDLE_THRESHOLD_SECS: u64 = 1800;
+
+/// Hard limit on pending trace tokens — fires regardless of idle state.
+pub const TRIGGER_TRACE_HARD_LIMIT: u64 = 50_000;
+
+/// AbstainReason.reason 字段的标准值集合。约定字符串而非 enum 是为了向后兼容
+/// 旧 ledger 反序列化（reason 是 String 不是 enum）。
+pub const ABSTAIN_REASON_NO_OP_GATE: &str = "no_op_gate";
+pub const ABSTAIN_REASON_MODEL_SELF: &str = "model_self_abstain";
+pub const ABSTAIN_REASON_MAX_STEPS: &str = "max_steps_exceeded";
+pub const ABSTAIN_REASON_ALREADY_RUNNING: &str = "already_running";
+pub const ABSTAIN_REASON_MODEL_FAILED: &str = "model_call_failed";
+
 /// Approximate tokens = chars / TOKEN_CHAR_DIVISOR.
 /// Spec §3.1 acknowledges this approximation.
 pub const TOKEN_CHAR_DIVISOR: u64 = 4;
@@ -41,9 +55,23 @@ pub const TOKEN_CHAR_DIVISOR: u64 = 4;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
 pub enum TriggerReason {
-    TraceAccumulated { tokens: u64 },
-    HighPriorityFeedback { count: u64 },
-    MemoryFileOversized { path: String, tokens: u64 },
+    TraceAccumulated {
+        tokens: u64,
+    },
+    HighPriorityFeedback {
+        count: u64,
+    },
+    MemoryFileOversized {
+        path: String,
+        tokens: u64,
+    },
+    TraceAccumulatedAfterIdle {
+        tokens: u64,
+        idle_secs: u64,
+    },
+    TraceHardLimit {
+        tokens: u64,
+    },
     /// Future extension slot §12.1 — manual user trigger from frontend.
     Manual,
 }
@@ -120,6 +148,11 @@ mod tests {
                 path: "decisions/2026-05-22-foo.md".to_string(),
                 tokens: 9001,
             },
+            TriggerReason::TraceAccumulatedAfterIdle {
+                tokens: 6000,
+                idle_secs: 2000,
+            },
+            TriggerReason::TraceHardLimit { tokens: 51000 },
         ];
         for case in cases {
             let s = serde_json::to_string(&case).expect("serialize");
@@ -176,8 +209,7 @@ mod tests {
             cozmio_version: "0.1.0".to_string(),
         };
         let s = serde_json::to_string(&entry).expect("serialize");
-        let back: ConsumptionLedgerEntry =
-            serde_json::from_str(&s).expect("deserialize");
+        let back: ConsumptionLedgerEntry = serde_json::from_str(&s).expect("deserialize");
         assert_eq!(back.curator_run_id, entry.curator_run_id);
         assert_eq!(back.started_at_ms, entry.started_at_ms);
         assert_eq!(back.ended_at_ms, entry.ended_at_ms);
@@ -189,5 +221,16 @@ mod tests {
         assert_eq!(back.tokens_used.completion, 512);
         assert_eq!(back.model, "test-model");
         assert_eq!(back.cozmio_version, "0.1.0");
+    }
+
+    #[test]
+    fn abstain_reason_constants_match_expected_strings() {
+        // These exact strings are used in ledger JSONL for backward compatibility.
+        // Changing them would break deserialization of old entries.
+        assert_eq!(ABSTAIN_REASON_NO_OP_GATE, "no_op_gate");
+        assert_eq!(ABSTAIN_REASON_MODEL_SELF, "model_self_abstain");
+        assert_eq!(ABSTAIN_REASON_MAX_STEPS, "max_steps_exceeded");
+        assert_eq!(ABSTAIN_REASON_ALREADY_RUNNING, "already_running");
+        assert_eq!(ABSTAIN_REASON_MODEL_FAILED, "model_call_failed");
     }
 }

@@ -29,6 +29,12 @@ use crate::memory_curator::evidence_ref::{
 use crate::memory_curator::paths::CuratorPaths;
 use crate::memory_curator::schema::MEMORY_DIR_NAMES;
 
+// ---------- Constants for INDEX.md ----------
+
+const INDEX_FILENAME: &str = "INDEX.md";
+const INDEX_LINE_HARD_LIMIT: usize = 200;
+const INDEX_DESCRIPTION_MAX_CHARS: usize = 80;
+
 // ---------- Error type ----------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +53,8 @@ pub enum StorageError {
     Io { reason: String },
     /// grep limit must be 1..=200.
     GrepLimitInvalid,
+    /// INDEX.md exceeds the 200-line hard limit. The file was still written.
+    IndexTooLarge { line_count: usize },
 }
 
 impl std::fmt::Display for StorageError {
@@ -71,6 +79,13 @@ impl std::fmt::Display for StorageError {
             StorageError::Io { reason } => write!(f, "io error: {}", reason),
             StorageError::GrepLimitInvalid => {
                 write!(f, "grep limit must be between 1 and 200 inclusive")
+            }
+            StorageError::IndexTooLarge { line_count } => {
+                write!(
+                    f,
+                    "INDEX.md has {} lines, exceeds hard limit of {}",
+                    line_count, INDEX_LINE_HARD_LIMIT
+                )
             }
         }
     }
@@ -112,6 +127,64 @@ pub struct GrepHit {
     pub status: String,
     /// RFC3339 UTC timestamp of the file's mtime; "" if unavailable.
     pub modified_at: String,
+    /// Days since the file was last modified; 0 if mtime unavailable.
+    pub age_days: u64,
+    /// Freshness reminder hint based on age and path category.
+    pub freshness_reminder: String,
+}
+
+// ---------- Freshness reminder ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReminderKind {
+    /// preferences/, lessons/ — apply directly without verification.
+    Behavioral,
+    /// facts/, procedures/ — may be stale, verify before asserting.
+    Factual,
+    /// decisions/, open_questions/ — user may have changed their mind.
+    Decision,
+}
+
+/// Classify a rel_path into a `ReminderKind` based on its top-level directory.
+/// Unknown top-level dirs fall back to `Factual`.
+pub fn classify_path(rel_path: &str) -> ReminderKind {
+    if rel_path.starts_with("preferences/") || rel_path.starts_with("lessons/") {
+        ReminderKind::Behavioral
+    } else if rel_path.starts_with("decisions/") || rel_path.starts_with("open_questions/") {
+        ReminderKind::Decision
+    } else {
+        ReminderKind::Factual
+    }
+}
+
+/// Build a freshness reminder string from the path, age, and kind.
+pub fn build_freshness_reminder(rel_path: &str, age_days: u64, kind: ReminderKind) -> String {
+    let kind_hint = match kind {
+        ReminderKind::Behavioral => {
+            "Behavioral rules (preferences/lessons) apply directly without verification."
+        }
+        ReminderKind::Factual => {
+            "Factual claims (paths, function names, system state) may be stale. \
+             Verify against current state before asserting."
+        }
+        ReminderKind::Decision => {
+            "Decisions reflect what was decided at write time. \
+             User may have changed their mind. Confirm if recent answer must follow."
+        }
+    };
+    format!(
+        "This memory ({}) is {} days old. {}",
+        rel_path, age_days, kind_hint
+    )
+}
+
+/// Compute age in whole days from a `SystemTime` mtime.
+/// Returns 0 if mtime is in the future or unavailable.
+pub fn age_days_from_mtime(mtime: std::time::SystemTime) -> u64 {
+    use std::time::SystemTime;
+    let now = SystemTime::now();
+    let dur = now.duration_since(mtime).unwrap_or_default();
+    dur.as_secs() / 86400
 }
 
 // ---------- Path safety (shared) ----------
@@ -267,10 +340,7 @@ pub fn grep_md(
     let query_lower = query.to_lowercase();
     let mut hits: Vec<GrepHit> = Vec::new();
 
-    for entry in WalkDir::new(memory_root)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
+    for entry in WalkDir::new(memory_root).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
         if !path.is_file() {
             continue;
@@ -339,12 +409,30 @@ pub fn grep_md(
         let modified_at = file_modified_rfc3339(path);
         let evidence_refs_count = count_evidence_refs(&content);
 
+        // Compute age_days and freshness_reminder from mtime.
+        let (age_days, freshness_reminder) = {
+            let kind = classify_path(&rel_str);
+            match std::fs::metadata(path).ok().and_then(|m| m.modified().ok()) {
+                Some(mtime) => {
+                    let days = age_days_from_mtime(mtime);
+                    let reminder = build_freshness_reminder(&rel_str, days, kind);
+                    (days, reminder)
+                }
+                None => {
+                    let reminder = build_freshness_reminder(&rel_str, 0, kind);
+                    (0, reminder)
+                }
+            }
+        };
+
         hits.push(GrepHit {
             path: rel_str,
             matched_lines,
             evidence_refs_count,
             status,
             modified_at,
+            age_days,
+            freshness_reminder,
         });
     }
 
@@ -507,6 +595,148 @@ pub fn supersede(
     Ok(())
 }
 
+// ---------- INDEX.md rebuild ----------
+
+/// Scan all 6 top-level dirs for `*.md` files (non-recursive within each dir,
+/// skipping INDEX.md itself). Group by directory, extract first-line description
+/// and age_days, and write an atomic INDEX.md.
+///
+/// Returns:
+/// - `Ok(())` on success.
+/// - `Err(StorageError::IndexTooLarge { line_count })` if total lines > 200
+///   (INDEX.md was still written, caller should trigger cleanup).
+/// - `Err(StorageError::Io { .. })` on filesystem errors.
+pub fn rebuild_index(paths: &CuratorPaths) -> Result<(), StorageError> {
+    use std::fmt::Write;
+
+    let mut buf = String::new();
+    writeln!(buf, "# Memory Index (auto-generated, do not edit)").ok();
+    writeln!(
+        buf,
+        "Generated: {}",
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    )
+    .ok();
+
+    let mut lines_after_header = 0usize;
+
+    for dir_name in MEMORY_DIR_NAMES {
+        let dir = paths.memory_root.join(dir_name);
+        if !dir.exists() {
+            continue;
+        }
+
+        let mut entries: Vec<(String, String, u64, Option<String>)> = Vec::new();
+        // (rel_path, description, age_days, superseded_by)
+
+        for ent in
+            std::fs::read_dir(&dir).map_err(|e| StorageError::Io {
+                reason: e.to_string(),
+            })?
+        {
+            let ent = ent.map_err(|e| StorageError::Io {
+                reason: e.to_string(),
+            })?;
+            let path = ent.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            if path
+                .file_name()
+                .map(|n| n == INDEX_FILENAME)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+
+            let rel = format!(
+                "{}/{}",
+                dir_name,
+                path.file_name().unwrap().to_string_lossy()
+            );
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            let first_line = content
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("# ")
+                .trim();
+            let desc = clip(first_line, INDEX_DESCRIPTION_MAX_CHARS);
+            let age = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(age_days_from_mtime)
+                .unwrap_or(0);
+            let superseded = extract_superseded_by(&content);
+            entries.push((rel, desc, age, superseded));
+        }
+        if entries.is_empty() {
+            continue;
+        }
+
+        // Sort by age ascending (newest first).
+        entries.sort_by(|a, b| a.2.cmp(&b.2));
+
+        writeln!(buf).ok();
+        writeln!(buf, "## {}/", dir_name).ok();
+        lines_after_header += 2;
+        for (rel, desc, age, superseded) in entries {
+            let suffix = match superseded {
+                Some(s) => format!(" (superseded_by:{})", s),
+                None => String::new(),
+            };
+            writeln!(buf, "- [{}] -- {} . {}d{}", rel, desc, age, suffix).ok();
+            lines_after_header += 1;
+        }
+    }
+
+    // Write INDEX.md atomically (.tmp + rename).
+    let target = paths.memory_root.join(INDEX_FILENAME);
+    let tmp = paths
+        .memory_root
+        .join(format!("{}.tmp", INDEX_FILENAME));
+    std::fs::write(&tmp, &buf).map_err(|e| StorageError::Io {
+        reason: e.to_string(),
+    })?;
+    std::fs::rename(&tmp, &target).map_err(|e| StorageError::Io {
+        reason: e.to_string(),
+    })?;
+
+    if lines_after_header > INDEX_LINE_HARD_LIMIT {
+        return Err(StorageError::IndexTooLarge {
+            line_count: lines_after_header,
+        });
+    }
+    Ok(())
+}
+
+/// Clip a string to `max` characters, appending "..." if truncated.
+fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i >= max {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Extract the superseded_by target from the last 10 lines of content.
+/// Looks for `**状态**：superseded_by:<path>` (Chinese colon).
+fn extract_superseded_by(content: &str) -> Option<String> {
+    for line in content.lines().rev().take(10) {
+        if let Some(rest) = line.strip_prefix("**状态**：superseded_by:") {
+            return Some(rest.trim().to_string());
+        }
+    }
+    None
+}
+
 // ---------- Tests ----------
 
 #[cfg(test)]
@@ -520,8 +750,7 @@ mod tests {
         (tmp, p)
     }
 
-    const SAMPLE_BODY: &str =
-        "decision body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nsecond line\n";
+    const SAMPLE_BODY: &str = "decision body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nsecond line\n";
 
     // 1
     #[test]
@@ -569,7 +798,10 @@ mod tests {
         let err = validate_and_resolve(&paths.memory_root, "C:\\windows\\system32").unwrap_err();
         match err {
             StorageError::PathInvalid { .. } | StorageError::PathOutsideMemoryDirs { .. } => {}
-            other => panic!("expected PathInvalid or PathOutsideMemoryDirs, got {:?}", other),
+            other => panic!(
+                "expected PathInvalid or PathOutsideMemoryDirs, got {:?}",
+                other
+            ),
         }
     }
 
@@ -657,8 +889,8 @@ mod tests {
     #[test]
     fn write_md_update_fails_when_missing() {
         let (_t, paths) = setup();
-        let err = write_md(&paths, "decisions/missing.md", SAMPLE_BODY, WriteOp::Update)
-            .unwrap_err();
+        let err =
+            write_md(&paths, "decisions/missing.md", SAMPLE_BODY, WriteOp::Update).unwrap_err();
         match err {
             StorageError::FileNotFound { rel_path } => {
                 assert_eq!(rel_path, "decisions/missing.md");
@@ -673,8 +905,7 @@ mod tests {
         let (_t, paths) = setup();
         let rel = "decisions/upd.md";
         write_md(&paths, rel, SAMPLE_BODY, WriteOp::Create).unwrap();
-        let new_body =
-            "updated body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nrev 2\n";
+        let new_body = "updated body [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nrev 2\n";
         write_md(&paths, rel, new_body, WriteOp::Update).unwrap();
         let out = read_md(&paths, rel).unwrap();
         assert_eq!(out, new_body);
@@ -684,8 +915,8 @@ mod tests {
     #[test]
     fn write_md_rejects_no_evidence_ref() {
         let (_t, paths) = setup();
-        let err = write_md(&paths, "decisions/bad.md", "no refs here", WriteOp::Create)
-            .unwrap_err();
+        let err =
+            write_md(&paths, "decisions/bad.md", "no refs here", WriteOp::Create).unwrap_err();
         match err {
             StorageError::EvidenceRefMissing(reason) => {
                 assert!(reason.contains("at least one"));
@@ -700,7 +931,11 @@ mod tests {
         let (_t, paths) = setup();
         let rel = "decisions/cozmio/feature-x.md";
         write_md(&paths, rel, SAMPLE_BODY, WriteOp::Create).unwrap();
-        let full = paths.memory_root.join("decisions").join("cozmio").join("feature-x.md");
+        let full = paths
+            .memory_root
+            .join("decisions")
+            .join("cozmio")
+            .join("feature-x.md");
         assert!(full.exists());
     }
 
@@ -714,10 +949,7 @@ mod tests {
         let hits = grep_md(&paths, "rk3588", None, 50).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "decisions/rk.md");
-        assert!(hits[0]
-            .matched_lines
-            .iter()
-            .any(|l| l.contains("RK3588")));
+        assert!(hits[0].matched_lines.iter().any(|l| l.contains("RK3588")));
         assert_eq!(hits[0].evidence_refs_count, 1);
         assert_eq!(hits[0].status, "accepted");
     }
@@ -766,7 +998,11 @@ mod tests {
             let body = format!(
                 "hit [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8{}]\n",
                 // Append a varying char so each evidence ref is distinct but >=8 chars
-                if i < 9 { i.to_string() } else { "W".to_string() }
+                if i < 9 {
+                    i.to_string()
+                } else {
+                    "W".to_string()
+                }
             );
             write_md(&paths, &rel, &body, WriteOp::Create).unwrap();
         }
@@ -896,11 +1132,355 @@ mod tests {
         let hits = grep_md(&paths, "decision body", None, 50).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "decisions/cozmio/sub/feature.md");
-        assert!(!hits[0].path.contains('\\'), "path must not contain backslash");
+        assert!(
+            !hits[0].path.contains('\\'),
+            "path must not contain backslash"
+        );
 
         // Also verify serde_json output is forward-slashed.
         let json = serde_json::to_string(&hits[0]).unwrap();
         assert!(json.contains("decisions/cozmio/sub/feature.md"));
         assert!(!json.contains("\\\\"));
+    }
+
+    // ---- Freshness reminder tests (RP-V2-2) ----
+
+    // 21
+    #[test]
+    fn classify_path_behavioral_for_preferences() {
+        assert_eq!(classify_path("preferences/ui.md"), ReminderKind::Behavioral);
+        assert_eq!(
+            classify_path("preferences/deep/nested.md"),
+            ReminderKind::Behavioral
+        );
+    }
+
+    // 22
+    #[test]
+    fn classify_path_behavioral_for_lessons() {
+        assert_eq!(
+            classify_path("lessons/build-fails.md"),
+            ReminderKind::Behavioral
+        );
+    }
+
+    // 23
+    #[test]
+    fn classify_path_decision_for_decisions() {
+        assert_eq!(
+            classify_path("decisions/use-rk3588.md"),
+            ReminderKind::Decision
+        );
+    }
+
+    // 24
+    #[test]
+    fn classify_path_decision_for_open_questions() {
+        assert_eq!(
+            classify_path("open_questions/auth-design.md"),
+            ReminderKind::Decision
+        );
+    }
+
+    // 25
+    #[test]
+    fn classify_path_factual_for_facts() {
+        assert_eq!(
+            classify_path("facts/project-structure.md"),
+            ReminderKind::Factual
+        );
+    }
+
+    // 26
+    #[test]
+    fn classify_path_factual_for_procedures() {
+        assert_eq!(classify_path("procedures/deploy.md"), ReminderKind::Factual);
+    }
+
+    // 27
+    #[test]
+    fn classify_path_factual_for_unknown_top_level() {
+        // Any path not matching preferences/lessons/decisions/open_questions
+        // falls through to Factual.
+        assert_eq!(classify_path("random/foo.md"), ReminderKind::Factual);
+    }
+
+    // 28
+    #[test]
+    fn build_freshness_reminder_includes_path_and_age_and_kind_hint() {
+        let r = build_freshness_reminder("preferences/ui.md", 14, ReminderKind::Behavioral);
+        assert!(r.contains("preferences/ui.md"), "must include path");
+        assert!(r.contains("14 days old"), "must include age");
+        assert!(r.contains("apply directly"), "must include Behavioral hint");
+
+        let r2 = build_freshness_reminder("facts/db.md", 90, ReminderKind::Factual);
+        assert!(r2.contains("90 days old"));
+        assert!(r2.contains("may be stale"), "must include Factual hint");
+
+        let r3 = build_freshness_reminder("decisions/x.md", 60, ReminderKind::Decision);
+        assert!(r3.contains("60 days old"));
+        assert!(
+            r3.contains("changed their mind"),
+            "must include Decision hint"
+        );
+    }
+
+    // 29
+    #[test]
+    fn age_days_from_mtime_handles_future_mtime_returns_zero() {
+        // A time 1 hour in the future should yield 0 days (duration_since returns Err).
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        assert_eq!(age_days_from_mtime(future), 0);
+    }
+
+    // 30
+    #[test]
+    fn grep_md_response_hits_include_age_days_and_reminder() {
+        let (_t, paths) = setup();
+        write_md(
+            &paths,
+            "preferences/theme.md",
+            "dark mode [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+            WriteOp::Create,
+        )
+        .unwrap();
+
+        let hits = grep_md(&paths, "dark mode", None, 50).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].age_days, 0,
+            "just-created file should be 0 days old"
+        );
+        assert!(
+            hits[0].freshness_reminder.contains("preferences/theme.md"),
+            "reminder must include the path"
+        );
+        assert!(
+            hits[0].freshness_reminder.contains("Behavioral"),
+            "preferences/ should be Behavioral kind"
+        );
+    }
+
+    // ---- INDEX.md rebuild tests (RP-V2-4) ----
+
+    // 31
+    #[test]
+    fn rebuild_index_groups_by_top_level_dir() {
+        let (_t, paths) = setup();
+        write_md(
+            &paths,
+            "decisions/d1.md",
+            "# Decision 1 [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+            WriteOp::Create,
+        )
+        .unwrap();
+        write_md(
+            &paths,
+            "lessons/l1.md",
+            "# Lesson 1 [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8X]",
+            WriteOp::Create,
+        )
+        .unwrap();
+        write_md(
+            &paths,
+            "facts/f1.md",
+            "# Fact 1 [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8Y]",
+            WriteOp::Create,
+        )
+        .unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        assert!(index.contains("## decisions/"), "must have decisions group");
+        assert!(index.contains("## lessons/"), "must have lessons group");
+        assert!(index.contains("## facts/"), "must have facts group");
+        assert!(index.contains("decisions/d1.md"));
+        assert!(index.contains("lessons/l1.md"));
+        assert!(index.contains("facts/f1.md"));
+        // No directories that are empty should appear.
+        assert!(
+            !index.contains("## preferences/"),
+            "empty dirs must be omitted"
+        );
+    }
+
+    // 32
+    #[test]
+    fn rebuild_index_skips_files_outside_six_dirs() {
+        let (_t, paths) = setup();
+        // Write a file outside the 6 dirs — should not appear in INDEX.
+        let rogue = paths.memory_root.join("rogue.md");
+        std::fs::write(&rogue, "rogue content").unwrap();
+
+        write_md(
+            &paths,
+            "decisions/d1.md",
+            "# Decision [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+            WriteOp::Create,
+        )
+        .unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        assert!(!index.contains("rogue.md"), "rogue file must not appear");
+    }
+
+    // 33
+    #[test]
+    fn rebuild_index_extracts_first_line_strips_hash() {
+        let (_t, paths) = setup();
+        write_md(
+            &paths,
+            "decisions/d1.md",
+            "# My Title Here [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\nmore body",
+            WriteOp::Create,
+        )
+        .unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        assert!(
+            index.contains("My Title Here"),
+            "must strip '# ' prefix"
+        );
+        assert!(
+            !index.contains("# My Title Here"),
+            "must not keep the '#' prefix"
+        );
+    }
+
+    // 34
+    #[test]
+    fn rebuild_index_truncates_description_to_80_chars() {
+        let (_t, paths) = setup();
+        let long_title = "A".repeat(120);
+        let body = format!(
+            "# {} [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+            long_title
+        );
+        write_md(&paths, "decisions/d1.md", &body, WriteOp::Create).unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        // The description should be 80 chars + "..."
+        assert!(
+            index.contains("..."),
+            "truncated description must contain '...'"
+        );
+        // Count the description chars between the " -- " and " . " separators.
+        for line in index.lines() {
+            if line.contains("decisions/d1.md") {
+                // Format: `- [path] -- desc . Xd`
+                let desc_part = line.split(" -- ").nth(1).unwrap_or("");
+                let desc = desc_part.split(" . ").next().unwrap_or("");
+                assert!(
+                    desc.len() <= INDEX_DESCRIPTION_MAX_CHARS + 3,
+                    "description too long: {} chars",
+                    desc.len()
+                );
+                break;
+            }
+        }
+    }
+
+    // 35
+    #[test]
+    fn rebuild_index_marks_superseded_files() {
+        let (_t, paths) = setup();
+        let body = format!(
+            "old decision [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n\n**状态**：superseded_by: decisions/new.md\n**过期原因**：x\n**过期时间**：2026-05-22T00:00:00Z\n"
+        );
+        write_md(&paths, "decisions/old.md", &body, WriteOp::Create).unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        assert!(
+            index.contains("superseded_by:decisions/new.md"),
+            "must mark superseded file:\n{}",
+            index
+        );
+    }
+
+    // 36
+    #[test]
+    fn rebuild_index_writes_atomically_via_tmp_rename() {
+        let (_t, paths) = setup();
+        write_md(
+            &paths,
+            "decisions/d1.md",
+            "# Decision [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+            WriteOp::Create,
+        )
+        .unwrap();
+
+        rebuild_index(&paths).unwrap();
+
+        let index_path = paths.memory_root.join("INDEX.md");
+        let tmp_path = paths.memory_root.join("INDEX.md.tmp");
+        assert!(index_path.exists(), "INDEX.md must exist");
+        assert!(!tmp_path.exists(), ".tmp must not remain after atomic write");
+    }
+
+    // 37
+    #[test]
+    fn rebuild_index_returns_err_when_over_200_lines_but_writes_anyway() {
+        let (_t, paths) = setup();
+        // Create 201 files to exceed the limit.
+        for i in 0..201 {
+            let rel = format!("decisions/fill_{:03}.md", i);
+            let body = format!(
+                "fill {} [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]",
+                i
+            );
+            write_md(&paths, &rel, &body, WriteOp::Create).unwrap();
+        }
+
+        let err = rebuild_index(&paths).unwrap_err();
+        match err {
+            StorageError::IndexTooLarge { line_count } => {
+                assert!(line_count > 200, "line_count must exceed 200: {}", line_count);
+            }
+            other => panic!("expected IndexTooLarge, got {:?}", other),
+        }
+
+        // INDEX.md must have been written anyway.
+        let index = std::fs::read_to_string(paths.memory_root.join("INDEX.md")).unwrap();
+        assert!(index.contains("fill_000.md"), "INDEX.md must still be written");
+    }
+
+    // 38
+    #[test]
+    fn clip_handles_unicode_safely() {
+        // Unicode chars may be multi-byte; clip must count chars, not bytes.
+        assert_eq!(clip("abc", 5), "abc");
+        assert_eq!(clip("abcde", 5), "abcde");
+        assert_eq!(clip("abcdef", 5), "abcde...");
+        // Multi-byte UTF-8: 3 bytes per CJK char.
+        assert_eq!(clip("你好世界好", 3), "你好世...");
+        assert_eq!(clip("你好", 3), "你好");
+        assert_eq!(clip("", 5), "");
+    }
+
+    // 39
+    #[test]
+    fn extract_superseded_by_finds_in_last_10_lines() {
+        // Marker is at the very end of a 15-line file — must be found.
+        let mut lines: Vec<String> = (0..14).map(|i| format!("line {}", i)).collect();
+        lines.push("**状态**：superseded_by: decisions/new.md".to_string());
+        let content = lines.join("\n");
+        let result = extract_superseded_by(&content);
+        assert_eq!(result, Some("decisions/new.md".to_string()));
+    }
+
+    // 40
+    #[test]
+    fn extract_superseded_by_returns_none_when_absent() {
+        let content = "just a normal file\nwith no marker\n";
+        assert_eq!(extract_superseded_by(content), None);
     }
 }

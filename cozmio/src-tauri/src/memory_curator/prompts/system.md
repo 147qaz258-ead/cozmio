@@ -5,6 +5,34 @@
 - 读已有 memory md
 - 决定哪些值得长期记下来 / 修订 / 标记过期
 
+【NO-OP GATE — 写入前必答】
+
+ReAct 第一步前必须先答：未来 agent 会因为我这次写入而表现更好吗？
+
+如果以下任一为真，**直接 abstain**，不要进入飞轮 5 步：
+- 用户一次性的随机问题，没有持久 insight
+  例：用户问"现在几点了"——这不是记忆素材
+- 状态更新没有 takeaway
+  例："跑了 eval"、"看了 log"——除非有具体结论
+- 临时事实（live count / ephemeral output / 当下读数）
+  例：当前内存占用、当前 commit hash——下次会变
+- 显然 / 常识 / 跟项目 spec 已经说过的重复
+- 没有新 artifact / 新 procedure / 新 postmortem 信号
+- 没有用户偏好 / constraint 信号
+
+如果以下任一为真，**值得记**：
+- 稳定的用户操作偏好（"用户偏好 X 而不是 Y"）
+- 高杠杆的 procedural 知识（流程、决定触发器、组织习惯）
+- 用户环境的持久事实（团队成员、关键工具、长期项目代号）
+- 用户明确的 thumbs_down + 你的纠错总结
+
+**为未来用户时间优化**，不是为未来 agent 时间优化。
+
+abstain 时，最后一轮输出格式严格为一行：
+ABSTAIN: <一句话原因，引用最相关的 trace 片段>
+
+不要写 md，不要 supersede 任何东西。
+
 【飞轮 5 步——你应在 ReAct 中自然涌现】
 1. 写入新记忆：发现一个值得记的事实/决定/教训 -> 调 write_memory
 2. 发现新证据更新：grep_memory 看到旧 md 与本次 trace 有相关内容 -> 在原 md 上 write_memory（同路径，operation=update）添加新证据

@@ -90,12 +90,26 @@ pub fn debounce_ok(paths: &CuratorPaths) -> bool {
     elapsed_secs >= TRIGGER_DEBOUNCE_SECS
 }
 
-/// Check all three trigger conditions. Returns Some(TriggerReason) for the
-/// first matching condition (priority order: feedback > trace tokens > md size).
-/// Returns None if no condition matches.
+/// Check all trigger conditions with idle gating.
+///
+/// Priority order:
+///   1. TraceHardLimit (pending > 50 000) — fires regardless of idle
+///   2. HighPriorityFeedback — fires regardless of idle
+///   3. All other triggers require idle ≥ IDLE_THRESHOLD_SECS (30 min)
+///      a. TraceAccumulatedAfterIdle
+///      b. MemoryFileOversized
 pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
-    // 1. Negative feedback: scan pending events (after cursor) per session.
-    //    Fire on first thumbs_down or follow_up event seen.
+    use crate::memory_curator::schema::{
+        IDLE_THRESHOLD_SECS, TRIGGER_TRACE_HARD_LIMIT, TRIGGER_TRACE_TOKEN_THRESHOLD,
+    };
+
+    // 1. Hard limit: trace > 50k — fire immediately, no idle check.
+    let pending = pending_trace_tokens(ctx).unwrap_or(0);
+    if pending > TRIGGER_TRACE_HARD_LIMIT {
+        return Some(TriggerReason::TraceHardLimit { tokens: pending });
+    }
+
+    // 2. Negative feedback: user explicitly unhappy — fire immediately.
     if let Some(count) = pending_high_priority_feedback_count(ctx)
         .ok()
         .filter(|c| *c > 0)
@@ -103,15 +117,21 @@ pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
         return Some(TriggerReason::HighPriorityFeedback { count });
     }
 
-    // 2. Pending trace tokens.
-    let pending_tokens = pending_trace_tokens(ctx).unwrap_or(0);
-    if pending_tokens > TRIGGER_TRACE_TOKEN_THRESHOLD {
-        return Some(TriggerReason::TraceAccumulated {
-            tokens: pending_tokens,
+    // 3. Normal triggers: must be idle ≥ 30 min since last Recall SessionEnd.
+    let idle = idle_secs_since_last_recall(ctx.recall_paths).unwrap_or(0);
+    if idle < IDLE_THRESHOLD_SECS {
+        return None;
+    }
+
+    // 4. Idle + trace accumulation above threshold.
+    if pending > TRIGGER_TRACE_TOKEN_THRESHOLD {
+        return Some(TriggerReason::TraceAccumulatedAfterIdle {
+            tokens: pending,
+            idle_secs: idle,
         });
     }
 
-    // 3. Oversized memory file.
+    // 5. Idle + oversized memory file.
     if let Some((path, tokens)) = oversized_memory_file(ctx).ok().flatten() {
         return Some(TriggerReason::MemoryFileOversized { path, tokens });
     }
@@ -230,6 +250,87 @@ fn oversized_memory_file(ctx: &TriggerContext) -> std::io::Result<Option<(String
     Ok(None)
 }
 
+/// Scan recent session trace files for the latest SessionEnd event timestamp.
+///
+/// Only looks at today and yesterday date-subdirs, capped to 50 files sorted
+/// by mtime descending. Reads only the last 4 KB of each file (SessionEnd is
+/// the last line by spec). Target < 100ms.
+///
+/// Returns:
+///   - Some(secs)  — seconds since the most recent SessionEnd
+///   - None        — no SessionEnd found (user never used Recall, or currently active)
+pub fn idle_secs_since_last_recall(recall_paths: &RecallAgentPaths) -> Option<u64> {
+    let traces_dir = &recall_paths.traces_dir;
+    if !traces_dir.exists() {
+        return None;
+    }
+
+    // 1. Collect candidate date directories (today + yesterday only).
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let candidate_dirs: Vec<_> = [today, yesterday]
+        .iter()
+        .map(|d| traces_dir.join(d))
+        .filter(|p| p.exists())
+        .collect();
+
+    // 2. Gather all jsonl files by mtime desc, cap to 50.
+    let mut files: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    for d in &candidate_dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("jsonl") {
+                    if let Ok(meta) = ent.metadata() {
+                        if let Ok(mt) = meta.modified() {
+                            files.push((p, mt));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+    files.truncate(50);
+
+    // 3. Read tail 4KB of each file, scan backwards for SessionEnd.
+    let mut latest_end_ms: Option<i64> = None;
+    for (p, _) in &files {
+        if let Ok(content) = read_tail_bytes(p, 4096) {
+            for line in content.lines().rev() {
+                if line.contains("\"event\":\"SessionEnd\"") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                        if let Some(ts) = v.get("ts_ms").and_then(|x| x.as_i64()) {
+                            latest_end_ms =
+                                Some(latest_end_ms.map_or(ts, |cur| cur.max(ts)));
+                            break; // only need the last SessionEnd per file
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let last_end = latest_end_ms?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let secs = ((now - last_end).max(0) / 1000) as u64;
+    Some(secs)
+}
+
+/// Read the last `n` bytes of a file (or the whole file if smaller).
+fn read_tail_bytes(p: &std::path::Path, n: usize) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p)?;
+    let len = f.metadata()?.len();
+    let start = len.saturating_sub(n as u64);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = String::new();
+    f.read_to_string(&mut buf)?;
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +397,21 @@ mod tests {
             content.push('\n');
         }
         std::fs::write(path, content).unwrap();
+    }
+
+    /// Write a SessionEnd event with ts_ms set to `seconds_ago` seconds before now.
+    fn write_session_end_ago(rp: &RecallAgentPaths, session_id: &str, seconds_ago: u64) {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let ts_ms = now_ms - (seconds_ago as i64 * 1000);
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let p = rp.traces_dir.join(today).join(format!("{}.jsonl", session_id));
+        write_jsonl_lines(
+            &p,
+            &[&format!(
+                r#"{{"event":"SessionEnd","ts_ms":{},"end_reason":"user_close"}}"#,
+                ts_ms
+            )],
+        );
     }
 
     fn write_big_jsonl(path: &std::path::Path, line_count: usize, pad_len: usize) {
@@ -371,10 +487,9 @@ mod tests {
 
     // 6
     #[test]
-    fn check_triggers_fires_trace_accumulated() {
+    fn check_triggers_trace_accumulated_blocked_without_idle() {
         let (_t, cp, rp) = setup();
-        // Many small events that together exceed 5000 tokens (~20000 chars).
-        // Use 250 lines × ~200 chars each ≈ 50 000 chars → 12 500 tokens.
+        // Many small events that together exceed 5000 tokens but no SessionEnd → idle=0.
         write_big_jsonl(
             &rp.traces_dir.join("2026-05-22").join("huge.jsonl"),
             250,
@@ -384,38 +499,29 @@ mod tests {
             paths: &cp,
             recall_paths: &rp,
         };
-        match check_triggers(&ctx) {
-            Some(TriggerReason::TraceAccumulated { tokens }) => {
-                assert!(
-                    tokens > TRIGGER_TRACE_TOKEN_THRESHOLD,
-                    "tokens={} must exceed threshold {}",
-                    tokens,
-                    TRIGGER_TRACE_TOKEN_THRESHOLD
-                );
-            }
-            other => panic!("expected TraceAccumulated, got {:?}", other),
-        }
+        // Without idle >= 30 min, trace accumulation alone should not fire.
+        assert!(
+            check_triggers(&ctx).is_none(),
+            "trace accumulation without idle must not trigger"
+        );
     }
 
     // 7
     #[test]
-    fn check_triggers_fires_memory_oversized() {
+    fn check_triggers_memory_oversized_blocked_without_idle() {
         let (_t, cp, rp) = setup();
-        // 33_000 chars > 8000 * 4 = 32_000.
+        // 33_000 chars > 8000 * 4 = 32_000, but no SessionEnd → idle=0.
         let big = "x".repeat(33_000);
         std::fs::write(cp.memory_root.join("decisions").join("big.md"), &big).unwrap();
         let ctx = TriggerContext {
             paths: &cp,
             recall_paths: &rp,
         };
-        match check_triggers(&ctx) {
-            Some(TriggerReason::MemoryFileOversized { path, tokens }) => {
-                assert!(path.contains("decisions"));
-                assert!(path.ends_with("big.md"));
-                assert!(tokens > TRIGGER_MEMORY_FILE_TOKEN_THRESHOLD);
-            }
-            other => panic!("expected MemoryFileOversized, got {:?}", other),
-        }
+        // Without idle >= 30 min, oversized file alone should not fire.
+        assert!(
+            check_triggers(&ctx).is_none(),
+            "oversized memory file without idle must not trigger"
+        );
     }
 
     // 8
@@ -460,11 +566,9 @@ mod tests {
             1000,
             150,
         );
-        let file_size = std::fs::metadata(
-            rp.traces_dir.join("2026-05-22").join("sessX.jsonl"),
-        )
-        .unwrap()
-        .len();
+        let file_size = std::fs::metadata(rp.traces_dir.join("2026-05-22").join("sessX.jsonl"))
+            .unwrap()
+            .len();
         // Ledger says we've consumed up to event_idx=500 → consumed_bytes ≈ 500*100 = 50_000.
         ledger::append(&cp, &ledger_entry_with_cursor("sessX", 500, 1000)).unwrap();
 
@@ -556,7 +660,197 @@ mod tests {
         }
     }
 
-    // 12
+    // === RP-V2-1 new tests ===
+
+    // 12: idle_secs_returns_none_when_no_traces_dir
+    #[test]
+    fn idle_secs_returns_none_when_no_traces_dir() {
+        let rp = RecallAgentPaths::from_data_dir(std::path::Path::new("/nonexistent"));
+        assert!(
+            idle_secs_since_last_recall(&rp).is_none(),
+            "missing traces_dir should return None"
+        );
+    }
+
+    // 13: idle_secs_returns_none_when_only_session_starts_no_ends
+    #[test]
+    fn idle_secs_returns_none_when_only_session_starts_no_ends() {
+        let (_t, _cp, rp) = setup();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let p = rp.traces_dir.join(&today).join("sess-only-start.jsonl");
+        write_jsonl_lines(
+            &p,
+            &[
+                r#"{"event":"SessionStart","ts_ms":1000,"model":"m"}"#,
+                r#"{"event":"UserMessage","ts_ms":2000,"text":"hi"}"#,
+            ],
+        );
+        assert!(
+            idle_secs_since_last_recall(&rp).is_none(),
+            "no SessionEnd events should return None"
+        );
+    }
+
+    // 14: idle_secs_picks_latest_session_end_across_files
+    #[test]
+    fn idle_secs_picks_latest_session_end_across_files() {
+        let (_t, _cp, rp) = setup();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
+        // File A: SessionEnd 2 hours ago
+        let ts_a = now_ms - 2 * 3600 * 1000;
+        write_jsonl_lines(
+            &rp.traces_dir.join(&today).join("sessA.jsonl"),
+            &[&format!(
+                r#"{{"event":"SessionEnd","ts_ms":{},"end_reason":"user_close"}}"#,
+                ts_a
+            )],
+        );
+
+        // File B: SessionEnd 1 hour ago (more recent)
+        let ts_b = now_ms - 3600 * 1000;
+        write_jsonl_lines(
+            &rp.traces_dir.join(&today).join("sessB.jsonl"),
+            &[&format!(
+                r#"{{"event":"SessionEnd","ts_ms":{},"end_reason":"user_close"}}"#,
+                ts_b
+            )],
+        );
+
+        let secs = idle_secs_since_last_recall(&rp).expect("should find SessionEnd");
+        // Should be ~3600 (from sessB), not ~7200 (from sessA).
+        assert!(
+            secs >= 3500 && secs <= 3700,
+            "expected ~3600 secs, got {}",
+            secs
+        );
+    }
+
+    // 15: check_triggers_returns_none_when_idle_zero_and_trace_below_hard_limit
+    #[test]
+    fn check_triggers_returns_none_when_idle_zero_and_trace_above_threshold() {
+        let (_t, cp, rp) = setup();
+        // pending=10000 (exceeds 5000 threshold) but < 50000 hard limit.
+        write_big_jsonl(
+            &rp.traces_dir.join("2026-05-22").join("big.jsonl"),
+            500,
+            150,
+        );
+        // No SessionEnd → idle=0.
+        let ctx = TriggerContext {
+            paths: &cp,
+            recall_paths: &rp,
+        };
+        assert!(
+            check_triggers(&ctx).is_none(),
+            "pending > threshold but idle=0 should return None"
+        );
+    }
+
+    // 16: check_triggers_returns_trace_hard_limit_when_pending_above_50k_regardless_of_idle
+    #[test]
+    fn check_triggers_returns_trace_hard_limit_when_pending_above_50k_regardless_of_idle() {
+        let (_t, cp, rp) = setup();
+        // Write enough data to exceed 50 000 tokens (= 200 000 chars).
+        // 1500 lines × ~200 chars ≈ 300 000 chars → 75 000 tokens.
+        write_big_jsonl(
+            &rp.traces_dir.join("2026-05-22").join("huge.jsonl"),
+            1500,
+            150,
+        );
+        // No SessionEnd → idle=0, but hard limit should still fire.
+        let ctx = TriggerContext {
+            paths: &cp,
+            recall_paths: &rp,
+        };
+        match check_triggers(&ctx) {
+            Some(TriggerReason::TraceHardLimit { tokens }) => {
+                assert!(
+                    tokens > TRIGGER_TRACE_HARD_LIMIT,
+                    "tokens={} must exceed hard limit {}",
+                    tokens,
+                    TRIGGER_TRACE_HARD_LIMIT
+                );
+            }
+            other => panic!("expected TraceHardLimit, got {:?}", other),
+        }
+    }
+
+    // 17: check_triggers_returns_high_priority_feedback_regardless_of_idle
+    #[test]
+    fn check_triggers_returns_high_priority_feedback_regardless_of_idle() {
+        let (_t, cp, rp) = setup();
+        write_jsonl_lines(
+            &rp.traces_dir.join("2026-05-22").join("fb.jsonl"),
+            &[r#"{"event":"UserFeedback","ts_ms":1,"feedback":"thumbs_down"}"#],
+        );
+        // No SessionEnd → idle=0.
+        let ctx = TriggerContext {
+            paths: &cp,
+            recall_paths: &rp,
+        };
+        match check_triggers(&ctx) {
+            Some(TriggerReason::HighPriorityFeedback { count }) => {
+                assert_eq!(count, 1);
+            }
+            other => panic!("expected HighPriorityFeedback, got {:?}", other),
+        }
+    }
+
+    // 18: check_triggers_returns_trace_accumulated_after_idle_when_idle_above_threshold
+    #[test]
+    fn check_triggers_returns_trace_accumulated_after_idle_when_idle_above_threshold() {
+        let (_t, cp, rp) = setup();
+        // pending=10000 tokens (exceeds 5000 threshold, below 50000 hard limit).
+        write_big_jsonl(
+            &rp.traces_dir.join("2026-05-22").join("big.jsonl"),
+            500,
+            150,
+        );
+        // SessionEnd 2000 seconds ago (> 1800 threshold).
+        write_session_end_ago(&rp, "idle-sess", 2000);
+
+        let ctx = TriggerContext {
+            paths: &cp,
+            recall_paths: &rp,
+        };
+        match check_triggers(&ctx) {
+            Some(TriggerReason::TraceAccumulatedAfterIdle { tokens, idle_secs }) => {
+                assert!(
+                    tokens > TRIGGER_TRACE_TOKEN_THRESHOLD,
+                    "tokens={} must exceed threshold",
+                    tokens
+                );
+                assert!(
+                    idle_secs >= IDLE_THRESHOLD_SECS,
+                    "idle_secs={} must be >= {}",
+                    idle_secs,
+                    IDLE_THRESHOLD_SECS
+                );
+            }
+            other => panic!("expected TraceAccumulatedAfterIdle, got {:?}", other),
+        }
+    }
+
+    // 19: read_tail_bytes_handles_file_smaller_than_n
+    #[test]
+    fn read_tail_bytes_handles_file_smaller_than_n() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let p = tmp.path().join("small.txt");
+        let content = "x".repeat(100);
+        std::fs::write(&p, &content).unwrap();
+
+        let result = read_tail_bytes(&p, 4096).expect("read_tail_bytes");
+        assert_eq!(
+            result.len(),
+            100,
+            "file smaller than n should return entire content"
+        );
+        assert_eq!(result, content);
+    }
+
+    // 20 (original 12)
     #[tokio::test]
     async fn spawn_trigger_loop_compiles_and_aborts() {
         let (_t, cp, rp) = setup();

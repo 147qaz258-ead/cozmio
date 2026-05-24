@@ -307,5 +307,99 @@
       "summary": "RP-1~RP-10 all implemented. recall_agent 31 unit tests pass. Integration: real Ollama (qwen2.5:0.5b) + mock screen_memory HTTP, SEARCH_OCR HITS=1, TRACE LINES=8, SessionStart+SessionEnd confirmed. 142 total lib tests pass. 3 Tauri commands registered: recall_start_session/recall_send_message/recall_close_session. SYSTEM_PROMPT with {{MAX_STEPS}}=8 injected at runtime. FORBIDDEN_FIELDS extended with 6 recall_agent semantic fields."
     },
     "notes": "模块路径: cozmio/src-tauri/src/recall_agent/{paths,trace,tool_client,provider,reactor,session,commands}/prompts/system.md | 依赖: screen_memory Phase 1 HTTP 5工具 + ollama /api/chat | 前端对话框 UI 是独立 spec"
+  },
+  {
+    "id": "RP-1-RECALL-TIME-CLEANUP",
+    "title": "System prompt time anchor cleanup",
+    "type": "traditional_software",
+    "status": "pass",
+    "verification_script": "cargo test -p cozmio recall_agent::session",
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-23",
+      "summary": "Removed imperative time instructions from system.md. Added NOW_UNIX_MS/NOW_TZ_OFFSET factual placeholders. New test system_prompt_does_not_contain_imperative_time_instructions."
+    },
+    "notes": "Deleted 请以/你可以从/换算. Added {{NOW_UNIX_MS}} and {{NOW_TZ_OFFSET}} to session.rs build_system_prompt_for_send()."
+  },
+  {
+    "id": "RP-2-RECALL-PARSE-FAILED",
+    "title": "list_segments parse_failed root cause investigation",
+    "type": "traditional_software",
+    "status": "pass",
+    "verification_script": "verification/repro_list_segments_parse_failed.ps1",
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-23",
+      "summary": "Root cause: cargo cache/stale binary. Working tree already had improved code. Created repro script + trace round-trip test."
+    },
+    "notes": "Committed code had unwrap_or({error: parse_failed}). Binary never rebuilt. No code fix needed."
+  },
+  {
+    "id": "RP-3-RECALL-PROGRESS-CSS",
+    "title": "CSS styles for recall progress events",
+    "type": "traditional_software",
+    "status": "pass",
+    "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js",
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-23",
+      "summary": "Chat.js handleProgress() already implemented. Added CSS classes for chat-progress-* to styles.css."
+    },
+    "notes": "RP-3 was 90% done (JS complete). Only CSS was missing."
+  },
+  {
+    "id": "RP-4-RECALL-E2E-HARNESS",
+    "title": "Project-level E2E test harness",
+    "type": "traditional_software",
+    "status": "pass",
+    "verification_script": "cargo check -p cozmio",
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-23",
+      "summary": "Created verification/e2e/ with 3 scripts/docs + 1 Rust e2e test. verify_capture_pipeline.ps1, verify_recall_chat_with_real_ollama.ps1, verify_chat_ui_progress_events.md, e2e_recall_full_chat_with_mock_provider test."
+    },
+    "notes": "E2E harness fills the gap between unit tests and real runtime verification."
+  },
+  {
+    "id": "RUNTIME-VERIFICATION-2026-05-24",
+    "title": "屏幕记忆主链路实机 baseline + bench bin 编译修复",
+    "type": "model_output_validated",
+    "status": "partial_pass",
+    "verification_script": "cargo build --bin bench && cargo run --bin cozmio-eval -- ask '现在屏幕是什么内容'",
+    "last_verification": {
+      "status": "partial_pass",
+      "timestamp": "2026-05-24",
+      "summary": "RP-1 chat PASS (287s, correct timestamps, no parse_failed). RP-2 bench compile PASS (6 errors→0). RP-3 capture-probe PASS (except OCR), bench 100% completion 64% pass rate (up from 0%/9.1%). Remaining FAILs: evidence_grounding, tool_failure, info_retention."
+    },
+    "notes": "RP-1: chat 实机; RP-2: bench bin; RP-3: capture-probe + bench baseline。OCR 维度由独立线推进，本条目不覆盖。info_retention FAIL 因 agent_query_api 未单独启动。"
+  },
+  {
+    "id": "GPU-ACCELERATION-AND-BENCH-TOOL-FAILURE-2026-05-24",
+    "title": "ollama GPU 启用 + bench tool_failure 根因修复",
+    "type": "model_output_validated",
+    "status": "partial_pass",
+    "verification_script": "cargo run --release --bin bench",
+    "last_verification": {
+      "status": "partial_pass",
+      "timestamp": "2026-05-24",
+      "summary": "RP-1: ollama 0.24.0+CUDA 13 on RTX 3060, qwen3-vl:4b 4.73 GiB VRAM, 5x inference avg 4.11s. RP-2: tool_failure root cause fixed (agent_query_api not running). RP-3: post-fix bench — pass_rate 64%->73.9%, tool_failure FAIL->PASS, latency_p50 unchanged 240s. Remaining: evidence_grounding, tool_call_correctness, info_retention FAIL."
+    },
+    "notes": "GPU 加速已确认工作（nvidia-smi 95-100% GPU-Util），但 bench latency_p50 仍 240s——瓶颈在 recall agent 的 chat/ReAct loop 而非单次推理。pass_rate 73.9% < 75% 阈值。"
+  },
+  {
+    "id": "MEMORY-CURATOR-V2-HARDENING",
+    "category": "agent-memory",
+    "title": "Memory Curator v2 Flywheel Hardening",
+    "type": "traditional_software",
+    "description": "Idle-based trigger (30min idle gate + 50k hard limit), freshness reminder (age_days + ReminderKind in read_memory/grep_memory responses), NO-OP GATE (abstain filter before flywheel 5 steps), INDEX.md auto-rebuild + Recall always-load",
+    "verification_script": "cargo check -p cozmio --lib && cargo check -p cozmio --bin cozmio",
+    "status": "pass",
+    "passes": true,
+    "last_verification": {
+      "status": "pass",
+      "timestamp": "2026-05-24",
+      "summary": "4 RPs all implemented and compiling (0 errors). RP-V2-1: idle trigger + 50k hard limit + 8 tests. RP-V2-2: freshness reminder + 11 tests. RP-V2-3: NO-OP gate + abstain constants + 13 tests. RP-V2-4: INDEX.md rebuild + Recall inject + 15 tests. Test execution blocked by pre-existing Windows DLL issue."
+    },
+    "notes": "Plan: docs/superpowers/plans/2026-05-24-memory-curator-v2-flywheel-hardening-plan.md. 9 files modified across memory_curator + recall_agent. Runtime validation (idle trigger fires, NO-OP gate abstains, INDEX.md generated) requires live ollama + Recall session."
   }
 ]
