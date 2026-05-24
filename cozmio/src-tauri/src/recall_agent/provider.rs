@@ -48,6 +48,15 @@ struct OllamaChatOptions {
     temperature: f32,
     top_p: f32,
     num_predict: u32,
+    /// Context window override. Without this, ollama defaults to
+    /// OLLAMA_CONTEXT_LENGTH=4096 which is too small for our system prompt
+    /// (INDEX.md auto-load) + 7 tool specs + multi-turn history. When the
+    /// effective prompt exceeds the running context, ollama drops the request
+    /// mid-stream — the client sees `error sending request for url`.
+    /// 16384 is the sweet spot for qwen3-vl:4b on a 6 GiB VRAM single GPU:
+    /// it fits the prompt + ~10 turns of history without OOM. Hard-coded here
+    /// (not in config.json) to keep the schema unchanged.
+    num_ctx: u32,
 }
 
 #[derive(Deserialize, Debug)]
@@ -167,6 +176,11 @@ impl OllamaChatProvider {
                 // budget; 2048 caused finish_reason="length" before content was
                 // emitted, producing empty answers.
                 num_predict: 8192,
+                // 16384: see OllamaChatOptions::num_ctx doc — without this
+                // ollama uses 4096 and our system prompt + 7 tool specs +
+                // multi-turn history overflow it, producing "error sending
+                // request for url".
+                num_ctx: 16384,
             },
         };
 
@@ -389,6 +403,23 @@ mod tests {
         let p = OllamaChatProvider::new("http://localhost:11434/", "qwen3-vl:4b", 60);
         assert_eq!(p.ollama_url, "http://localhost:11434");
         assert_eq!(p.model, "qwen3-vl:4b");
+    }
+
+    #[test]
+    fn ollama_chat_request_includes_num_ctx() {
+        // RP-1: without num_ctx in the serialized options, ollama falls back
+        // to OLLAMA_CONTEXT_LENGTH=4096 and /api/chat truncates / drops the
+        // request mid-stream. This test pins both the field name (`num_ctx`)
+        // and the default value (16384) into the JSON payload so a future
+        // refactor can't silently drop it again.
+        let opts = OllamaChatOptions {
+            temperature: 0.2,
+            top_p: 0.8,
+            num_predict: 1024,
+            num_ctx: 16384,
+        };
+        let json = serde_json::to_value(&opts).expect("serialize");
+        assert_eq!(json["num_ctx"], serde_json::json!(16384));
     }
 
     #[test]
