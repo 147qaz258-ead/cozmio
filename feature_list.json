@@ -15,6 +15,19 @@
   },
   "features": [
     {
+      "id": "SCREEN-MEMORY-MAINLINE-FIX-2026-05-25",
+      "title": "屏幕记忆主线 3 件修复（num_ctx + OCR grace + ffmpeg rotation）",
+      "type": "model_output_validated + traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-25",
+        "summary": "RP-1 OllamaChatOptions.num_ctx=16384 让 recall_agent /api/chat 不再因 ollama 默认 4096 报 error sending request for url；memory_curator 通过同一 provider 自动继承。RP-2 OCR 启动 60s grace 让 'MP4 file not found' 在 segment-rotation 竞态期间降到 trace；其他 resolve 错误（JPEG-not-found / unknown storage_kind）仍然 warn。RP-3 ffmpeg rotation 加 FFMPEG_GRACE_SECS=8 让 ffmpeg 有时间 flush moov 自行退出；force-kill 兜底保留。cargo check 默认 + --features legacy_popup_loop + cargo test --no-run 全 PASS；3 个 ps1 scan 全 PASS；scope 扫描 PASS；FORBIDDEN_FIELDS 两条 'stuck' 命中是英文注释自然用法不是禁止语义字段。Runtime 验证待用户重启桌面端 + 聊一次天观察 Curator 飞轮真闭合（consumption.jsonl 行数严格增加 AND/OR memory/ 6 类 md 出现）。"
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-screen-memory-mainline-fix-and-gpu-utilization-plan.md。3 个并发子 agent 真并行执行 RP-1/RP-2/RP-3，零冲突。两次 commit：(c1) provider.rs num_ctx + 测试；(c2) ocr_runner.rs OCR grace + video_recorder.rs ffmpeg grace + flywheel 元数据。"
+    },
+    {
       "id": "DOWNLOADS-API-GITHUB-RELEASES",
       "title": "/api/downloads/latest 走 GitHub Releases API（cozmio.net 下载链路）",
       "type": "traditional_software",

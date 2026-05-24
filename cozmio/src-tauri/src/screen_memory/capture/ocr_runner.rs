@@ -66,6 +66,22 @@ const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
 const OCR_RUNTIME_DIR_NAME: &str = "ocr-runtime";
 const DAEMON_SCRIPT_NAME: &str = "paddle_ocr_daemon.py";
 
+/// Startup grace window during which a "MP4 file not found" resolve error is
+/// logged at trace level instead of warn.
+///
+/// Why: when capture starts in mp4 mode, the frame catalog gets populated on
+/// every captured frame (~1 fps), but the first mp4 segment isn't finalized
+/// until segment rotation rolls it over (~5 min default). During that
+/// window, OCR pulling a frame_id whose owning segment is still being
+/// recorded sees "MP4 file not found" and would emit one warn per second.
+/// That is noise, not a bug — the segment just hasn't been written yet.
+///
+/// We pick 60 s because the first segment is by far the worst offender (the
+/// .tmp fallback in `resolve_image_path` covers most steady-state cases).
+/// After 60 s, any "MP4 file not found" again warns normally so a real
+/// missing-file regression is still visible.
+const OCR_STARTUP_GRACE: Duration = Duration::from_secs(60);
+
 /// Maximum Hamming distance for two frames to be considered "same content".
 /// At 64-bit hash, 5 bits difference容忍 JPEG 压缩噪声和亚像素级变化。
 const CHANGE_DETECT_MAX_HAMMING: u32 = 5;
@@ -739,6 +755,11 @@ struct OcrWorkerCore {
     /// Used for change detection: if the next frame's hash is similar enough,
     /// OCR is skipped and the frame is marked "done" without daemon interaction.
     prev_frame_hash: Option<u64>,
+    /// Wall-clock instant when the worker thread started. Used by
+    /// `is_mp4_not_found_grace_active` to demote "MP4 file not found"
+    /// warnings to traces during the startup grace window — see
+    /// `OCR_STARTUP_GRACE`.
+    started_at: Instant,
 }
 
 /// Runner that accepts OCR jobs and delegates slow OCR work to a background
@@ -854,6 +875,7 @@ impl OcrRunner {
                 backend_config,
                 daemon: None,
                 prev_frame_hash: None,
+                started_at: Instant::now(),
             };
             run_worker_loop(&mut core, queue, Arc::clone(&status));
             if let Ok(mut s) = status.lock() {
@@ -1355,10 +1377,24 @@ fn run_worker_loop(
         let image_path = match core.resolve_image_path(&frame) {
             Ok(p) => p,
             Err(e) => {
-                log::warn!(
-                    "[OcrRunner] image resolve failed for {}: {e}",
-                    frame.frame_id
-                );
+                let runner_age = core.started_at.elapsed();
+                if should_suppress_resolve_warn(&e, runner_age, OCR_STARTUP_GRACE) {
+                    // First-segment race: capture started but the owning mp4
+                    // segment hasn't been finalized yet. The frame_id will
+                    // get re-attempted on a later capture tick once the
+                    // segment rotates. Demote to trace so we don't spam
+                    // one warn per second for the first ~60 s of every run.
+                    log::trace!(
+                        "[OcrRunner] image resolve deferred for {} during startup grace ({:.1}s elapsed): {e}",
+                        frame.frame_id,
+                        runner_age.as_secs_f64()
+                    );
+                } else {
+                    log::warn!(
+                        "[OcrRunner] image resolve failed for {}: {e}",
+                        frame.frame_id
+                    );
+                }
                 mark_frame_failed(&core.writer_tx, frame);
                 if let Ok(mut s) = status.lock() {
                     s.failed += 1;
@@ -1495,6 +1531,31 @@ fn compute_image_hash(path: &Path) -> Option<u64> {
 fn is_daemon_protocol_error(error: &str) -> bool {
     error.starts_with("daemon response not JSON") || error.starts_with("daemon protocol")
 }
+
+/// Pure predicate: is the resolve error a "MP4 file not found" produced by
+/// `resolve_image_path` for an mp4-storage frame? Used by the worker loop
+/// to decide whether the startup grace window should demote the message
+/// to trace.
+///
+/// The error is constructed in `resolve_image_path` via
+/// `format!("MP4 file not found: {}", ...)` so a `starts_with` check is
+/// stable and exact.
+fn is_mp4_not_found_error(error: &str) -> bool {
+    error.starts_with("MP4 file not found")
+}
+
+/// Pure predicate: should the resolve-failure warning be demoted to trace?
+///
+/// Only demotes when both conditions hold:
+///   - the runner has been up for less than `grace`
+///   - the error is the specific "MP4 file not found" message
+///
+/// Any other resolve error (JPEG missing, unknown storage_kind, …) still
+/// warns immediately because those are not racing the segment rotation.
+fn should_suppress_resolve_warn(error: &str, runner_age: Duration, grace: Duration) -> bool {
+    runner_age < grace && is_mp4_not_found_error(error)
+}
+
 fn mark_frame_failed(writer_tx: &mpsc::Sender<WriteRequest>, mut frame: FrameFact) {
     frame.ocr_status = "failed".to_string();
     let _ = writer_tx.send(WriteRequest::AppendFrames(vec![frame]));
@@ -1987,5 +2048,59 @@ mod tests {
         );
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].source, "test-runtime");
+    }
+
+    #[test]
+    fn is_mp4_not_found_error_matches_resolve_format() {
+        // Must match the exact prefix produced by resolve_image_path so the
+        // grace gate doesn't accidentally swallow other errors.
+        assert!(is_mp4_not_found_error(
+            "MP4 file not found: D:/data/videos/2026-05-25/013829.mp4"
+        ));
+        assert!(!is_mp4_not_found_error(
+            "JPEG frame not found: D:/data/videos/2026-05-21/120000/000005.jpg"
+        ));
+        assert!(!is_mp4_not_found_error("unknown storage_kind: weird"));
+    }
+
+    #[test]
+    fn should_suppress_resolve_warn_demotes_mp4_during_grace() {
+        // Within the grace window, MP4-not-found is the expected race
+        // condition (capture started, first segment still recording).
+        assert!(should_suppress_resolve_warn(
+            "MP4 file not found: D:/data/videos/2026-05-25/013829.mp4",
+            Duration::from_secs(5),
+            OCR_STARTUP_GRACE,
+        ));
+        // Same error after the grace window MUST warn — this is the
+        // "real regression" signal we want to keep.
+        assert!(!should_suppress_resolve_warn(
+            "MP4 file not found: D:/data/videos/2026-05-25/013829.mp4",
+            OCR_STARTUP_GRACE + Duration::from_secs(1),
+            OCR_STARTUP_GRACE,
+        ));
+        // Exactly at the boundary the warn fires (closed upper bound).
+        assert!(!should_suppress_resolve_warn(
+            "MP4 file not found: anywhere",
+            OCR_STARTUP_GRACE,
+            OCR_STARTUP_GRACE,
+        ));
+    }
+
+    #[test]
+    fn should_suppress_resolve_warn_does_not_swallow_other_errors() {
+        // JPEG-not-found and unknown-storage_kind are NOT segment-rotation
+        // races. They MUST still warn even during the grace window so a
+        // real bug surfaces immediately.
+        assert!(!should_suppress_resolve_warn(
+            "JPEG frame not found: D:/data/videos/2026-05-21/120000/000005.jpg",
+            Duration::from_secs(5),
+            OCR_STARTUP_GRACE,
+        ));
+        assert!(!should_suppress_resolve_warn(
+            "unknown storage_kind: weird",
+            Duration::from_secs(5),
+            OCR_STARTUP_GRACE,
+        ));
     }
 }

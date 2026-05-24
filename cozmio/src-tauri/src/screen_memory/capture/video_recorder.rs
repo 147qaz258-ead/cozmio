@@ -11,6 +11,26 @@ use crate::screen_memory::types::FrameFact;
 
 use super::frame_catalog::FrameCatalog;
 
+/// Grace seconds cozmio waits past ffmpeg's `-t` budget before triggering
+/// segment rotation. Without this, cozmio's clock-based rotation tick fires
+/// at exactly `elapsed == segment_duration` (e.g. 300s) at the same instant
+/// ffmpeg's own `-t 300` expires — but ffmpeg still needs 1-3s to flush the
+/// moov atom and exit cleanly. The previous tick won the race and force-killed
+/// ffmpeg every 5 minutes (logged as `ffmpeg overran its -t budget`).
+///
+/// 8s gives ffmpeg comfortable headroom to self-terminate; if it's still
+/// running past `segment_duration + GRACE`, it's actually wedged and the
+/// existing kill path correctly fires as a safety net.
+const FFMPEG_GRACE_SECS: u64 = 8;
+
+/// Pure decision: has enough wall time elapsed since segment start that we
+/// should trigger rotation? Splits the timing logic out of `tick()` so we can
+/// unit-test the off-by-one (we want ffmpeg to self-exit at `segment_duration`
+/// before cozmio rotates at `segment_duration + GRACE`).
+fn should_rotate_segment(elapsed_secs: u64, segment_duration_secs: u64) -> bool {
+    elapsed_secs >= segment_duration_secs.saturating_add(FFMPEG_GRACE_SECS)
+}
+
 /// Recording mode determined by ffmpeg availability.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecordingMode {
@@ -82,8 +102,14 @@ impl VideoRecorder {
     pub fn tick(&mut self) -> Option<FrameFact> {
         let mode = self.mode.clone()?;
 
-        // Check segment rotation
-        if self.current_segment_start.elapsed().as_secs() >= self.segment_duration_secs {
+        // Check segment rotation. Wait FFMPEG_GRACE_SECS past the ffmpeg `-t`
+        // budget so ffmpeg has time to flush its moov atom and self-exit; the
+        // force-kill path in rotate_segment() then only fires if ffmpeg is
+        // genuinely stuck.
+        if should_rotate_segment(
+            self.current_segment_start.elapsed().as_secs(),
+            self.segment_duration_secs,
+        ) {
             self.rotate_segment();
         }
 
@@ -440,5 +466,21 @@ mod tests {
         };
 
         assert_eq!(final_path, PathBuf::from("/tmp_root/2026-05-23/013004.mp4"));
+    }
+
+    #[test]
+    fn rotation_waits_for_ffmpeg_grace() {
+        // segment_duration=300, FFMPEG_GRACE_SECS=8 → rotation fires at >=308.
+        // Below the budget: do not rotate.
+        assert!(!should_rotate_segment(0, 300));
+        assert!(!should_rotate_segment(299, 300));
+        // Right at ffmpeg's -t: ffmpeg is still flushing; we must wait.
+        assert!(!should_rotate_segment(300, 300));
+        assert!(!should_rotate_segment(305, 300));
+        assert!(!should_rotate_segment(307, 300));
+        // Grace expired: rotate (and the existing force-kill is the safety net
+        // if ffmpeg is genuinely wedged past this point).
+        assert!(should_rotate_segment(308, 300));
+        assert!(should_rotate_segment(400, 300));
     }
 }
