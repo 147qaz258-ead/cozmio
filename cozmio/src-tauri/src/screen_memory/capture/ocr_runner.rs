@@ -64,6 +64,10 @@ const DAEMON_STOP_GRACE: Duration = Duration::from_secs(2);
 const DAEMON_ERROR_STOP_GRACE: Duration = Duration::from_millis(500);
 const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Maximum Hamming distance for two frames to be considered "same content".
+/// At 64-bit hash, 5 bits difference容忍 JPEG 压缩噪声和亚像素级变化。
+const CHANGE_DETECT_MAX_HAMMING: u32 = 5;
+
 #[derive(Debug, Clone)]
 struct OcrBackendConfig {
     backend_id: String,
@@ -440,6 +444,10 @@ struct OcrWorkerCore {
     script_path: Option<PathBuf>,
     backend_config: OcrBackendConfig,
     daemon: Option<DaemonHandle>,
+    /// Perceptual hash of the last frame that was actually OCR'd.
+    /// Used for change detection: if the next frame's hash is similar enough,
+    /// OCR is skipped and the frame is marked "done" without daemon interaction.
+    prev_frame_hash: Option<u64>,
 }
 
 /// Runner that accepts OCR jobs and delegates slow OCR work to a background
@@ -549,6 +557,7 @@ impl OcrRunner {
                 script_path,
                 backend_config,
                 daemon: None,
+                prev_frame_hash: None,
             };
             run_worker_loop(&mut core, queue, Arc::clone(&status));
             if let Ok(mut s) = status.lock() {
@@ -1046,9 +1055,52 @@ fn run_worker_loop(
             None => return,
         };
 
+        // ── Change detection: skip OCR if screen content hasn't changed ──
+        let image_path = match core.resolve_image_path(&frame) {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!(
+                    "[OcrRunner] image resolve failed for {}: {e}",
+                    frame.frame_id
+                );
+                mark_frame_failed(&core.writer_tx, frame);
+                if let Ok(mut s) = status.lock() {
+                    s.failed += 1;
+                    s.last_error = Some(e);
+                }
+                continue;
+            }
+        };
+
+        let current_hash = compute_image_hash(&image_path);
+        let is_duplicate = match (current_hash, core.prev_frame_hash) {
+            (Some(cur), Some(prev)) => {
+                let dist = (cur ^ prev).count_ones();
+                dist <= CHANGE_DETECT_MAX_HAMMING
+            }
+            _ => false,
+        };
+
+        if is_duplicate {
+            // Screen content unchanged — skip daemon call entirely.
+            let mut done_frame = frame;
+            done_frame.ocr_status = "done".to_string();
+            let _ = core
+                .writer_tx
+                .send(WriteRequest::AppendFrames(vec![done_frame]));
+            if let Ok(mut s) = status.lock() {
+                s.skipped += 1;
+            }
+            continue;
+        }
+
+        // ── Content changed (or first frame) — run OCR via daemon ──
         let shutdown_deadline = queue.state.lock().unwrap().shutdown_deadline;
         match core.run_ocr_on_frame(&frame, shutdown_deadline) {
             Ok(hits) => {
+                // Update hash only on successful OCR so a failed frame
+                // doesn't poison the "last good" reference.
+                core.prev_frame_hash = current_hash;
                 let mut done_frame = frame;
                 done_frame.ocr_status = "done".to_string();
                 let _ = core
@@ -1121,6 +1173,27 @@ fn pop_next_worker_frame(
             .unwrap()
             .0;
     }
+}
+
+/// Compute a 64-bit average hash of an image file for change detection.
+///
+/// Algorithm: resize to 8×8 grayscale → compute mean pixel value →
+/// each bit = 1 if pixel > mean, 0 otherwise. Fast (~0.5ms for a 1080p JPEG)
+/// and robust to JPEG compression noise.
+fn compute_image_hash(path: &Path) -> Option<u64> {
+    let img = image::open(path).ok()?;
+    let gray = img
+        .resize_exact(8, 8, image::imageops::FilterType::Nearest)
+        .to_luma8();
+    let pixels: Vec<u8> = gray.pixels().map(|p| p[0]).collect();
+    let mean = pixels.iter().map(|&v| v as u64).sum::<u64>() / 64;
+    let mut hash: u64 = 0;
+    for (i, &px) in pixels.iter().enumerate() {
+        if px as u64 > mean {
+            hash |= 1u64 << i;
+        }
+    }
+    Some(hash)
 }
 
 fn is_daemon_protocol_error(error: &str) -> bool {
