@@ -30,7 +30,7 @@ use cozmio::recall_agent::session::RecallSession;
 mod bench;
 mod capture_probe;
 
-type EvalError = Box<dyn Error + Send + Sync + 'static>;
+pub(crate) type EvalError = Box<dyn Error + Send + Sync + 'static>;
 pub(crate) type EvalResult<T> = Result<T, EvalError>;
 
 #[derive(Parser)]

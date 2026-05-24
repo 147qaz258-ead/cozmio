@@ -24,7 +24,7 @@ use cozmio::screen_memory::paths::ScreenMemoryPaths;
 use cozmio::screen_memory::storage::schema::ensure_schema;
 use cozmio::screen_memory::storage::writer::{create_writer_channel, ScreenMemoryWriter};
 
-use crate::EvalResult;
+use crate::{EvalError, EvalResult};
 
 #[derive(Debug, Serialize)]
 struct ProbeReport {
@@ -116,11 +116,11 @@ pub(crate) async fn run_capture_probe(
 
     // Build paths
     let sm_paths = ScreenMemoryPaths::from_data_dir(data_dir);
-    sm_paths.ensure_dirs().map_err(|e| -> crate::EvalError {
+    sm_paths.ensure_dirs().map_err(|e| -> EvalError {
         format!("failed to create screen_memory dirs: {}", e).into()
     })?;
     ensure_schema(&sm_paths.db_path)
-        .map_err(|e| -> crate::EvalError { format!("failed to ensure schema: {}", e).into() })?;
+        .map_err(|e| -> EvalError { format!("failed to ensure schema: {}", e).into() })?;
 
     // Snapshot table counts BEFORE so we can compute delta robustly
     // (if cozmio desktop was running before, the db already has data and
@@ -380,7 +380,7 @@ struct Counts {
 fn read_table_counts(db_path: &Path) -> EvalResult<Counts> {
     let conn =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| -> crate::EvalError {
+            .map_err(|e| -> EvalError {
                 format!("open db readonly failed: {}", e).into()
             })?;
     let mut c = Counts::default();
@@ -392,7 +392,7 @@ fn read_table_counts(db_path: &Path) -> EvalResult<Counts> {
     ] {
         let n: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))
-            .map_err(|e| -> crate::EvalError { format!("count {} failed: {}", table, e).into() })?;
+            .map_err(|e| -> EvalError { format!("count {} failed: {}", table, e).into() })?;
         *slot = n;
     }
     Ok(c)
@@ -401,7 +401,7 @@ fn read_table_counts(db_path: &Path) -> EvalResult<Counts> {
 fn read_ocr_status_count(db_path: &Path, status: &str) -> EvalResult<i64> {
     let conn =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| -> crate::EvalError {
+            .map_err(|e| -> EvalError {
                 format!("open db readonly failed: {}", e).into()
             })?;
     let n: i64 = conn
@@ -410,7 +410,7 @@ fn read_ocr_status_count(db_path: &Path, status: &str) -> EvalResult<i64> {
             [status],
             |r| r.get(0),
         )
-        .map_err(|e| -> crate::EvalError {
+        .map_err(|e| -> EvalError {
             format!("count frames.ocr_status={} failed: {}", status, e).into()
         })?;
     Ok(n)

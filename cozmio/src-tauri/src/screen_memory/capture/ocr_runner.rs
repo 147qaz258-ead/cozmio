@@ -51,6 +51,13 @@ const PADDLEOCR_IMPORT_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
 /// minutes of backlog before old jobs are skipped.
 const OCR_QUEUE_CAPACITY: usize = 120;
 
+/// When the pending queue exceeds this fraction of OCR_QUEUE_CAPACITY, new
+/// frames are skipped immediately instead of enqueueing. This prevents
+/// unbounded queue growth when OCR throughput < capture rate (e.g. 1080p at
+/// ~0.55 Hz vs 1 Hz capture). At 120 capacity, threshold = 60 frames.
+const OCR_SKIP_THRESHOLD_NUM: usize = 1;
+const OCR_SKIP_THRESHOLD_DEN: usize = 2; // 50% of capacity
+
 const OCR_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DAEMON_RESPONSE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DAEMON_STOP_GRACE: Duration = Duration::from_secs(2);
@@ -81,12 +88,12 @@ impl OcrBackendConfig {
 
     fn gpu() -> Self {
         Self {
-            backend_id: "paddle_gpu".to_string(),
+            backend_id: "paddle_gpu_736".to_string(),
             device: "gpu:0".to_string(),
             enable_mkldnn: false,
             cpu_threads: None,
             enable_hpi: false,
-            det_limit_side_len: 960,
+            det_limit_side_len: 736,
         }
     }
 
@@ -306,10 +313,14 @@ fn wait_for_child_or_kill(child: &mut Child, grace: Duration, reason: &str) -> b
             Err(e) => {
                 log::warn!("[OcrRunner] child try_wait failed during shutdown ({reason}): {e}");
                 if let Err(e) = child.kill() {
-                    log::warn!("[OcrRunner] child kill after try_wait error failed ({reason}): {e}");
+                    log::warn!(
+                        "[OcrRunner] child kill after try_wait error failed ({reason}): {e}"
+                    );
                 }
                 if let Err(e) = child.wait() {
-                    log::warn!("[OcrRunner] child wait after try_wait error failed ({reason}): {e}");
+                    log::warn!(
+                        "[OcrRunner] child wait after try_wait error failed ({reason}): {e}"
+                    );
                 }
                 return false;
             }
@@ -361,15 +372,52 @@ impl DaemonHandle {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct OcrFrameTiming {
+    pub image_prepare_ms: f64,
+    pub predict_ms: f64,
+    pub parse_ms: f64,
+    pub total_ms: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct OcrRunnerStatus {
     pub queue_length: usize,
     pub total_enqueued: u64,
     pub completed: u64,
     pub failed: u64,
+    pub skipped: u64,
     pub dropped_due_queue_full: u64,
     pub last_success_at_ms: Option<i64>,
     pub last_error: Option<String>,
     pub worker_running: bool,
+    pub backend_id: String,
+    pub device: String,
+    pub compiled_with_cuda: Option<bool>,
+    pub enable_mkldnn: bool,
+    pub cpu_threads: Option<u32>,
+    pub latency_samples: Vec<OcrFrameTiming>,
+}
+
+impl Default for OcrRunnerStatus {
+    fn default() -> Self {
+        Self {
+            queue_length: 0,
+            total_enqueued: 0,
+            completed: 0,
+            failed: 0,
+            skipped: 0,
+            dropped_due_queue_full: 0,
+            last_success_at_ms: None,
+            last_error: None,
+            worker_running: false,
+            backend_id: String::new(),
+            device: String::new(),
+            compiled_with_cuda: None,
+            enable_mkldnn: false,
+            cpu_threads: None,
+            latency_samples: Vec::new(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -527,12 +575,24 @@ impl OcrRunner {
             return;
         }
 
+        let skip_threshold = OCR_QUEUE_CAPACITY * OCR_SKIP_THRESHOLD_NUM / OCR_SKIP_THRESHOLD_DEN;
+
         let mut dropped = None;
         let queue_len = {
             let mut state = self.queue.state.lock().unwrap();
             if state.shutdown_requested {
                 frame.ocr_status = "failed".to_string();
                 dropped = Some(frame);
+                state.pending.len()
+            } else if state.pending.len() >= skip_threshold {
+                // Queue is building up (OCR throughput < capture rate).
+                // Skip this frame immediately to avoid unbounded backlog.
+                frame.ocr_status = "skipped".to_string();
+                let _ = self.writer_tx.send(WriteRequest::AppendFrames(vec![frame]));
+                if let Ok(mut s) = self.status.lock() {
+                    s.skipped += 1;
+                    s.queue_length = state.pending.len();
+                }
                 state.pending.len()
             } else {
                 if state.pending.len() >= OCR_QUEUE_CAPACITY {

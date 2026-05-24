@@ -124,25 +124,6 @@ impl NotificationPending {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct EvidenceCard {
-    pub source: String,
-    pub ref_id: String,
-    pub age_label: Option<String>,
-    pub short_summary: String,
-    pub why_maybe_relevant: Option<String>,
-    pub similarity_score: Option<f32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ContextAdmissionLineage {
-    pub candidate_pool_size: usize,
-    pub evidence_cards_selected: usize,
-    pub selected_card_refs: Vec<String>,
-    pub not_selected_reason: String,
-    pub model_input_packet_summary: String,
-}
-
 fn urlencoding_encode(value: &str) -> String {
     value
         .chars()
