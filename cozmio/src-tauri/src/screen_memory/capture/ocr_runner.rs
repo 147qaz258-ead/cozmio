@@ -57,6 +57,95 @@ const DAEMON_STOP_GRACE: Duration = Duration::from_secs(2);
 const DAEMON_ERROR_STOP_GRACE: Duration = Duration::from_millis(500);
 const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Debug, Clone)]
+struct OcrBackendConfig {
+    backend_id: String,
+    device: String,
+    enable_mkldnn: bool,
+    cpu_threads: Option<u32>,
+    enable_hpi: bool,
+    det_limit_side_len: u32,
+}
+
+impl OcrBackendConfig {
+    fn cpu_safe() -> Self {
+        Self {
+            backend_id: "paddle_cpu_safe".to_string(),
+            device: "cpu".to_string(),
+            enable_mkldnn: false,
+            cpu_threads: None,
+            enable_hpi: false,
+            det_limit_side_len: 960,
+        }
+    }
+
+    fn gpu() -> Self {
+        Self {
+            backend_id: "paddle_gpu".to_string(),
+            device: "gpu:0".to_string(),
+            enable_mkldnn: false,
+            cpu_threads: None,
+            enable_hpi: false,
+            det_limit_side_len: 960,
+        }
+    }
+
+    fn daemon_args(&self) -> Vec<String> {
+        let mut args = vec![
+            "--backend-id".to_string(),
+            self.backend_id.clone(),
+            "--device".to_string(),
+            self.device.clone(),
+            "--enable-mkldnn".to_string(),
+            self.enable_mkldnn.to_string(),
+            "--enable-hpi".to_string(),
+            self.enable_hpi.to_string(),
+            "--det-limit-side-len".to_string(),
+            self.det_limit_side_len.to_string(),
+        ];
+        if let Some(cpu_threads) = self.cpu_threads {
+            args.push("--cpu-threads".to_string());
+            args.push(cpu_threads.to_string());
+        }
+        args
+    }
+}
+
+impl Default for OcrBackendConfig {
+    fn default() -> Self {
+        Self::cpu_safe()
+    }
+}
+
+fn repo_root_from_manifest() -> Option<PathBuf> {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    Some(manifest_dir.parent()?.parent()?.to_path_buf())
+}
+
+fn read_gpu_python_path_file() -> Option<PathBuf> {
+    let path = repo_root_from_manifest()?
+        .join("verification")
+        .join("ocr_runtime")
+        .join("gpu_python_path.txt");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+fn default_uv_gpu_python_path() -> Option<PathBuf> {
+    let python = repo_root_from_manifest()?
+        .join("verification")
+        .join("ocr_runtime")
+        .join("venv-gpu")
+        .join("Scripts")
+        .join("python.exe");
+    python.exists().then_some(python)
+}
+
 /// Locate the Python interpreter that can host `paddle_ocr_daemon.py`.
 ///
 /// The name is historical: it predates the CLI→daemon migration and now
@@ -65,44 +154,83 @@ const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
 /// because it's the availability gate observed by `OcrRunner::is_available`.
 ///
 /// Search order:
-/// 1. `COZMIO_PADDLE_OCR_PYTHON` env var (full path to a `python.exe`)
-/// 2. `D:\app\Anaconda\python.exe` — the verified Anaconda install on this
-///    machine where PaddleOCR 3.5.0 + Python 3.13 + `enable_mkldnn=False`
-///    is known-good.
-/// 3. `python` / `python.exe` on `PATH`
+/// 1. `COZMIO_OCR_PYTHON` env var (full path to a `python.exe`)
+/// 2. `verification/ocr_runtime/gpu_python_path.txt` when present
+/// 3. `verification/ocr_runtime/venv-gpu/Scripts/python.exe` when present
+/// 4. `COZMIO_PADDLE_OCR_PYTHON` env var (legacy name)
+/// 5. `D:\app\Anaconda\python.exe`
+/// 6. `python` / `python.exe` on `PATH`
 ///
-/// The candidate must additionally pass `python -c "import paddleocr"`
+/// The candidate must additionally pass the daemon's factual `--probe`
 /// within `PADDLEOCR_IMPORT_PROBE_TIMEOUT`; otherwise `None` is returned.
-/// This conflates "which interpreter" with "is OCR available", which is
-/// fine because both answers come from the same probe.
 pub fn find_paddleocr() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    find_ocr_backend().map(|(python, _)| python)
+}
 
-    if let Ok(p) = std::env::var("COZMIO_PADDLE_OCR_PYTHON") {
-        candidates.push(PathBuf::from(p));
+fn find_ocr_backend() -> Option<(PathBuf, OcrBackendConfig)> {
+    let mut candidates: Vec<(PathBuf, OcrBackendConfig)> = Vec::new();
+
+    if let Ok(p) = std::env::var("COZMIO_OCR_PYTHON") {
+        candidates.push((PathBuf::from(p), OcrBackendConfig::cpu_safe()));
     }
 
-    candidates.push(PathBuf::from(r"D:\app\Anaconda\python.exe"));
-    candidates.push(PathBuf::from("python"));
-    candidates.push(PathBuf::from("python.exe"));
+    if let Some(p) = read_gpu_python_path_file() {
+        candidates.push((p, OcrBackendConfig::gpu()));
+    }
 
-    for cand in candidates {
-        if probe_python_has_paddleocr(&cand) {
-            return Some(cand);
+    if let Some(p) = default_uv_gpu_python_path() {
+        candidates.push((p, OcrBackendConfig::gpu()));
+    }
+
+    if let Ok(p) = std::env::var("COZMIO_PADDLE_OCR_PYTHON") {
+        candidates.push((PathBuf::from(p), OcrBackendConfig::cpu_safe()));
+    }
+
+    candidates.push((
+        PathBuf::from(r"D:\app\Anaconda\python.exe"),
+        OcrBackendConfig::cpu_safe(),
+    ));
+    candidates.push((PathBuf::from("python"), OcrBackendConfig::cpu_safe()));
+    candidates.push((PathBuf::from("python.exe"), OcrBackendConfig::cpu_safe()));
+
+    let script = find_daemon_script();
+    let mut seen = Vec::<PathBuf>::new();
+    for (python, config) in candidates {
+        if seen.iter().any(|existing| existing == &python) {
+            continue;
+        }
+        seen.push(python.clone());
+        if probe_python_ocr_backend(&python, script.as_deref(), &config) {
+            return Some((python, config));
         }
     }
 
     None
 }
 
-/// Run `python -c "import paddleocr"` and report whether it exits 0
-/// within `PADDLEOCR_IMPORT_PROBE_TIMEOUT`. Stdout/stderr are dropped.
+/// Run the daemon's `--probe` mode and report whether it exits 0 within
+/// `PADDLEOCR_IMPORT_PROBE_TIMEOUT`. Stdout/stderr are dropped.
 ///
 /// We don't use `Path::exists()` first because `python` / `python.exe`
 /// candidates are PATH names, not absolute paths.
-fn probe_python_has_paddleocr(python: &Path) -> bool {
+fn probe_python_ocr_backend(
+    python: &Path,
+    script: Option<&Path>,
+    config: &OcrBackendConfig,
+) -> bool {
+    let Some(script) = script else {
+        return false;
+    };
+    let mut args = vec![
+        "-u".to_string(),
+        script.to_string_lossy().to_string(),
+        "--probe".to_string(),
+        "--json".to_string(),
+    ];
+    args.extend(config.daemon_args());
+
     let child = match Command::new(python)
-        .args(["-c", "import paddleocr"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -262,6 +390,7 @@ struct OcrWorkerCore {
     writer_tx: mpsc::Sender<WriteRequest>,
     python_path: Option<PathBuf>,
     script_path: Option<PathBuf>,
+    backend_config: OcrBackendConfig,
     daemon: Option<DaemonHandle>,
 }
 
@@ -276,6 +405,7 @@ pub struct OcrRunner {
     /// Path to `paddle_ocr_daemon.py`. `None` (with `python_path = Some`)
     /// also disables OCR.
     script_path: Option<PathBuf>,
+    backend_config: OcrBackendConfig,
     queue: Arc<OcrQueue>,
     status: Arc<Mutex<OcrRunnerStatus>>,
     worker: Option<JoinHandle<()>>,
@@ -289,7 +419,10 @@ impl OcrRunner {
     /// `writer_tx` is the channel to send completed OCR results back to
     /// the writer.
     pub fn new(videos_dir: PathBuf, writer_tx: mpsc::Sender<WriteRequest>) -> Self {
-        let python_path = find_paddleocr();
+        let (python_path, backend_config) = match find_ocr_backend() {
+            Some((python, config)) => (Some(python), config),
+            None => (None, OcrBackendConfig::default()),
+        };
         let script_path = find_daemon_script();
 
         if python_path.is_none() {
@@ -310,6 +443,7 @@ impl OcrRunner {
             writer_tx,
             python_path,
             script_path,
+            backend_config,
             queue: Arc::new(OcrQueue::default()),
             status: Arc::new(Mutex::new(OcrRunnerStatus::default())),
             worker: None,
@@ -356,6 +490,7 @@ impl OcrRunner {
         let writer_tx = self.writer_tx.clone();
         let python_path = self.python_path.clone();
         let script_path = self.script_path.clone();
+        let backend_config = self.backend_config.clone();
         let (done_tx, done_rx) = mpsc::channel();
 
         self.worker = Some(std::thread::spawn(move || {
@@ -364,6 +499,7 @@ impl OcrRunner {
                 writer_tx,
                 python_path,
                 script_path,
+                backend_config,
                 daemon: None,
             };
             run_worker_loop(&mut core, queue, Arc::clone(&status));
@@ -536,6 +672,7 @@ impl OcrWorkerCore {
         let mut child = Command::new(python)
             .arg("-u") // unbuffered stdio so READY appears promptly
             .arg(script)
+            .args(self.backend_config.daemon_args())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1176,6 +1313,7 @@ mod tests {
             writer_tx,
             python_path: available.then(|| PathBuf::from("/fake/python")),
             script_path: available.then(|| PathBuf::from("/fake/paddle_ocr_daemon.py")),
+            backend_config: OcrBackendConfig::default(),
             queue: Arc::new(OcrQueue::default()),
             status: Arc::new(Mutex::new(OcrRunnerStatus::default())),
             worker: None,

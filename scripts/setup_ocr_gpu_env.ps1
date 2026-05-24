@@ -130,6 +130,30 @@ function Find-EnvManager {
     return $null
 }
 
+function Get-ExistingVenvPythonPath {
+    $candidatePaths = @()
+
+    if (Test-Path -LiteralPath $PythonPathFile) {
+        $raw = (Get-Content -LiteralPath $PythonPathFile -Raw).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            $candidatePaths += $raw
+        }
+    }
+
+    $candidatePaths += @(
+        (Join-Path $VerificationDir "venv-gpu\Scripts\python.exe"),
+        (Join-Path $RepoRoot ".venv-ocr-gpu\Scripts\python.exe")
+    )
+
+    foreach ($path in $candidatePaths) {
+        if ((-not [string]::IsNullOrWhiteSpace($path)) -and (Test-Path -LiteralPath $path)) {
+            return (Resolve-Path -LiteralPath $path).Path
+        }
+    }
+
+    return $null
+}
+
 function Write-Result {
     param(
         [Parameter(Mandatory = $true)][string]$Status,
@@ -355,15 +379,24 @@ try {
         Remove-Item -LiteralPath $PythonPathFile -Force
     }
 
-    $manager = Find-EnvManager
-    if ($null -eq $manager) {
-        Write-Result -Status "error" -ErrorSummary "Neither conda nor mamba was found on PATH. Install Anaconda/Miniconda/Mambaforge or run from an initialized shell."
-        exit 1
+    $existingPython = Get-ExistingVenvPythonPath
+    if ($null -ne $existingPython) {
+        $pythonPath = $existingPython
+        $manager = [pscustomobject]@{
+            Name = "existing-venv"
+            Path = $null
+        }
+    } else {
+        $manager = Find-EnvManager
+        if ($null -eq $manager) {
+            Write-Result -Status "error" -ErrorSummary "Neither conda/mamba nor verification\ocr_runtime\venv-gpu was found. Install Anaconda/Miniconda/Mambaforge, or create the local uv venv first."
+            exit 1
+        }
+
+        Invoke-LoggedCommand -FilePath $manager.Path -ArgumentList @("--version") -AllowFailure | Out-Null
+        $pythonPath = Ensure-GpuEnvironment -Manager $manager
     }
 
-    Invoke-LoggedCommand -FilePath $manager.Path -ArgumentList @("--version") -AllowFailure | Out-Null
-
-    $pythonPath = Ensure-GpuEnvironment -Manager $manager
     Install-GpuPackages -PythonPath $pythonPath
     $verification = Invoke-GpuVerification -PythonPath $pythonPath
 
