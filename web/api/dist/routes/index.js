@@ -2,6 +2,7 @@ import { authRoutes } from "./auth.js";
 import { tasksRoutes } from "./tasks.js";
 import { publicApplicationsRoutes } from "./applications.js";
 import { publicDownloadsRoutes } from "./downloads.js";
+import { publicUpdatesRoutes } from "./updates.js";
 import { publicWaitlistRoutes } from "./waitlist.js";
 import { publicCmsRoutes } from "./cms-public.js";
 export async function registerRoutes(app) {
@@ -10,6 +11,7 @@ export async function registerRoutes(app) {
     // Public routes
     app.register(publicApplicationsRoutes, { prefix: "/api" });
     app.register(publicDownloadsRoutes, { prefix: "/api" });
+    app.register(publicUpdatesRoutes, { prefix: "/api" });
     app.register(publicWaitlistRoutes, { prefix: "/api" });
     app.register(publicCmsRoutes, { prefix: "/api/cms" });
 }

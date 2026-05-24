@@ -16,7 +16,9 @@ export const siteConfig = {
     email: "mailto:jinhongw840@gmail.com",
   },
   downloads: {
-    windows: "/api/downloads/latest?platform=windows&redirect=1",
+    windows:
+      process.env.NEXT_PUBLIC_WINDOWS_DOWNLOAD_URL ??
+      "/api/downloads/latest?platform=windows&redirect=1",
   },
   navItems: [
     { label: "桌面节点", href: "/desktop" },

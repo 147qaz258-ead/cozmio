@@ -1,19 +1,59 @@
 import { FastifyInstance } from "fastify";
-import { eq, and } from "drizzle-orm";
-import { db } from "../db/index.js";
-import { downloadVersions } from "../db/schema.js";
 import { ok, error } from "../lib/response.js";
-import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-const s3 = new S3Client({
-  region: "auto",
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
-  },
-});
+// GitHub Releases API source. Mechanically returns the newest release's
+// matching asset's browser_download_url. No semantic interpretation —
+// "latest" comes from GitHub's own "/releases/latest" endpoint.
+const GITHUB_OWNER = process.env.GITHUB_RELEASES_OWNER || "147qaz258-ead";
+const GITHUB_REPO = process.env.GITHUB_RELEASES_REPO || "cozmio";
+const GITHUB_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+
+// Mechanical asset-name patterns per platform. Anything matching → use it.
+// Picks the FIRST matching asset (deterministic by GitHub's asset order).
+const ASSET_PATTERNS: Record<string, RegExp> = {
+  windows: /_x64-setup\.exe$/i,
+  macos: /\.dmg$/i,
+  linux: /\.AppImage$|\.deb$/i,
+};
+
+interface CachedRelease {
+  fetched_at: number;
+  tag_name: string;
+  assets: Array<{ name: string; browser_download_url: string; size: number }>;
+}
+
+let cache: CachedRelease | null = null;
+const CACHE_TTL_MS = 60_000;
+
+async function fetchLatestRelease(): Promise<CachedRelease | null> {
+  if (cache && Date.now() - cache.fetched_at < CACHE_TTL_MS) {
+    return cache;
+  }
+  try {
+    const res = await fetch(GITHUB_API, {
+      headers: {
+        "User-Agent": "cozmio-web-api",
+        Accept: "application/vnd.github+json",
+        ...(process.env.GITHUB_TOKEN
+          ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
+          : {}),
+      },
+    });
+    if (!res.ok) return cache; // serve stale on transient failure
+    const data = (await res.json()) as {
+      tag_name: string;
+      assets: Array<{ name: string; browser_download_url: string; size: number }>;
+    };
+    cache = {
+      fetched_at: Date.now(),
+      tag_name: data.tag_name,
+      assets: data.assets || [],
+    };
+    return cache;
+  } catch {
+    return cache; // serve stale on network failure
+  }
+}
 
 export async function publicDownloadsRoutes(app: FastifyInstance) {
   // GET /api/downloads/latest?platform=windows
@@ -24,42 +64,36 @@ export async function publicDownloadsRoutes(app: FastifyInstance) {
       redirect?: string | boolean;
     };
 
-    const [version] = await db
-      .select()
-      .from(downloadVersions)
-      .where(and(
-        eq(downloadVersions.platform, platform as "windows" | "macos" | "linux"),
-        eq(downloadVersions.isActive, true),
-        eq(downloadVersions.isLatest, true)
-      ))
-      .limit(1);
-
-    if (!version) {
-      return error("NOT_FOUND", "No download available for this platform", 404);
+    const pattern = ASSET_PATTERNS[platform];
+    if (!pattern) {
+      return error("UNSUPPORTED_PLATFORM", `Unsupported platform: ${platform}`, 400);
     }
 
-    // Generate R2 signed URL (15 min expiry)
-    const signedUrl = await getSignedUrl(
-      s3,
-      new GetObjectCommand({
-        Bucket: process.env.R2_BUCKET!,
-        Key: version.fileKey,
-      }),
-      { expiresIn: 900 }
-    );
-
-    const payload = {
-      version: version.version,
-      platform: version.platform,
-      changelog: version.changelog,
-      downloadUrl: signedUrl,
-      accessLevel: version.accessLevel,
-    };
-
-    if (redirect === "1" || redirect === "true" || redirect === true) {
-      return reply.redirect(302, signedUrl);
+    const release = await fetchLatestRelease();
+    if (!release) {
+      return error("UPSTREAM_UNAVAILABLE", "GitHub Releases API unreachable", 503);
     }
 
-    return ok(payload);
+    const asset = release.assets.find((a) => pattern.test(a.name));
+    if (!asset) {
+      return error(
+        "NOT_FOUND",
+        `No matching asset for platform=${platform} in release ${release.tag_name}`,
+        404
+      );
+    }
+
+    const wantRedirect = redirect === "1" || redirect === "true" || redirect === true;
+    if (wantRedirect) {
+      return reply.redirect(asset.browser_download_url, 302);
+    }
+
+    return ok({
+      version: release.tag_name,
+      platform,
+      filename: asset.name,
+      size: asset.size,
+      downloadUrl: asset.browser_download_url,
+    });
   });
 }
