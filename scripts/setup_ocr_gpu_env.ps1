@@ -321,27 +321,31 @@ function Invoke-GpuVerification {
     $verifyCode = @'
 import json
 import traceback
+import sys
 
 result = {
     "import_paddle": False,
     "paddle_version": None,
     "compiled_with_cuda": None,
     "cuda_device_count": None,
-    "run_check_ok": False,
+    "ocr_init_ok": False,
     "error": None,
 }
 
 try:
-    import paddle
+    with __import__("contextlib").redirect_stdout(sys.stderr):
+        import paddle
     result["import_paddle"] = True
     result["paddle_version"] = getattr(paddle, "__version__", None)
     result["compiled_with_cuda"] = bool(paddle.device.is_compiled_with_cuda())
     result["cuda_device_count"] = int(paddle.device.cuda.device_count())
     try:
-        paddle.utils.run_check()
-        result["run_check_ok"] = True
+        with __import__("contextlib").redirect_stdout(sys.stderr):
+            from paddleocr import PaddleOCR
+            PaddleOCR(use_angle_cls=True, lang="ch", use_gpu=True, show_log=False)
+        result["ocr_init_ok"] = True
     except Exception:
-        result["error"] = "paddle.utils.run_check failed:\n" + traceback.format_exc()
+        result["error"] = "PaddleOCR GPU init failed:\n" + traceback.format_exc()
 except Exception:
     result["error"] = "paddle import or CUDA probe failed:\n" + traceback.format_exc()
 
@@ -349,11 +353,17 @@ print("COZMIO_GPU_VERIFY_JSON_START")
 print(json.dumps(result, ensure_ascii=False))
 print("COZMIO_GPU_VERIFY_JSON_END")
 
-if not result["import_paddle"] or not result["compiled_with_cuda"] or result["cuda_device_count"] < 1 or not result["run_check_ok"]:
+if not result["import_paddle"] or not result["compiled_with_cuda"] or result["cuda_device_count"] < 1 or not result["ocr_init_ok"]:
     raise SystemExit(2)
 '@
 
-    $probe = Invoke-LoggedCommand -FilePath $PythonPath -ArgumentList @("-c", $verifyCode) -AllowFailure
+    $verifyScript = Join-Path $VerificationDir ".gpu_verify_tmp.py"
+    Set-Content -LiteralPath $verifyScript -Value $verifyCode -Encoding UTF8
+    try {
+        $probe = Invoke-LoggedCommand -FilePath $PythonPath -ArgumentList @($verifyScript) -AllowFailure
+    } finally {
+        Remove-Item -LiteralPath $verifyScript -Force -ErrorAction SilentlyContinue
+    }
     $match = [regex]::Match($probe.Output, "COZMIO_GPU_VERIFY_JSON_START\s*(\{.*?\})\s*COZMIO_GPU_VERIFY_JSON_END", [System.Text.RegularExpressions.RegexOptions]::Singleline)
 
     if (-not $match.Success) {
@@ -367,7 +377,7 @@ if not result["import_paddle"] or not result["compiled_with_cuda"] or result["cu
         PaddleVersion = $parsed.paddle_version
         CompiledWithCuda = [bool]$parsed.compiled_with_cuda
         CudaDeviceCount = [int]$parsed.cuda_device_count
-        RunCheckOk = [bool]$parsed.run_check_ok
+        OcrInitOk = [bool]$parsed.ocr_init_ok
         Error = $parsed.error
     }
 }
@@ -400,7 +410,7 @@ try {
     Install-GpuPackages -PythonPath $pythonPath
     $verification = Invoke-GpuVerification -PythonPath $pythonPath
 
-    if ($verification.ExitCode -eq 0 -and $verification.CompiledWithCuda -and $verification.CudaDeviceCount -ge 1 -and $verification.RunCheckOk) {
+    if ($verification.ExitCode -eq 0 -and $verification.CompiledWithCuda -and $verification.CudaDeviceCount -ge 1 -and $verification.OcrInitOk) {
         Set-Content -LiteralPath $PythonPathFile -Value $pythonPath -Encoding ASCII
         Write-Result `
             -Status "success" `
@@ -409,7 +419,7 @@ try {
             -CudaDeviceCount $verification.CudaDeviceCount `
             -Extra ([ordered]@{
                 paddle_version = $verification.PaddleVersion
-                run_check_ok = $verification.RunCheckOk
+                ocr_init_ok = $verification.OcrInitOk
                 env_manager = $manager.Name
             })
         Write-Host "GPU PaddleOCR environment verified: $pythonPath"
@@ -423,8 +433,8 @@ try {
         $summary = "Paddle imported, but paddle.device.is_compiled_with_cuda() returned false."
     } elseif ($verification.CudaDeviceCount -lt 1) {
         $summary = "Paddle is CUDA-compiled, but CUDA device count is less than 1."
-    } elseif (-not $verification.RunCheckOk) {
-        $summary = "paddle.utils.run_check() failed."
+    } elseif (-not $verification.OcrInitOk) {
+        $summary = "PaddleOCR GPU init failed (could not allocate GPU memory or model download failed)."
     }
 
     Write-Result `
@@ -435,7 +445,7 @@ try {
         -ErrorSummary $summary `
         -Extra ([ordered]@{
             paddle_version = $verification.PaddleVersion
-            run_check_ok = $verification.RunCheckOk
+            ocr_init_ok = $verification.OcrInitOk
             env_manager = $manager.Name
         })
     exit 2
