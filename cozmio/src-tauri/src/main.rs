@@ -190,12 +190,11 @@ mod cozmio {
         dismiss_pending_task, dismiss_update_reminder, dispatch_self_iteration_session,
         get_app_version, get_claude_code_observer_status, get_config, get_execution_sessions,
         get_executor_session_detail, get_history, get_running_state, get_runtime_state,
-        get_session_progress, get_tray_state, get_ui_state, get_update_state,
-        hide_main_window, ingest_claude_code_hook_event,
-        install_claude_code_local_hooks, interrupt_current_task, list_executor_adapters,
-        list_executor_events, list_executor_sessions, list_models, list_trace_events, mini_action,
-        preview_claude_code_local_hooks, record_session_feedback, remove_claude_code_local_hooks,
-        restart_application, run_relay_demo, save_config,
+        get_session_progress, get_tray_state, get_ui_state, get_update_state, hide_main_window,
+        ingest_claude_code_hook_event, install_claude_code_local_hooks, interrupt_current_task,
+        list_executor_adapters, list_executor_events, list_executor_sessions, list_models,
+        list_trace_events, mini_action, preview_claude_code_local_hooks, record_session_feedback,
+        remove_claude_code_local_hooks, restart_application, run_relay_demo, save_config,
         set_tray_state, show_main_window, start_running, stop_running,
     };
     use daily_dream::generate_daily_dream;
@@ -381,6 +380,27 @@ mod cozmio {
                 APP_HANDLE.set(app.handle().clone()).ok();
                 log::info!("[SETUP] App handle set");
                 log::info!("Cozmio starting...");
+
+                match app.path().resource_dir() {
+                    Ok(resource_dir) => {
+                        let ocr_runtime_dir = resource_dir.join("ocr-runtime");
+                        if ocr_runtime_dir.exists() {
+                            std::env::set_var("COZMIO_BUNDLED_OCR_RUNTIME_DIR", &ocr_runtime_dir);
+                            log::info!(
+                                "[SETUP] Bundled OCR runtime detected at {}",
+                                ocr_runtime_dir.display()
+                            );
+                        } else {
+                            log::info!(
+                                "[SETUP] No bundled OCR runtime at {}; OCR will use app-data/dev fallbacks",
+                                ocr_runtime_dir.display()
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("[SETUP] Could not resolve Tauri resource dir for OCR: {}", e);
+                    }
+                }
 
                 // Initialize runtime state file
                 crate::runtime_state::write_state(&crate::runtime_state::RuntimeState::default());

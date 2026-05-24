@@ -41,6 +41,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../../scripts/paddle_ocr_daemon.py": "ocr-runtime/paddle_ocr_daemon.py",
+      "resources/ocr-runtime": "ocr-runtime"
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"

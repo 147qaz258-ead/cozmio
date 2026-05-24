@@ -1,58 +1,49 @@
 {
-  "eval_name": "runtime_verification_2026-05-24",
-  "generated_at": "2026-05-24T17:55:00+08:00",
+  "eval_name": "ocr_runtime_packaging_boundary_fix_2026-05-25",
+  "generated_at": "2026-05-25T01:03:00+08:00",
   "status": "partial_pass",
-  "scope": "GPU acceleration + bench tool_failure root cause fix + post-fix bench re-run",
-  "summary": "RP-1: ollama 0.24.0 with CUDA 13 uses RTX 3060 GPU (qwen3-vl:4b, 4.73 GiB VRAM, 95-100% GPU-Util during inference). 5x inference average 4.11s (was 240-480s on CPU). RP-2: bench tool_failure root cause fixed — agent_query_api was not running; bucket_error() now classifies 'error sending request' as 'network'; ensure_agent_query_api_running() pre-flight check added. RP-3: post-fix bench re-run — completion 100%, pass_rate 73.9% (was 64%), latency_p50 240s (unchanged), latency_p95 382s (was 481s). tool_failure dimension: FAIL -> PASS. Remaining FAILs: evidence_grounding (model doesn't generate evidence refs), tool_call_correctness (model doesn't always call right tools), info_retention (capture rate too low). Latency NOT significantly improved despite GPU — bottleneck is in recall agent chat/ReAct loop, not raw inference.",
-  "rp_summary": {
-    "rp_1_gpu_acceleration": "PASS — ollama 0.24.0 + CUDA 13 on RTX 3060; qwen3-vl:4b occupies 4.73 GiB/6 GiB VRAM; 5x inference avg 4.11s; GPU-Util 83-100%",
-    "rp_2_tool_failure_fix": "PASS — bucket_error() classifies 'error sending request' as 'network'; ensure_agent_query_api_running() pre-flight check added to bench.rs; 3 unit tests pass",
-    "rp_3_post_fix_bench": "PARTIAL_PASS — pass_rate 64%->73.9%, tool_failure FAIL->PASS, latency_p50 unchanged at 240s, evidence_grounding and tool_call_correctness still FAIL"
-  },
+  "scope": "PaddleOCR runtime discovery and packaging boundary fix",
+  "summary": "Changed OCR discovery from dev-repo-only probing to product runtime probing: packaged/app-data OCR runtime directories are searched before development fallbacks, Tauri resource dir is passed to the backend, the daemon script is included as a Tauri resource, and probe failures now log per-candidate stdout/stderr/timeout/exit status instead of collapsing into 'PaddleOCR not installed'. Added a release staging script that probes the current GPU venv and can stage an embedded Python/PaddleOCR runtime into the Tauri resources directory so end users do not install Python manually.",
   "files_touched": [
-    "cozmio/src-tauri/src/bin/bench.rs",
-    "cozmio/src-tauri/src/agent_query_api/handlers.rs"
+    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
+    "cozmio/src-tauri/src/main.rs",
+    "cozmio/src-tauri/tauri.conf.json",
+    "cozmio/src-tauri/resources/ocr-runtime/.gitignore",
+    "cozmio/src-tauri/resources/ocr-runtime/README.md",
+    "scripts/stage_ocr_runtime.ps1"
   ],
-  "verification_artifacts": [
-    "verification/runtime_verification_2026-05-24/capture_probe.json",
-    "verification/runtime_verification_2026-05-24/baseline_report.md",
-    "verification/runtime_verification_2026-05-24/rp1_report.md",
-    "verification/runtime_verification_2026-05-24/rp3_compare_report.md",
-    "verification/bench_runs/2026-05-24T06-54-42Z/",
-    "verification/bench_runs/2026-05-24T09-28-53Z/"
-  ],
-  "supersedes": "deploy_downloads_api_github_releases (2026-05-23T20:18:00)",
-  "boundary_note": "GPU acceleration confirmed working (nvidia-smi, VRAM, inference speed). However, bench latency_p50 is NOT improved (still 240s). The bottleneck is NOT raw inference but the recall agent's chat/ReAct loop (model_call_coordinator contention, queue wait, multiple inference steps per case). Pass rate improvement (64%->73.9%) is entirely from tool_failure fix. pass_rate 73.9% < 75% threshold -> partial_pass.",
-  "next_session_handoff": [
-    "Investigate why bench latency_p50 is still 240s despite GPU inference at 4s — likely model_call_coordinator contention or recall agent ReAct loop overhead",
-    "Fix evidence_grounding: model doesn't generate evidence refs — prompt instruction or model capability issue with qwen3-vl:4b",
-    "Fix tool_call_correctness: model doesn't always call the right tools — prompt tuning needed",
-    "Fix info_retention: screen memory capture rate too low (9 snapshots/30min, expected 60)",
-    "Replace PaddleOCR with Tesseract or Windows OCR (independent track)"
-  ],
-  "memory_curator_v2_hardening": {
-    "eval_name": "memory_curator_v2_hardening_2026-05-24",
-    "generated_at": "2026-05-24T22:00:00+08:00",
-    "status": "pass",
-    "scope": "4 RPs: idle-based trigger + freshness reminder + NO-OP gate + INDEX.md auto-rebuild",
-    "rp_summary": {
-      "rp_v2_1_idle_trigger": "PASS — TriggerReason +TraceAccumulatedAfterIdle +TraceHardLimit added; check_triggers rewritten with 30min idle gate + 50k hard limit; idle_secs_since_last_recall scans last 50 trace files; 8 new tests; reactor.rs format_trigger_reason match updated",
-      "rp_v2_2_freshness_reminder": "PASS — ReminderKind (Behavioral/Factual/Decision) + classify_path + build_freshness_reminder + age_days_from_mtime added to storage.rs; GrepHit extended with age_days + freshness_reminder; ReadMemoryResponse extended; recall_agent system.md freshness section appended; 11 new tests",
-      "rp_v2_3_no_op_gate": "PASS — NO-OP GATE section inserted before flywheel 5 steps in curator system.md; 5 ABSTAIN_REASON_* constants in schema.rs; determine_final_summary_abstain pure function in reactor.rs (actions-empty priority > model_self_abstain); count_runs_by_abstain_reason in ledger.rs; 13 new tests",
-      "rp_v2_4_index_md": "PASS — rebuild_index scans 6 dirs, groups by dir, extracts first-line description (80 chars), age_days, superseded mark, atomic .tmp+rename; StorageError::IndexTooLarge variant; build_system_prompt_for_send signature changed to accept curator_memory_root; INDEX.md injected into recall system prompt; 15 new tests"
+  "verification": [
+    {
+      "command": "cargo fmt --manifest-path cozmio/src-tauri/Cargo.toml --check",
+      "status": "pass",
+      "summary": "Rust formatting check passed."
     },
-    "files_touched": [
-      "cozmio/src-tauri/src/memory_curator/schema.rs",
-      "cozmio/src-tauri/src/memory_curator/trigger_monitor.rs",
-      "cozmio/src-tauri/src/memory_curator/storage.rs",
-      "cozmio/src-tauri/src/memory_curator/http_handlers.rs",
-      "cozmio/src-tauri/src/memory_curator/reactor.rs",
-      "cozmio/src-tauri/src/memory_curator/ledger.rs",
-      "cozmio/src-tauri/src/memory_curator/prompts/system.md",
-      "cozmio/src-tauri/src/recall_agent/session.rs",
-      "cozmio/src-tauri/src/recall_agent/prompts/system.md"
-    ],
-    "verification_method": "cargo check --lib + cargo check --bin cozmio (0 errors); tests compile but cannot run due to Windows DLL STATUS_ENTRYPOINT_NOT_FOUND (pre-existing env issue)",
-    "boundary_note": "All 4 RPs implemented and compiling. Test execution blocked by pre-existing Windows DLL issue (not code-related). Real runtime validation (idle trigger fires after 30min, NO-OP gate abstains on ephemeral traces, INDEX.md generated after Curator run) requires live ollama + Recall session — deferred to next session."
-  }
+    {
+      "command": "Get-Content -Raw cozmio/src-tauri/tauri.conf.json | ConvertFrom-Json",
+      "status": "pass",
+      "summary": "Tauri configuration remains valid JSON."
+    },
+    {
+      "command": "cargo check --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio",
+      "status": "pass",
+      "summary": "Compilation passed with existing warnings."
+    },
+    {
+      "command": "powershell -ExecutionPolicy Bypass -File scripts/stage_ocr_runtime.ps1 -ProbeOnly",
+      "status": "pass",
+      "summary": "Current verification/ocr_runtime/venv-gpu runtime initialized PaddleOCR successfully: paddleocr_import_ok=true, ocr_init_ok=true, compiled_with_cuda=true, cuda_device_count=1."
+    },
+    {
+      "command": "cargo test --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio screen_memory::capture::ocr_runner -- --test-threads=1",
+      "status": "blocked",
+      "summary": "Test binary failed before running tests with pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139), matching prior handoff notes."
+    }
+  ],
+  "root_cause": "PaddleOCR was installed only in a local verification venv or Anaconda environment. The product code searched source-tree paths and system Python, while the Tauri installer did not bundle Python, site-packages, model cache, or the daemon script. In addition, probe stdout/stderr was discarded, so DLL/import/init failures were reported as a generic missing PaddleOCR message.",
+  "boundary_note": "This fixes the runtime contract in code and build resources, but the large Python/PaddleOCR runtime remains intentionally untracked. A release build must run scripts/stage_ocr_runtime.ps1 without -ProbeOnly before tauri build, or adopt a first-start signed runtime download. End users should not install Python manually.",
+  "next_session_handoff": [
+    "Run scripts/stage_ocr_runtime.ps1 on the release machine, then build the installer and confirm the packaged resource dir contains ocr-runtime/Scripts/python.exe plus paddle_ocr_daemon.py.",
+    "Launch the packaged app and check cozmio.log for '[OcrRunner] selected OCR backend source=tauri-resource' instead of dev fallback.",
+    "Run capture-probe from the packaged app/runtime path and decide whether to keep PaddleOCR bundled or move to Windows OCR/Tesseract for size and latency."
+  ]
 }

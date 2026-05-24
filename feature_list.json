@@ -1545,6 +1545,19 @@
       "notes": "Plan: docs/superpowers/handoffs/2026-05-23-screen-memory-end-to-end-handoff.md | Report: verification/probes/screen_memory_e2e_report_2026-05-23.md | BUG-1 FIXED: writer.rs INSERT OR IGNORE → INSERT OR REPLACE. BUG-2: bench kills agent_query_api → start separately. BLOCKER: PaddleOCR too slow on CPU, need Tesseract or Windows OCR."
     },
     {
+      "id": "OCR-RUNTIME-PACKAGING-BOUNDARY",
+      "title": "OCR runtime packaging boundary — embedded/app-data runtime before dev fallback",
+      "type": "traditional_software",
+      "status": "partial_pass",
+      "verification_script": "cargo check --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio && powershell -ExecutionPolicy Bypass -File scripts/stage_ocr_runtime.ps1 -ProbeOnly",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-25",
+        "summary": "OCR discovery now prefers COZMIO_OCR_RUNTIME_DIR, Tauri bundled resource runtime, app-data runtime, and near-exe packaged runtime before dev verification venv/system Python. Per-candidate probe failures now log stdout/stderr/timeout/exit status. tauri.conf.json bundles the daemon script and the ocr-runtime resource slot. stage_ocr_runtime.ps1 ProbeOnly verified the local venv-gpu can initialize PaddleOCR with CUDA. cargo check passed. Unit test execution remains blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND."
+      },
+      "notes": "This fixes the product boundary that caused 'PaddleOCR not installed' to mean too many different things. End users should not install Python manually; release builds must stage an embedded runtime via scripts/stage_ocr_runtime.ps1 or later replace it with a signed first-start runtime download/native OCR. Large runtime artifacts are intentionally ignored under cozmio/src-tauri/resources/ocr-runtime."
+    },
+    {
       "id": "CAPTURE-PROBE",
       "title": "Capture Probe — 数据层完整性 5 维探针",
       "type": "traditional_software",

@@ -23,9 +23,9 @@
 //! notices via `try_wait` and respawns.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -63,6 +63,8 @@ const DAEMON_RESPONSE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DAEMON_STOP_GRACE: Duration = Duration::from_secs(2);
 const DAEMON_ERROR_STOP_GRACE: Duration = Duration::from_millis(500);
 const FFMPEG_EXTRACT_TIMEOUT: Duration = Duration::from_secs(10);
+const OCR_RUNTIME_DIR_NAME: &str = "ocr-runtime";
+const DAEMON_SCRIPT_NAME: &str = "paddle_ocr_daemon.py";
 
 /// Maximum Hamming distance for two frames to be considered "same content".
 /// At 64-bit hash, 5 bits difference容忍 JPEG 压缩噪声和亚像素级变化。
@@ -76,6 +78,23 @@ struct OcrBackendConfig {
     cpu_threads: Option<u32>,
     enable_hpi: bool,
     det_limit_side_len: u32,
+}
+
+#[derive(Debug, Clone)]
+struct OcrBackendCandidate {
+    python_path: PathBuf,
+    script_path: PathBuf,
+    backend_config: OcrBackendConfig,
+    source: String,
+}
+
+#[derive(Debug)]
+struct ProbeOutcome {
+    status: Option<ExitStatus>,
+    stdout: String,
+    stderr: String,
+    timed_out: bool,
+    spawn_error: Option<String>,
 }
 
 impl OcrBackendConfig {
@@ -133,6 +152,85 @@ fn repo_root_from_manifest() -> Option<PathBuf> {
     Some(manifest_dir.parent()?.parent()?.to_path_buf())
 }
 
+fn runtime_python_path(runtime_dir: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let root_python = runtime_dir.join("python.exe");
+        if root_python.exists() {
+            return Some(root_python);
+        }
+        let venv_python = runtime_dir.join("Scripts").join("python.exe");
+        return venv_python.exists().then_some(venv_python);
+    }
+    #[cfg(not(windows))]
+    {
+        let root_python = runtime_dir.join("python");
+        if root_python.exists() {
+            return Some(root_python);
+        }
+        let venv_python = runtime_dir.join("bin").join("python");
+        venv_python.exists().then_some(venv_python)
+    }
+}
+
+fn runtime_daemon_script_path(runtime_dir: &Path) -> Option<PathBuf> {
+    let script = runtime_dir.join(DAEMON_SCRIPT_NAME);
+    script.exists().then_some(script)
+}
+
+fn push_runtime_candidate(
+    candidates: &mut Vec<OcrBackendCandidate>,
+    runtime_dir: PathBuf,
+    source: &str,
+    backend_config: OcrBackendConfig,
+) {
+    let Some(python_path) = runtime_python_path(&runtime_dir) else {
+        log::debug!(
+            "[OcrRunner] OCR runtime candidate {source} ignored: python missing under {}",
+            runtime_dir.display()
+        );
+        return;
+    };
+    let Some(script_path) = runtime_daemon_script_path(&runtime_dir) else {
+        log::debug!(
+            "[OcrRunner] OCR runtime candidate {source} ignored: {} missing under {}",
+            DAEMON_SCRIPT_NAME,
+            runtime_dir.display()
+        );
+        return;
+    };
+
+    candidates.push(OcrBackendCandidate {
+        python_path,
+        script_path,
+        backend_config,
+        source: source.to_string(),
+    });
+}
+
+fn default_app_data_ocr_runtime_dir() -> Option<PathBuf> {
+    Some(
+        dirs::data_local_dir()?
+            .join("cozmio")
+            .join(OCR_RUNTIME_DIR_NAME),
+    )
+}
+
+fn infer_near_exe_ocr_runtime_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let Ok(exe) = std::env::current_exe() else {
+        return dirs;
+    };
+    let Some(exe_dir) = exe.parent() else {
+        return dirs;
+    };
+
+    dirs.push(exe_dir.join(OCR_RUNTIME_DIR_NAME));
+    dirs.push(exe_dir.join("resources").join(OCR_RUNTIME_DIR_NAME));
+    dirs.push(exe_dir.join("_up_").join(OCR_RUNTIME_DIR_NAME));
+    dirs
+}
+
 fn read_gpu_python_path_file() -> Option<PathBuf> {
     let path = repo_root_from_manifest()?
         .join("verification")
@@ -157,6 +255,13 @@ fn default_uv_gpu_python_path() -> Option<PathBuf> {
     python.exists().then_some(python)
 }
 
+fn dev_daemon_script_path() -> Option<PathBuf> {
+    let script = repo_root_from_manifest()?
+        .join("scripts")
+        .join(DAEMON_SCRIPT_NAME);
+    script.exists().then_some(script)
+}
+
 /// Locate the Python interpreter that can host `paddle_ocr_daemon.py`.
 ///
 /// The name is historical: it predates the CLI→daemon migration and now
@@ -164,13 +269,14 @@ fn default_uv_gpu_python_path() -> Option<PathBuf> {
 /// PaddleOCR CLI binary. The signature (`Option<PathBuf>`) is preserved
 /// because it's the availability gate observed by `OcrRunner::is_available`.
 ///
-/// Search order:
-/// 1. `COZMIO_OCR_PYTHON` env var (full path to a `python.exe`)
-/// 2. `verification/ocr_runtime/gpu_python_path.txt` when present
-/// 3. `verification/ocr_runtime/venv-gpu/Scripts/python.exe` when present
-/// 4. `COZMIO_PADDLE_OCR_PYTHON` env var (legacy name)
-/// 5. `D:\app\Anaconda\python.exe`
-/// 6. `python` / `python.exe` on `PATH`
+/// Product search order:
+/// 1. `COZMIO_OCR_RUNTIME_DIR` (directory containing embedded python + daemon)
+/// 2. Tauri resource runtime (`COZMIO_BUNDLED_OCR_RUNTIME_DIR`, set by setup)
+/// 3. `%LOCALAPPDATA%\cozmio\ocr-runtime` first-start/downloaded runtime
+/// 4. Common near-exe packaged resource locations
+/// 5. `COZMIO_OCR_PYTHON` + `COZMIO_OCR_DAEMON_SCRIPT`
+/// 6. Development fallbacks under `verification/ocr_runtime` and repo scripts
+/// 7. Legacy/system Python fallbacks (diagnostic only, not a product contract)
 ///
 /// The candidate must additionally pass the daemon's factual `--probe`
 /// within `PADDLEOCR_IMPORT_PROBE_TIMEOUT`; otherwise `None` is returned.
@@ -179,81 +285,287 @@ pub fn find_paddleocr() -> Option<PathBuf> {
 }
 
 fn find_ocr_backend() -> Option<(PathBuf, OcrBackendConfig)> {
-    let mut candidates: Vec<(PathBuf, OcrBackendConfig)> = Vec::new();
+    find_ocr_backend_candidate().map(|candidate| (candidate.python_path, candidate.backend_config))
+}
 
-    if let Ok(p) = std::env::var("COZMIO_OCR_PYTHON") {
-        candidates.push((PathBuf::from(p), OcrBackendConfig::cpu_safe()));
-    }
+fn find_ocr_backend_candidate() -> Option<OcrBackendCandidate> {
+    let candidates = build_ocr_backend_candidates();
+    let mut seen = Vec::<(PathBuf, PathBuf)>::new();
 
-    if let Some(p) = read_gpu_python_path_file() {
-        candidates.push((p, OcrBackendConfig::gpu()));
-    }
-
-    if let Some(p) = default_uv_gpu_python_path() {
-        candidates.push((p, OcrBackendConfig::gpu()));
-    }
-
-    if let Ok(p) = std::env::var("COZMIO_PADDLE_OCR_PYTHON") {
-        candidates.push((PathBuf::from(p), OcrBackendConfig::cpu_safe()));
-    }
-
-    candidates.push((
-        PathBuf::from(r"D:\app\Anaconda\python.exe"),
-        OcrBackendConfig::cpu_safe(),
-    ));
-    candidates.push((PathBuf::from("python"), OcrBackendConfig::cpu_safe()));
-    candidates.push((PathBuf::from("python.exe"), OcrBackendConfig::cpu_safe()));
-
-    let script = find_daemon_script();
-    let mut seen = Vec::<PathBuf>::new();
-    for (python, config) in candidates {
-        if seen.iter().any(|existing| existing == &python) {
+    for candidate in candidates {
+        let key = (candidate.python_path.clone(), candidate.script_path.clone());
+        if seen.iter().any(|existing| existing == &key) {
             continue;
         }
-        seen.push(python.clone());
-        if probe_python_ocr_backend(&python, script.as_deref(), &config) {
-            return Some((python, config));
+        seen.push(key);
+
+        match probe_python_ocr_backend(&candidate) {
+            Ok(()) => {
+                log::info!(
+                    "[OcrRunner] selected OCR backend source={} python={} script={} backend_id={} device={}",
+                    candidate.source,
+                    candidate.python_path.display(),
+                    candidate.script_path.display(),
+                    candidate.backend_config.backend_id,
+                    candidate.backend_config.device
+                );
+                return Some(candidate);
+            }
+            Err(reason) => {
+                log::warn!(
+                    "[OcrRunner] OCR backend probe failed source={} python={} script={}: {}",
+                    candidate.source,
+                    candidate.python_path.display(),
+                    candidate.script_path.display(),
+                    reason
+                );
+            }
         }
     }
 
     None
 }
 
+fn build_ocr_backend_candidates() -> Vec<OcrBackendCandidate> {
+    let mut candidates = Vec::new();
+
+    if let Ok(dir) = std::env::var("COZMIO_OCR_RUNTIME_DIR") {
+        push_runtime_candidate(
+            &mut candidates,
+            PathBuf::from(dir),
+            "env:COZMIO_OCR_RUNTIME_DIR",
+            OcrBackendConfig::gpu(),
+        );
+    }
+
+    if let Ok(dir) = std::env::var("COZMIO_BUNDLED_OCR_RUNTIME_DIR") {
+        push_runtime_candidate(
+            &mut candidates,
+            PathBuf::from(dir),
+            "tauri-resource",
+            OcrBackendConfig::gpu(),
+        );
+    }
+
+    if let Some(dir) = default_app_data_ocr_runtime_dir() {
+        push_runtime_candidate(&mut candidates, dir, "app-data", OcrBackendConfig::gpu());
+    }
+
+    for dir in infer_near_exe_ocr_runtime_dirs() {
+        push_runtime_candidate(&mut candidates, dir, "near-exe", OcrBackendConfig::gpu());
+    }
+
+    let dev_script = dev_daemon_script_path();
+    if let Ok(python) = std::env::var("COZMIO_OCR_PYTHON") {
+        if let Some(script) = std::env::var("COZMIO_OCR_DAEMON_SCRIPT")
+            .ok()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .or_else(|| dev_script.clone())
+        {
+            candidates.push(OcrBackendCandidate {
+                python_path: PathBuf::from(python),
+                script_path: script,
+                backend_config: OcrBackendConfig::cpu_safe(),
+                source: "env:COZMIO_OCR_PYTHON".to_string(),
+            });
+        }
+    }
+
+    if let Some(script) = dev_script.clone() {
+        if let Some(p) = read_gpu_python_path_file() {
+            candidates.push(OcrBackendCandidate {
+                python_path: p,
+                script_path: script.clone(),
+                backend_config: OcrBackendConfig::gpu(),
+                source: "dev:gpu_python_path_file".to_string(),
+            });
+        }
+
+        if let Some(p) = default_uv_gpu_python_path() {
+            candidates.push(OcrBackendCandidate {
+                python_path: p,
+                script_path: script.clone(),
+                backend_config: OcrBackendConfig::gpu(),
+                source: "dev:verification_venv_gpu".to_string(),
+            });
+        }
+
+        if let Ok(p) = std::env::var("COZMIO_PADDLE_OCR_PYTHON") {
+            candidates.push(OcrBackendCandidate {
+                python_path: PathBuf::from(p),
+                script_path: script.clone(),
+                backend_config: OcrBackendConfig::cpu_safe(),
+                source: "legacy-env:COZMIO_PADDLE_OCR_PYTHON".to_string(),
+            });
+        }
+
+        candidates.push(OcrBackendCandidate {
+            python_path: PathBuf::from(r"D:\app\Anaconda\python.exe"),
+            script_path: script.clone(),
+            backend_config: OcrBackendConfig::cpu_safe(),
+            source: "legacy-system:D:\\app\\Anaconda".to_string(),
+        });
+        candidates.push(OcrBackendCandidate {
+            python_path: PathBuf::from("python"),
+            script_path: script.clone(),
+            backend_config: OcrBackendConfig::cpu_safe(),
+            source: "path:python".to_string(),
+        });
+        candidates.push(OcrBackendCandidate {
+            python_path: PathBuf::from("python.exe"),
+            script_path: script,
+            backend_config: OcrBackendConfig::cpu_safe(),
+            source: "path:python.exe".to_string(),
+        });
+    } else {
+        log::warn!(
+            "[OcrRunner] dev daemon script not found under repo scripts; \
+             only packaged OCR runtime directories can be used"
+        );
+    }
+
+    candidates
+}
+
 /// Run the daemon's `--probe` mode and report whether it exits 0 within
-/// `PADDLEOCR_IMPORT_PROBE_TIMEOUT`. Stdout/stderr are dropped.
+/// `PADDLEOCR_IMPORT_PROBE_TIMEOUT`.
 ///
-/// We don't use `Path::exists()` first because `python` / `python.exe`
-/// candidates are PATH names, not absolute paths.
-fn probe_python_ocr_backend(
-    python: &Path,
-    script: Option<&Path>,
-    config: &OcrBackendConfig,
-) -> bool {
-    let Some(script) = script else {
-        return false;
-    };
+/// Probe output is intentionally captured and summarized. A missing DLL,
+/// missing model cache, bad CUDA build, or timeout should not collapse into
+/// the misleading product message "PaddleOCR is not installed".
+fn probe_python_ocr_backend(candidate: &OcrBackendCandidate) -> Result<(), String> {
     let mut args = vec![
         "-u".to_string(),
-        script.to_string_lossy().to_string(),
+        candidate.script_path.to_string_lossy().to_string(),
         "--probe".to_string(),
         "--json".to_string(),
     ];
-    args.extend(config.daemon_args());
+    args.extend(candidate.backend_config.daemon_args());
 
-    let child = match Command::new(python)
+    let outcome = run_probe_with_timeout(
+        &candidate.python_path,
+        &args,
+        PADDLEOCR_IMPORT_PROBE_TIMEOUT,
+    );
+
+    if let Some(error) = outcome.spawn_error {
+        return Err(format!("spawn failed: {error}"));
+    }
+    if outcome.timed_out {
+        return Err(format!(
+            "probe timed out after {}s stderr={} stdout={}",
+            PADDLEOCR_IMPORT_PROBE_TIMEOUT.as_secs(),
+            summarize_probe_text(&outcome.stderr),
+            summarize_probe_text(&outcome.stdout)
+        ));
+    }
+
+    match outcome.status {
+        Some(status) if status.success() => Ok(()),
+        Some(status) => Err(format!(
+            "exit_status={} stderr={} stdout={}",
+            status,
+            summarize_probe_text(&outcome.stderr),
+            summarize_probe_text(&outcome.stdout)
+        )),
+        None => Err(format!(
+            "probe ended without exit status stderr={} stdout={}",
+            summarize_probe_text(&outcome.stderr),
+            summarize_probe_text(&outcome.stdout)
+        )),
+    }
+}
+
+fn run_probe_with_timeout(python: &Path, args: &[String], timeout: Duration) -> ProbeOutcome {
+    let mut child = match Command::new(python)
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
     {
         Ok(c) => c,
-        Err(_) => return false,
+        Err(e) => {
+            return ProbeOutcome {
+                status: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+                spawn_error: Some(e.to_string()),
+            }
+        }
     };
 
-    wait_with_timeout(child, PADDLEOCR_IMPORT_PROBE_TIMEOUT)
-        .map(|status| status.success())
-        .unwrap_or(false)
+    let stdout_handle = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stdout.read_to_string(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let start = Instant::now();
+    let poll = Duration::from_millis(50);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(poll);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    ProbeOutcome {
+        status,
+        stdout,
+        stderr,
+        timed_out,
+        spawn_error: None,
+    }
+}
+
+fn summarize_probe_text(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return "<empty>".to_string();
+    }
+
+    let tail: String = trimmed
+        .chars()
+        .rev()
+        .take(800)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    tail.replace('\r', "\\r").replace('\n', "\\n")
 }
 
 /// Best-effort `child.wait()` with a wall-clock timeout.
@@ -329,27 +641,6 @@ fn wait_for_child_or_kill(child: &mut Child, grace: Duration, reason: &str) -> b
                 return false;
             }
         }
-    }
-}
-
-/// Locate `scripts/paddle_ocr_daemon.py` relative to the cargo manifest.
-///
-/// `CARGO_MANIFEST_DIR` is `cozmio/src-tauri`; the script lives two levels
-/// up at `<repo>/scripts/paddle_ocr_daemon.py`.
-///
-/// NOTE: this resolution is deployment-fragile — the script must ship
-/// alongside the binary in any packaged build. The right long-term fix is
-/// to bundle it as a Tauri resource or embed it via `include_str!`. For
-/// now we accept the dev-mode-only behavior because the daemon itself is
-/// still being shaken down on this machine.
-fn find_daemon_script() -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest_dir.parent()?.parent()?;
-    let script = repo_root.join("scripts").join("paddle_ocr_daemon.py");
-    if script.exists() {
-        Some(script)
-    } else {
-        None
     }
 }
 
@@ -475,22 +766,27 @@ impl OcrRunner {
     /// `writer_tx` is the channel to send completed OCR results back to
     /// the writer.
     pub fn new(videos_dir: PathBuf, writer_tx: mpsc::Sender<WriteRequest>) -> Self {
-        let (python_path, backend_config) = match find_ocr_backend() {
-            Some((python, config)) => (Some(python), config),
-            None => (None, OcrBackendConfig::default()),
+        let backend = find_ocr_backend_candidate();
+        let (python_path, script_path, backend_config) = match backend {
+            Some(candidate) => (
+                Some(candidate.python_path),
+                Some(candidate.script_path),
+                candidate.backend_config,
+            ),
+            None => (None, None, OcrBackendConfig::default()),
         };
-        let script_path = find_daemon_script();
 
         if python_path.is_none() {
             log::warn!(
-                "[OcrRunner] No usable Python interpreter with paddleocr found; \
+                "[OcrRunner] No usable OCR runtime found. Expected an embedded \
+                 runtime under app resources/app data, or a development fallback; \
                  all frames will be marked ocr_status=\"failed\""
             );
         }
         if script_path.is_none() {
             log::warn!(
-                "[OcrRunner] paddle_ocr_daemon.py not found relative to \
-                 CARGO_MANIFEST_DIR; OCR disabled"
+                "[OcrRunner] {} not found in any OCR runtime; OCR disabled",
+                DAEMON_SCRIPT_NAME
             );
         }
 
@@ -1656,5 +1952,40 @@ mod tests {
         // Whether paddleocr is on this machine or not, the probe must
         // never panic. Result is non-deterministic across machines.
         let _ = find_paddleocr();
+    }
+
+    #[test]
+    fn runtime_candidate_requires_python_and_daemon_script() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runtime_dir = tmp.path().join(OCR_RUNTIME_DIR_NAME);
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+
+        let mut candidates = Vec::new();
+        push_runtime_candidate(
+            &mut candidates,
+            runtime_dir.clone(),
+            "test-runtime",
+            OcrBackendConfig::gpu(),
+        );
+        assert!(candidates.is_empty());
+
+        #[cfg(windows)]
+        let python = runtime_dir.join("python.exe");
+        #[cfg(not(windows))]
+        let python = runtime_dir.join("bin").join("python");
+        if let Some(parent) = python.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&python, "").unwrap();
+        std::fs::write(runtime_dir.join(DAEMON_SCRIPT_NAME), "").unwrap();
+
+        push_runtime_candidate(
+            &mut candidates,
+            runtime_dir,
+            "test-runtime",
+            OcrBackendConfig::gpu(),
+        );
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].source, "test-runtime");
     }
 }
