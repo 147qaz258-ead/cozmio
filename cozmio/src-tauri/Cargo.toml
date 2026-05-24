@@ -2,6 +2,7 @@
 name = "cozmio"
 version = "0.1.0"
 edition = "2021"
+default-run = "cozmio"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -40,6 +41,7 @@ base64 = "0.22"
 image = "0.25"
 walkdir = "2"
 git2 = { version = "0.19", default-features = false }
+clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 serial_test = "3"
@@ -49,3 +51,10 @@ cozmio_model = { path = "../cozmio_model" }
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# Headless eval CLI — runs the recall agent without the Tauri desktop app.
+# Build with: cargo build --bin cozmio-eval
+# Run with:   cargo run --bin cozmio-eval -- ask "<question>"
+[[bin]]
+name = "cozmio-eval"
+path = "src/bin/cozmio_eval.rs"
