@@ -39,7 +39,6 @@ mod protocol_handler;
 mod recall_agent;
 mod recovery;
 mod relay_bridge;
-mod resonance;
 mod run_guide;
 mod runtime_state;
 mod scene_packet;
