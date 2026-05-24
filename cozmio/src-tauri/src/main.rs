@@ -14,8 +14,6 @@ mod daily_dream_commands;
 mod decision_queue;
 mod eval_commands;
 mod evaluation;
-#[cfg(test)]
-mod executor;
 mod executor_adapter;
 mod executor_suggestion_commands;
 mod experience_recorder;
@@ -27,7 +25,6 @@ mod memory_commands;
 mod memory_compaction;
 mod memory_consolidation;
 mod memory_curator;
-mod memory_layers;
 mod memory_protocol;
 mod mini_window;
 mod model_call_coordinator;
@@ -41,14 +38,12 @@ mod recovery;
 mod relay_bridge;
 mod run_guide;
 mod runtime_state;
-mod scene_packet;
 mod screen_memory;
 mod self_iteration;
 mod session_episode;
 mod shadow_mode;
 mod task_context_protocol;
 mod task_proposal_commands;
-mod toast_verification;
 mod trace_ledger;
 mod tray;
 mod types;
@@ -196,12 +191,12 @@ mod cozmio {
         get_app_version, get_claude_code_observer_status, get_config, get_execution_sessions,
         get_executor_session_detail, get_history, get_running_state, get_runtime_state,
         get_session_progress, get_tray_state, get_ui_state, get_update_state,
-        get_verification_result, hide_main_window, ingest_claude_code_hook_event,
+        hide_main_window, ingest_claude_code_hook_event,
         install_claude_code_local_hooks, interrupt_current_task, list_executor_adapters,
         list_executor_events, list_executor_sessions, list_models, list_trace_events, mini_action,
         preview_claude_code_local_hooks, record_session_feedback, remove_claude_code_local_hooks,
-        reset_verification, restart_application, run_relay_demo, save_config,
-        send_verification_toast, set_tray_state, show_main_window, start_running, stop_running,
+        restart_application, run_relay_demo, save_config,
+        set_tray_state, show_main_window, start_running, stop_running,
     };
     use daily_dream::generate_daily_dream;
     use eval_commands::{
@@ -295,9 +290,6 @@ mod cozmio {
                 remove_claude_code_local_hooks,
                 create_self_iteration_session,
                 dispatch_self_iteration_session,
-                send_verification_toast,
-                get_verification_result,
-                reset_verification,
                 confirm_pending_task_by_token,
                 cancel_pending_task_by_token,
                 get_memory_stats,

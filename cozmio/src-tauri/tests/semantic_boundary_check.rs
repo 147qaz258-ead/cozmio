@@ -54,7 +54,6 @@ fn runtime_region(content: &str) -> String {
 #[test]
 fn no_forbidden_fields_in_fact_stream_schema() {
     let schema = read_file("src/fact_stream/schema.rs");
-    let scene = read_file("src/scene_packet.rs");
 
     let forbidden = [
         "stay_duration",
@@ -88,28 +87,12 @@ fn no_forbidden_fields_in_fact_stream_schema() {
             "fact_stream::schema WindowSnapshot contains forbidden field: {field}"
         );
     }
-
-    // Check ScenePacket struct fields (skip doc comments which may mention forbidden terms as documentation)
-    let scene_struct_region: String = scene
-        .lines()
-        .take_while(|line| !line.contains("FORBIDDEN_FIELD_NAMES"))
-        .filter(|line| !line.trim_start().starts_with("///"))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    for field in &forbidden {
-        assert!(
-            !scene_struct_region.contains(field),
-            "ScenePacket contains forbidden field: {field}"
-        );
-    }
 }
 
 #[test]
 fn no_process_context_imports() {
     let files = [
         "src/main_loop.rs",
-        "src/scene_packet.rs",
         "src/model_client.rs",
         "src/prompt_context/builder.rs",
         "src/prompt_context/formatters.rs",

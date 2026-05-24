@@ -167,13 +167,13 @@ pub fn get_memory_inspector_snapshot_impl(
     let memories_limit = limit.saturating_mul(3);
     Ok(MemoryInspectorSnapshot {
         memories: list_agent_memories_by_filter(db, memories_limit, |memory| {
-            !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)
+            !crate::memory_consolidation::is_hot_context_proposal_layer(&memory.layer)
         })?
         .into_iter()
         .take(limit)
         .collect(),
         hot_context_proposals: list_agent_memories_by_filter(db, memories_limit, |memory| {
-            crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)
+            crate::memory_consolidation::is_hot_context_proposal_layer(&memory.layer)
         })?
         .into_iter()
         .take(limit)

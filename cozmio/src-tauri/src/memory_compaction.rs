@@ -1067,7 +1067,7 @@ fn collect_runtime_compaction_sources() -> Result<Vec<MemoryCompactionSource>, S
         .list_active()
         .map_err(|error| error.to_string())?
         .into_iter()
-        .filter(|memory| crate::memory_layers::is_compaction_source_memory_layer(&memory.layer))
+        .filter(|memory| crate::memory_consolidation::is_compaction_source_memory_layer(&memory.layer))
         .rev()
         .take(RUNTIME_ACTIVE_MEMORY_LIMIT)
     {

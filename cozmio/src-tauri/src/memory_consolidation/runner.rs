@@ -264,11 +264,11 @@ pub(super) fn related_memories_for_packet(
     // Increment use_count for procedure memories and collect results
     let mut memories = Vec::with_capacity(recalled_memories.len());
     for memory in recalled_memories {
-        if !crate::memory_layers::is_consolidation_related_memory_layer(&memory.layer) {
+        if !crate::memory_consolidation::is_consolidation_related_memory_layer(&memory.layer) {
             continue;
         }
         let memory_id = memory.id.unwrap_or_default();
-        let is_procedure = memory.layer == crate::memory_layers::PROCEDURE_LAYER;
+        let is_procedure = memory.layer == crate::memory_consolidation::PROCEDURE_LAYER;
 
         // Increment use_count for procedure memories when recalled
         if is_procedure && memory_id > 0 {
@@ -372,7 +372,7 @@ pub fn apply_hot_context_proposal_impl(
         .get(id)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("memory not found: {memory_id}"))?;
-    if !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer) {
+    if !crate::memory_consolidation::is_hot_context_proposal_layer(&memory.layer) {
         return Err(format!(
             "memory_id {} is not a hot context proposal",
             memory_id.trim()

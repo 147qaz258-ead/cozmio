@@ -547,7 +547,7 @@ fn apply_hot_context_proposal_command_archives_memory_and_records_feedback() {
     let proposal_id = store
         .remember_memory(MemoryWrite {
             body: "Applied draft hot guide.".to_string(),
-            layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+            layer: crate::memory_consolidation::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string(), "executor:1".to_string()],
             supersedes_id: None,
@@ -606,7 +606,7 @@ fn apply_hot_context_proposal_command_rejects_non_proposal_memory() {
     let memory_id = store
         .remember_memory(MemoryWrite {
             body: "Stable memory should not apply as proposal.".to_string(),
-            layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+            layer: crate::memory_consolidation::EPISODE_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string()],
             supersedes_id: None,
@@ -653,7 +653,7 @@ fn related_memories_for_packet_excludes_hot_context_proposals() {
     let episode_id = store
         .remember_memory(MemoryWrite {
             body: "Model said: use the existing command style.".to_string(),
-            layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+            layer: crate::memory_consolidation::EPISODE_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string()],
             supersedes_id: None,
@@ -668,7 +668,7 @@ fn related_memories_for_packet_excludes_hot_context_proposals() {
     let proposal_id = store
         .remember_memory(MemoryWrite {
             body: "Draft hot guide proposal based on the same evidence.".to_string(),
-            layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+            layer: crate::memory_consolidation::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string()],
             supersedes_id: None,
@@ -687,7 +687,7 @@ fn related_memories_for_packet_excludes_hot_context_proposals() {
         .any(|memory| memory.memory_id == episode_id.to_string()));
     assert!(related
         .iter()
-        .all(|memory| memory.layer != crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER));
+        .all(|memory| memory.layer != crate::memory_consolidation::HOT_CONTEXT_PROPOSAL_LAYER));
     assert!(related
         .iter()
         .all(|memory| memory.memory_id != proposal_id.to_string()));
@@ -701,7 +701,7 @@ fn inspector_snapshot_splits_hot_context_proposals() {
     store
         .remember_memory(MemoryWrite {
             body: "Stable memory.".to_string(),
-            layer: crate::memory_layers::EPISODE_LAYER.to_string(),
+            layer: crate::memory_consolidation::EPISODE_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string()],
             supersedes_id: None,
@@ -712,7 +712,7 @@ fn inspector_snapshot_splits_hot_context_proposals() {
     let proposal_id = store
         .remember_memory(MemoryWrite {
             body: "Draft hot guide proposal.".to_string(),
-            layer: crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
+            layer: crate::memory_consolidation::HOT_CONTEXT_PROPOSAL_LAYER.to_string(),
             lifecycle: "active".to_string(),
             source_refs: vec!["model:1".to_string()],
             supersedes_id: None,
@@ -732,7 +732,7 @@ fn inspector_snapshot_splits_hot_context_proposals() {
     assert!(snapshot
         .memories
         .iter()
-        .all(|memory| !crate::memory_layers::is_hot_context_proposal_layer(&memory.layer)));
+        .all(|memory| !crate::memory_consolidation::is_hot_context_proposal_layer(&memory.layer)));
 }
 
 #[test]

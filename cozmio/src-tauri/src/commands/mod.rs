@@ -6,7 +6,6 @@ mod relay_commands;
 mod session_commands;
 mod state_commands;
 mod task_commands;
-mod toast_commands;
 mod update_commands;
 
 #[cfg(test)]
@@ -27,8 +26,6 @@ pub use session_commands::*;
 pub use state_commands::*;
 #[allow(unused_imports)]
 pub use task_commands::*;
-#[allow(unused_imports)]
-pub use toast_commands::*;
 #[allow(unused_imports)]
 pub use update_commands::*;
 
@@ -1096,20 +1093,6 @@ pub fn list_models() -> Result<Vec<String>, String> {
 
 /// Send a verification toast with action buttons (for technical verification only)
 #[tauri::command]
-pub fn send_verification_toast(trace_id: String) -> Result<String, String> {
-    crate::toast_verification::send_verification_toast(&trace_id)?;
-    Ok(format!("Toast sent for trace_id={}", trace_id))
-}
-
-/// Get verification result
-#[tauri::command]
-pub fn get_verification_result() -> Result<crate::toast_verification::VerificationResult, String> {
-    crate::toast_verification::get_verification_result()
-        .ok_or_else(|| String::from("No verification result yet"))
-}
-
-/// Handle mini panel actions: confirm, interrupt, toggle
-#[tauri::command]
 pub fn mini_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
     match action.as_str() {
         "confirm" => {
@@ -1140,13 +1123,6 @@ pub fn mini_action(app: tauri::AppHandle, action: String) -> Result<(), String> 
         }
         _ => Err(format!("unknown action: {}", action)),
     }
-}
-
-/// Reset verification state
-#[tauri::command]
-pub fn reset_verification() -> Result<String, String> {
-    crate::toast_verification::reset_verification();
-    Ok("Verification state reset".to_string())
 }
 
 /// Get the current update state

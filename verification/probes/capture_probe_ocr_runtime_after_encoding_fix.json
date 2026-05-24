@@ -1,0 +1,55 @@
+{
+  "started_at": "2026-05-24T10:44:37.581210600+00:00",
+  "finished_at": "2026-05-24T10:46:36.069310+00:00",
+  "secs_requested": 90,
+  "secs_actual": 117.1505297,
+  "ocr_warmup_secs": 15.3866526,
+  "capture_secs": 90.0135442,
+  "ocr_drain_secs": 0.0385581,
+  "data_dir": "C:\\Users\\29913\\AppData\\Local\\cozmio",
+  "delta": {
+    "frames": 89,
+    "segments": 1,
+    "window_events": 0,
+    "ocr_text": 4415,
+    "frames_done": 48,
+    "frames_failed": 1,
+    "frames_pending": 40
+  },
+  "absolute": {
+    "frames": 12558,
+    "segments": 72,
+    "window_events": 433,
+    "ocr_text": 4415
+  },
+  "mp4_sample": {
+    "path": "C:\\Users\\29913\\AppData\\Local\\cozmio\\screen_memory\\videos\\2026-05-24\\184454.mp4",
+    "size_bytes": 323258,
+    "ffprobe_ok": true,
+    "ffprobe_codec": "h264,1920,1080",
+    "ffprobe_error": null
+  },
+  "verdicts": {
+    "frames_growing": {
+      "status": "PASS",
+      "note": "89 frames (floor 45)"
+    },
+    "segments_writing": {
+      "status": "PASS",
+      "note": "1 new segments"
+    },
+    "window_events_writing": {
+      "status": "SKIP",
+      "note": "headless probe doesn't run fact_stream sampler (got 0 delta)"
+    },
+    "ocr_progress": {
+      "status": "PASS",
+      "note": "48 frames moved to done, 4415 ocr_text rows added"
+    },
+    "mp4_decodable": {
+      "status": "PASS",
+      "note": "ffprobe decoded C:\\Users\\29913\\AppData\\Local\\cozmio\\screen_memory\\videos\\2026-05-24\\184454.mp4 (h264,1920,1080)"
+    }
+  },
+  "overall": "PASS"
+}

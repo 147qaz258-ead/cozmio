@@ -108,7 +108,7 @@ pub(super) fn validate_operation_type(operation_type: &str) -> Result<(), String
 }
 
 pub(super) fn validate_layer(layer: &str) -> Result<(), String> {
-    if crate::memory_layers::is_supported_memory_layer(layer) {
+    if crate::memory_consolidation::is_supported_memory_layer(layer) {
         Ok(())
     } else {
         Err(format!("Unsupported layer: {layer}"))
@@ -117,10 +117,10 @@ pub(super) fn validate_layer(layer: &str) -> Result<(), String> {
 
 pub(super) fn required_layer_for_operation(operation_type: &str) -> Option<&'static str> {
     match operation_type {
-        REMEMBER_EPISODE => Some(crate::memory_layers::EPISODE_LAYER),
-        REMEMBER_REFLECTION => Some(crate::memory_layers::REFLECTION_LAYER),
-        REMEMBER_SKILL => Some(crate::memory_layers::PROCEDURE_LAYER),
-        UPDATE_HOT_CONTEXT => Some(crate::memory_layers::HOT_CONTEXT_PROPOSAL_LAYER),
+        REMEMBER_EPISODE => Some(crate::memory_consolidation::EPISODE_LAYER),
+        REMEMBER_REFLECTION => Some(crate::memory_consolidation::REFLECTION_LAYER),
+        REMEMBER_SKILL => Some(crate::memory_consolidation::PROCEDURE_LAYER),
+        UPDATE_HOT_CONTEXT => Some(crate::memory_consolidation::HOT_CONTEXT_PROPOSAL_LAYER),
         _ => None,
     }
 }
