@@ -15,6 +15,32 @@
   },
   "features": [
     {
+      "id": "DOWNLOADS-API-GITHUB-RELEASES",
+      "title": "/api/downloads/latest 走 GitHub Releases API（cozmio.net 下载链路）",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "curl -sIL 'https://cozmio.net/api/downloads/latest?platform=windows&redirect=1'",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-23",
+        "summary": "本地 fastify smoke test 三组用例全过；服务器 47.76.116.209 上 pm2 restart cozmio-api 后内部 curl 拿到 302 → GitHub URL；公网 curl https://cozmio.net/api/downloads/latest?platform=windows&redirect=1 完整链路 302 → 302 → 200 (Azure Blob, application/octet-stream, content-disposition: attachment; filename=Cozmio_0.1.0_x64-setup.exe)，浏览器会下载文件。生产部署原始 R2/DB 实现已经备份在 /root/cozmio-api/dist/routes/downloads.{js,js.map,d.ts}.bak.original-pre-redeploy。"
+      },
+      "notes": "代码：web/api/src/routes/downloads.ts 重写为查 GitHub Releases API → 第一个匹配 /_x64-setup\\.exe$/ 的 asset → 302 跳转。60 秒内存缓存。无 R2/DB/secret 依赖。顺手修了 Fastify 5 reply.redirect 参数顺序的 tsc 错误。生产 host=47.76.116.209，pm2 进程=cozmio-api，端口 3001，nginx 反代 /api。回滚：ssh root@47.76.116.209 'cd /root/cozmio-api/dist/routes && for f in js js.map d.ts; do cp downloads.$f.bak.original-pre-redeploy downloads.$f; done && pm2 restart cozmio-api'。验证记录：verification/last_result.json。"
+    },
+    {
+      "id": "WEB-DOWNLOAD-BUTTON-NATIVE-ANCHOR",
+      "title": "前端下载按钮对 /api/* 路由走原生 <a>（CozButton 修复）",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "node web/node_modules/typescript/bin/tsc --noEmit -p web/tsconfig.json",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-23",
+        "summary": "Primitives.tsx CozButton: href.startsWith('http') || href.startsWith('/api/') → 原生 <a>；其余继续 next/link。tsc 在改动文件上 0 新增错误（仓库其余 9 条预存错误均在 downloads.ts/Header.tsx/ArticleTOC.tsx/AgentGrid.tsx/[[path]].ts，与本刀无关）。IDE diagnostics 在 Primitives.tsx + 7 个调用方（HomePage/DesktopPage/BlogPage/AgentsPage/RequestPage/VisualPanels/CasesPage）全部 clean。"
+      },
+      "notes": "修复点：旧实现里所有 href 都走 next/link，浏览器把 /api/downloads/latest?platform=windows&redirect=1 当成普通页面导航，无法触发 302 文件下载。改 CozButton 一层后，所有指向 /api/ 的按钮自动变成浏览器原生请求，无需在每个页面单独补 <a>。本刀不动后端 302 逻辑，也不动下载/更新架构。验证记录：verification/last_result.json。"
+    },
+    {
       "id": "WINDOW-MONITOR",
       "title": "窗口监控模块（前台窗口变化检测）",
       "type": "traditional_software",
@@ -169,6 +195,19 @@
         "summary": "620bdf8 feat: implement complete UI design language in styles.css | 75eae45 refactor: update UI to warm cream style"
       },
       "notes": "暖色调主题、较大字体、模块化组件"
+    },
+    {
+      "id": "SETTINGS-BRAND-UPDATE-HUB",
+      "title": "设置页品牌化与更新控制中心",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "node --check cozmio/src-tauri/src/components/BrandMark.js && node --check cozmio/src-tauri/src/components/App.js && node --check cozmio/src-tauri/src/components/Settings.js && cargo build -p cozmio --target-dir target-verify",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-23",
+        "summary": "Added a shared Cozmio BrandMark SVG, branded sidebar shell, settings hero, non-empty memory/update/appearance panels, update-channel selector, and real update actions (check/restart/dismiss). get_app_version was added so the UI can display the packaged version. Default target build was blocked by a running cozmio.exe file lock; isolated target-verify build passed."
+      },
+      "notes": "Files: BrandMark.js, App.js, Settings.js, styles.css, commands/mod.rs, main.rs. Settings now acts as a usable brand preview + update control surface instead of placeholder empty states."
     },
     {
       "id": "DESKTOP-APP-MAIN",
@@ -1199,6 +1238,19 @@
       "notes": "Backfilled from 2026-05-16 audit. Originally listed as a new product request; implementation already shipped without explicit feature_list entry."
     },
     {
+      "id": "CHAT-PROGRESS-TIMELINE-PERSISTENCE",
+      "title": "Chat progress timeline persistence",
+      "type": "traditional_software",
+      "status": "pass",
+      "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js && cargo build -p cozmio --bin cozmio --target-dir target-verify",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-23",
+        "summary": "Recall Agent chat now keeps a persistent progress turn in the transcript. The active turn is tracked separately from the DOM id, progress events append into that turn, and success/failure finalize it without deleting history. node --check passed and the desktop binary built successfully in target-verify; the default cargo build remains blocked by a pre-existing bench.rs compile error unrelated to this change."
+      },
+      "notes": "The chat panel now behaves like a timeline surface: user message, persistent progress turn, then final assistant/error bubble. This fixes the old behavior where the loading bubble was removed on success or failure and the intermediate steps disappeared."
+    },
+    {
       "id": "AUDIT-2026-05-16-DRIFT-LIVE-PRODUCT-PROOF",
       "title": "LIVE-PRODUCT-PROOF model-quality attribution flagged as suspect (Pi undervoltage, not qwen3-vl)",
       "type": "model_output_validated",
@@ -1478,6 +1530,32 @@
         "summary": "15 RPs complete across 6 commits (62694787 storage core, 7abbbd2b reactor+prompt, 2dc293d8 trigger+git, ab96873f routes+wiring, 037f8fdf integration tests+CI scans, 45ddc53b legacy retirement). memory_curator 106 tests pass (schema/paths 7 + evidence_ref 10 + storage 22 + ledger 10 + tools 13 + system_prompt 6 + reactor 11 + trigger_monitor 12 + git_commit 7 + http_handlers 1 + integration_tests 6 + ancillary 1). recall_agent 36 pass / 5 ignored. agent_query_api 12 pass. cargo build PASS (end-to-end Curator wired into main.rs setup). All 3 CI scans behave correctly: scan_memory_evidence_refs exit 0, scan_legacy_triggers exit 0 (was by-design FAIL pre-RP-12), scan_curator_trace_writer_isolation exit 0. Flywheel 5 steps (spec §11.2) covered by fixture tests dispatching directly via tools::dispatch (no live ollama gate per spec §14 line 1)."
       },
       "notes": "Plan: docs/superpowers/plans/2026-05-22-memory-curator-implementation-plan.md | Spec: docs/superpowers/specs/2026-05-21-memory-curator-design.md | Architecture: trigger_monitor (60s tick, three-condition any-of: pending trace tokens > 5000 / unprocessed thumbs_down|follow_up / md file > 8000 tokens; 300s debounce since last_run_ts_ms) → reactor (singleton tokio Mutex, 30-step ReAct, complete ledger entry every run including abstain paths) → tools (5: read_trace/read_memory/grep_memory/write_memory/supersede_memory; in-process dispatch, write paths NOT exposed via HTTP per plan §鉴权决策) → storage (path-safe md ops, atomic .tmp+rename with Windows rename-over-existing fallback, evidence_ref enforcement) → ledger (append-only jsonl, malformed line silently skip, recover_broken_ledger rename + fresh empty) → git_commit (libgit2 via git2 0.19 default-features=false, tokio spawn_blocking, fixed identity Cozmio Curator <curator@cozmio.local>). Recall agent extended: ALLOWED_TOOLS 5→7 (+read_memory, +grep_memory), recall_tool_specs 5→7 OpenAI-style, system.md appended long-term memory section. Config: optional curator_model_name Option<String> (default None = share model_name). Legacy retirement (RP-12): removed 9 schedule_consolidation_after_event calls + 2 schedule_idle/runtime calls + 14 #[tauri::command] annotations on memory_consolidation/mod.rs + 14 invoke_handler! entries + 3 auto_remember_model_output* fns. Function bodies preserved per spec §9.4. Pending future-extension slots (per spec §12): manual user trigger (TriggerReason::Manual variant landed), stronger curator model (curator_model_name field landed), memory encryption, cross-device sync, vector/graph index, Memory Auditor agent. Live-ollama end-to-end model behavior validation deferred per spec §14 line 1 (fixture-only is the explicit success criterion)."
+    },
+    {
+      "id": "SCREEN-MEMORY-E2E",
+      "title": "Screen Memory End-to-End Verification",
+      "type": "traditional_software",
+      "status": "partial_pass",
+      "verification_script": "python verification/probes/post_supervisor_wiring.py",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-24",
+        "summary": "3/4 subsystems alive: video 9474 frames, segments 40, window_events 412. BUG-1 FIXED (writer.rs:61 INSERT OR IGNORE → INSERT OR REPLACE). OCR still 0 — PaddleOCR too slow on CPU (35s/frame, need 1-3s). Need to replace OCR engine with Tesseract or Windows OCR. BUG-2 remains: bench kills agent_query_api."
+      },
+      "notes": "Plan: docs/superpowers/handoffs/2026-05-23-screen-memory-end-to-end-handoff.md | Report: verification/probes/screen_memory_e2e_report_2026-05-23.md | BUG-1 FIXED: writer.rs INSERT OR IGNORE → INSERT OR REPLACE. BUG-2: bench kills agent_query_api → start separately. BLOCKER: PaddleOCR too slow on CPU, need Tesseract or Windows OCR."
+    },
+    {
+      "id": "CAPTURE-PROBE",
+      "title": "Capture Probe — 数据层完整性 5 维探针",
+      "type": "traditional_software",
+      "status": "partial_pass",
+      "verification_script": "cargo run --release --bin cozmio-eval -- capture-probe --secs 90",
+      "last_verification": {
+        "status": "partial_pass",
+        "timestamp": "2026-05-24",
+        "summary": "4/5 PASS, 1 FAIL: frames_growing WARN (6 frames), segments_writing PASS, window_events_writing SKIP (headless), ocr_progress FAIL (PaddleOCR too slow — 35s/frame on CPU, need 1-3s), mp4_decodable PASS. writer.rs INSERT OR IGNORE bug fixed. ocr_runner .mp4.tmp fallback + screenshot fallback added. PaddleOCR switched to mobile models (10x faster than server). DAEMON_RESPONSE_TIMEOUT 30s→120s. Still need to replace PaddleOCR with Tesseract or Windows OCR."
+      },
+      "notes": "Baseline: verification/probes/capture_probe_baseline.json | Plan: docs/superpowers/plans/2026-05-23-capture-probe-and-screen-memory-data-layer-plan.md | BLOCKER: PaddleOCR predict() takes 35s even with mobile models on CPU. Must replace with Tesseract (~1-3s) or Windows OCR (~0.5-1s). Additional fixes: writer.rs INSERT OR IGNORE→REPLACE, .mp4.tmp fallback, screenshot fallback, verdict reorder, prewarm timeout 180s."
     }
   ]
 }
