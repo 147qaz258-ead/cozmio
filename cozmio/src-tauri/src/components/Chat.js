@@ -337,20 +337,25 @@ function handleProgress(panel, payload) {
         line = `<span class="chat-progress-abstain">⚠️ 弃答：${escapeHtml(reason)}</span>`;
     } else if (kind === 'model_chunk') {
         // Streaming token chunks — appended to a single <span> per step so
-        // they grow inline rather than producing one line per chunk. v1
-        // backend doesn't surface chunks; this branch is here so the wire
-        // format stays forward-compatible.
-        const chunk = String(data.chunk || '');
-        let chunkSpan = stream.querySelector(`.chat-progress-chunk[data-step="${step}"]`);
+        // they grow inline rather than producing one line per chunk.
+        // Reactor emits `delta` (text) + `chunk_kind` ("thinking"|"content").
+        // We render thinking and content into separate spans so the user
+        // can distinguish "model is reasoning" from "model is answering".
+        const delta = String(data.delta || '');
+        const chunkKind = data.chunk_kind === 'thinking' ? 'thinking' : 'content';
+        if (!delta) return;
+        const sel = `.chat-progress-chunk[data-step="${step}"][data-chunk-kind="${chunkKind}"]`;
+        let chunkSpan = stream.querySelector(sel);
         if (!chunkSpan) {
             chunkSpan = document.createElement('span');
-            chunkSpan.className = 'chat-progress-chunk';
+            chunkSpan.className = `chat-progress-chunk chat-progress-chunk-${chunkKind}`;
             chunkSpan.setAttribute('data-step', String(step));
+            chunkSpan.setAttribute('data-chunk-kind', chunkKind);
             const wrap = document.createElement('div');
             wrap.appendChild(chunkSpan);
             stream.appendChild(wrap);
         }
-        chunkSpan.textContent += chunk;
+        chunkSpan.textContent += delta;
         scrollToBottom(panel);
         return;
     } else {

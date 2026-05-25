@@ -1,79 +1,106 @@
-#requires -Version 7
 <#
-真打 ollama 的端到端 chat 测试。RP-Y (2026-05-25)。
+Real-runtime chat E2E tests (RP-Y, 2026-05-25).
 
-前置条件：
-- ollama serve 跑着
-- qwen3-vl:4b 已 pulled
+Prerequisites:
+- ollama serve is running
+- qwen3-vl:4b has been pulled
 
-跑法：
+Run:
     powershell -ExecutionPolicy Bypass -File verification/real_runtime_chat_e2e/run.ps1
 
-输出：
-- verification/real_runtime_chat_e2e/last_run.json (本次结果汇总)
-- verification/real_runtime_chat_e2e/last_run.log (cargo test stdout/stderr)
-- 退出码：0 = 全部 PASS；非 0 = 至少一项 FAIL
+Outputs:
+- verification/real_runtime_chat_e2e/last_run.json (summary)
+- verification/real_runtime_chat_e2e/last_run.log (cargo test stdout+stderr)
 
-跑得过 = chat 链路当前可用。跑不过 = 立刻知道哪一层挂了，用户不需要再走反馈路径。
+Exit codes:
+- 0 = all integration tests PASS
+- non-zero = at least one FAIL or precondition missing
+
+PowerShell compatibility: works on 5.1 (Windows default) and 7+.
+We deliberately do NOT use $ErrorActionPreference = 'Stop' because cargo
+writes warnings to stderr and PowerShell would treat them as fatal,
+killing the script before $LASTEXITCODE is checked.
 #>
 
-$ErrorActionPreference = 'Stop'
-$root = Resolve-Path "$PSScriptRoot/../.."
-$logFile = "$PSScriptRoot/last_run.log"
-$resultFile = "$PSScriptRoot/last_run.json"
+$ErrorActionPreference = 'Continue'
+$root = Resolve-Path "$PSScriptRoot\..\.."
+$logFile = Join-Path $PSScriptRoot 'last_run.log'
+$resultFile = Join-Path $PSScriptRoot 'last_run.json'
 $startTime = Get-Date
 
-# 1. 检查 ollama 在跑
+function Write-ResultJson($obj) {
+    $obj | ConvertTo-Json -Depth 4 | Out-File $resultFile -Encoding UTF8
+}
+
+# 1. Check ollama is reachable.
+$ollamaUp = $false
+$ollamaModels = ''
 try {
-    $tags = (Invoke-WebRequest http://127.0.0.1:11434/api/tags -TimeoutSec 5).Content | ConvertFrom-Json
-    $models = $tags.models.name -join ', '
-    Write-Host "ollama UP, models: $models"
+    $resp = Invoke-WebRequest http://127.0.0.1:11434/api/tags -TimeoutSec 5 -UseBasicParsing
+    $tags = $resp.Content | ConvertFrom-Json
+    $ollamaModels = ($tags.models.name) -join ', '
+    $ollamaUp = $true
+    Write-Host "[INFO] ollama UP, models: $ollamaModels"
 } catch {
-    @{
-        status = "fail"
-        reason = "ollama not running"
-        message = $_.Exception.Message
+    $msg = $_.Exception.Message
+    Write-Host "[FAIL] ollama is not running: $msg"
+    Write-ResultJson @{
+        status = 'fail'
+        reason = 'ollama not running'
+        message = $msg
         timestamp = $startTime.ToString('o')
-    } | ConvertTo-Json | Out-File $resultFile -Encoding UTF8
-    Write-Error "ollama 未启动 — 请先 'ollama serve' 再跑"
+    }
     exit 1
 }
 
-# 2. 跑 cargo test 含 env var
+# 2. Run cargo test with the env gate.
+# Wrap with cmd /c so stderr is merged into stdout BEFORE PowerShell sees
+# it; otherwise PowerShell tags every cargo warning as an "error record"
+# and a Tee-Object pipeline would lose the real exit code.
 $env:COZMIO_TEST_REAL_OLLAMA = '1'
 $env:RUST_LOG = 'cozmio=debug'
 
-Push-Location "$root/cozmio/src-tauri"
+Push-Location (Join-Path $root 'cozmio\src-tauri')
 $testPattern = 'integration_(health_check|chat_returns|chat_with_tools|react_loop)'
-& cargo test -p cozmio --lib `
-    "$testPattern" `
-    -- --nocapture --test-threads=1 *>&1 | Tee-Object -FilePath $logFile
+$cargoCmd = "cargo test -p cozmio --lib `"$testPattern`" -- --nocapture --test-threads=1 2>&1"
+Write-Host "[INFO] running: $cargoCmd"
+# cmd /c handles the stderr merge; redirect ALL output to file via cmd's > operator.
+& cmd /c "$cargoCmd > `"$logFile`" 2>&1"
 $exitCode = $LASTEXITCODE
 Pop-Location
 
-# 3. 解析 cargo test stdout 找 PASS/FAIL
-$logContent = Get-Content $logFile -Raw
+# 3. Parse cargo output for PASS/FAIL summary lines.
+$logContent = if (Test-Path $logFile) { Get-Content $logFile -Raw -ErrorAction SilentlyContinue } else { '' }
+if ($null -eq $logContent) { $logContent = '' }
 $passed = ([regex]::Matches($logContent, '\btest result: ok\.')).Count
 $failed = ([regex]::Matches($logContent, '\btest result: FAILED\.')).Count
+$dllError = $logContent -match 'STATUS_ENTRYPOINT_NOT_FOUND'
 
-# 4. 写结果
+# 4. Write the result.
 $elapsed = (Get-Date) - $startTime
-@{
-    status = if ($exitCode -eq 0) { "pass" } else { "fail" }
+$nextAction = if ($exitCode -eq 0) {
+    'chat e2e OK -- the chat link is currently working'
+} elseif ($dllError) {
+    'cargo test failed with STATUS_ENTRYPOINT_NOT_FOUND (Windows DLL loader pre-existing). Tests did not run; not actionable here.'
+} else {
+    'chat e2e failed -- inspect last_run.log to find which integration test regressed'
+}
+
+Write-ResultJson @{
+    status = if ($exitCode -eq 0) { 'pass' } else { 'fail' }
     exit_code = $exitCode
     elapsed_seconds = [math]::Round($elapsed.TotalSeconds, 1)
     cargo_passed_summaries = $passed
     cargo_failed_summaries = $failed
+    dll_loader_error = [bool]$dllError
     test_pattern = $testPattern
     timestamp = $startTime.ToString('o')
     log_file = $logFile
-    next_action = if ($exitCode -eq 0) {
-        "chat 端到端 OK — 桌面端聊天大概率可用"
-    } else {
-        "chat 端到端失败 — 看 last_run.log 找哪条 integration test 报错；不要让用户做 chat 反馈了"
-    }
-} | ConvertTo-Json | Out-File $resultFile -Encoding UTF8
+    next_action = $nextAction
+}
 
-Write-Host "---"
-Write-Host "结果落到 $resultFile"
+Write-Host '---'
+Write-Host "[INFO] result written to $resultFile"
+Write-Host "[INFO] log     written to $logFile"
+Write-Host "[INFO] cargo exit code: $exitCode"
 exit $exitCode

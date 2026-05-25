@@ -2,9 +2,38 @@
 //!
 //! Independent from `model_client.rs` (which targets /api/generate, single-turn).
 //! This module supports multi-turn messages and OpenAI-style tool calls.
+//!
+//! Streaming model:
+//! - We always issue `stream=true` to /api/chat. ollama returns one
+//!   newline-delimited JSON object per chunk; the final object carries
+//!   `done=true` plus prompt_eval_count / eval_count.
+//! - The client-side wall-clock `timeout(...)` builder option is intentionally
+//!   NOT set on `reqwest::Client`: ollama itself has no timeout concept and
+//!   "the model is still thinking" is not a failure mode. Multi-step ReAct
+//!   loops with long memory regularly exceed any bounded duration. Instead,
+//!   we enforce a per-chunk heartbeat (HEARTBEAT_TIMEOUT) inside `chat()`:
+//!   if no chunk arrives for HEARTBEAT_TIMEOUT, we abort the read.
+//! - Callers that want incremental UI updates pass a `ChatChunkSink`; the
+//!   reactor uses this to emit `model_chunk` progress events. Non-streaming
+//!   callers (warmup, health_check_chat in state_commands, memory_curator)
+//!   keep the original 2-arg `chat()` shape — it just internally delegates
+//!   to the streaming implementation with a NoopChatChunkSink.
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+
+use crate::config::Config;
+
+/// No chunk has been observed for this long → abort the stream.
+///
+/// Bounded inactivity, NOT bounded total time. ollama emits at least one
+/// chunk every few hundred ms while a model is genuinely producing tokens
+/// (even during pure thinking the token stream is alive). 60s of zero
+/// chunks means the upstream is genuinely stuck (process pause, OOM
+/// recovery, broken pipe) and the user should see an error rather than
+/// stare at a frozen "thinking" spinner forever.
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -53,9 +82,12 @@ struct OllamaChatOptions {
     /// (INDEX.md auto-load) + 7 tool specs + multi-turn history. When the
     /// effective prompt exceeds the running context, ollama drops the request
     /// mid-stream — the client sees `error sending request for url`.
-    /// 16384 is the sweet spot for qwen3-vl:4b on a 6 GiB VRAM single GPU:
-    /// it fits the prompt + ~10 turns of history without OOM. Hard-coded here
-    /// (not in config.json) to keep the schema unchanged.
+    ///
+    /// 8192: 6 GiB 单卡 sweet spot。num_ctx 决定 ollama 在 GPU 上为 KV cache
+    /// 预分配多少 token 槽位（按 num_ctx 全开，不按实际 prompt size）。真实
+    /// prompt 估算：system.md ~1500 + 7 工具 spec ~800 + 用户消息 + 多轮工具
+    /// 结果回灌 ~3000 = ~5300 tokens；留 2900 tokens 给回答。比 4096 多容
+    /// 多轮 ReAct，比 16384 节省 ~500 MB 显存让 OCR 不再抢 GPU。
     num_ctx: u32,
 }
 
@@ -94,6 +126,123 @@ pub struct ChatResponse {
     pub raw_content: String,
 }
 
+/// Streaming NDJSON chunk shape from ollama `/api/chat` with `stream=true`.
+///
+/// Every line is a JSON object. Most carry incremental `message.thinking`
+/// and/or `message.content` deltas. The final line carries `done=true`
+/// plus `done_reason`, `prompt_eval_count`, `eval_count`. Tool-call shapes
+/// usually only appear in non-streaming mode, but ollama versions vary —
+/// we accept it on streaming too and use the latest set seen.
+#[derive(Deserialize, Debug)]
+struct OllamaChatStreamChunk {
+    /// Some lines carry no `message` (defensive — never observed in practice).
+    #[serde(default)]
+    message: Option<ChatMessage>,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    done_reason: Option<String>,
+    #[serde(default)]
+    prompt_eval_count: Option<u32>,
+    #[serde(default)]
+    eval_count: Option<u32>,
+}
+
+/// One delta from the streaming `/api/chat` body.
+///
+/// Borrowed string — the lifetime is tied to the parsed NDJSON line so the
+/// sink does not have to allocate per chunk. Sinks that need to retain the
+/// text past the callback must clone it themselves.
+#[derive(Debug, Clone, Copy)]
+pub struct ChatChunk<'a> {
+    pub kind: ChatChunkKind,
+    pub text: &'a str,
+}
+
+/// Whether a chunk is reasoning-mode thinking text or final answer content.
+///
+/// qwen3-vl emits thinking and content interleaved or sequentially —
+/// either way each chunk is unambiguously one or the other on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatChunkKind {
+    Thinking,
+    Content,
+}
+
+/// Real-time receiver for streaming chat deltas.
+///
+/// `on_chunk` is invoked synchronously inside the streaming loop, once per
+/// thinking/content delta in the NDJSON body. Implementations MUST be
+/// non-blocking and best-effort: any failure (channel closed, serialization
+/// error) is the sink's problem to log; the chat() loop never aborts because
+/// of a failed emit. This mirrors the trace JSONL contract — the on-disk
+/// trace is canonical, the UI sink is lossy.
+///
+/// `Send + Sync` because the reactor holds `&mut dyn ChatChunkSink` across
+/// `.await` and may be polled on a worker thread.
+pub trait ChatChunkSink: Send + Sync {
+    fn on_chunk(&mut self, chunk: ChatChunk<'_>);
+}
+
+/// No-op sink for callers that just want the aggregated `ChatResponse` and
+/// don't care about per-chunk progress (warmup / health_check / curator /
+/// tests). Backward-compat `chat(messages, tools)` shim wraps this.
+pub struct NoopChatChunkSink;
+impl ChatChunkSink for NoopChatChunkSink {
+    fn on_chunk(&mut self, _chunk: ChatChunk<'_>) {}
+}
+
+/// Abstraction over chat model providers (Ollama, OpenAI-compatible, etc.).
+///
+/// Implementors handle the transport layer (HTTP, streaming, tool-call parsing)
+/// while the reactor and session code stay provider-agnostic.
+#[async_trait]
+pub trait ChatProvider: Send + Sync {
+    /// Streaming chat: `sink.on_chunk` fires per NDJSON delta; returns
+    /// aggregated `ChatResponse` when the stream ends.
+    async fn chat_with_chunks(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+        sink: &mut dyn ChatChunkSink,
+    ) -> Result<ChatResponse, String>;
+
+    /// Liveness probe. Used at session creation to fail fast.
+    async fn health_check(&self) -> Result<(), String>;
+
+    /// Stable identifier for the provider kind (e.g. "ollama", "openai").
+    fn provider_type(&self) -> &'static str;
+}
+
+/// Factory: create a boxed `ChatProvider` from application config.
+///
+/// Dispatches on `config.provider_type`:
+/// - `"ollama"` → `OllamaChatProvider`
+/// - `"openai_compatible"` → validates config fields, returns `OpenAICompatibleProvider`
+pub fn create_provider(config: &Config) -> Result<Box<dyn ChatProvider>, String> {
+    match config.provider_type.as_str() {
+        "ollama" => Ok(Box::new(OllamaChatProvider::new(
+            &config.ollama_url,
+            &config.model_name,
+            600,
+        ))),
+        "openai_compatible" => {
+            if config.cloud_api_key.is_empty() {
+                return Err("cloud_api_key is required for openai_compatible provider".into());
+            }
+            if config.cloud_endpoint.is_empty() {
+                return Err("cloud_endpoint is required for openai_compatible provider".into());
+            }
+            Ok(Box::new(OpenAICompatibleProvider::new(
+                &config.cloud_endpoint,
+                &config.cloud_api_key,
+                &config.cloud_model,
+            )))
+        }
+        other => Err(format!("unknown provider_type: {}", other)),
+    }
+}
+
 pub struct OllamaChatProvider {
     ollama_url: String,
     model: String,
@@ -116,15 +265,30 @@ impl OllamaChatProvider {
     /// `model_call_coordinator::classify_request_source` (e.g.
     /// "recall_agent", "memory_curator"). Unknown tags fall through to the
     /// catch-all branch with allow_wait=true.
+    ///
+    /// `timeout_secs` is ACCEPTED for ABI compatibility with existing call
+    /// sites but is **deliberately ignored**: see the streaming/heartbeat
+    /// rationale in the module doc-comment. The previous behavior — wrapping
+    /// the entire HTTP request in `reqwest::Client::timeout(timeout_secs)` —
+    /// terminated requests that were still making real progress server-side
+    /// (qwen3-vl:4b emitting 1500+ tokens of thinking through num_ctx=16384)
+    /// and surfaced as `error sending request for url` to the user. We now
+    /// rely on per-chunk heartbeat inside `chat()` instead.
     pub fn new_with_source(
         ollama_url: &str,
         model: &str,
-        timeout_secs: u64,
+        _timeout_secs: u64,
         request_source: &'static str,
     ) -> Self {
         let http = reqwest::Client::builder()
             .no_proxy() // ollama is always 127.0.0.1; never route through system proxy
-            .timeout(Duration::from_secs(timeout_secs.max(10)))
+            // No client-side wall-clock `timeout(...)`: ollama has no timeout
+            // concept and a model is still making progress as long as it is
+            // emitting chunks. We only need a short connect_timeout so a
+            // fully-down ollama (port closed) returns fast — once a TCP
+            // connection is established, the per-chunk heartbeat in chat()
+            // governs aborts.
+            .connect_timeout(Duration::from_secs(15))
             .build()
             .expect("build reqwest client");
         Self {
@@ -135,8 +299,24 @@ impl OllamaChatProvider {
         }
     }
 
+    pub async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+    ) -> Result<ChatResponse, String> {
+        // Backward-compat shim: most callers (warmup, health_check, memory_curator,
+        // tests) don't care about per-chunk streaming. Delegate to the streaming
+        // implementation with a no-op sink so they still get a single ChatResponse
+        // at the end.
+        self.chat_with_chunks(messages, tools, &mut NoopChatChunkSink)
+            .await
+    }
+}
+
+#[async_trait]
+impl ChatProvider for OllamaChatProvider {
     /// Health check via /api/tags. Used at session creation to fail fast.
-    pub async fn health_check(&self) -> Result<(), String> {
+    async fn health_check(&self) -> Result<(), String> {
         let url = format!("{}/api/tags", self.ollama_url);
         let resp = self
             .http
@@ -151,10 +331,15 @@ impl OllamaChatProvider {
         Ok(())
     }
 
-    pub async fn chat(
+    /// Streaming variant. `sink.on_chunk` is invoked for every NDJSON line
+    /// (each chunk carries `message.thinking` and/or `message.content` deltas).
+    /// At the end the accumulated thinking + content + tool_calls + token counts
+    /// are returned as a single ChatResponse for ABI compatibility with `chat()`.
+    async fn chat_with_chunks(
         &self,
         messages: &[ChatMessage],
         tools: &[serde_json::Value],
+        sink: &mut dyn ChatChunkSink,
     ) -> Result<ChatResponse, String> {
         // Acquire a slot from the global ModelCallCoordinator before hitting
         // ollama. The coordinator's `acquire` is a blocking std::sync::Condvar
@@ -182,7 +367,13 @@ impl OllamaChatProvider {
             model: &self.model,
             messages,
             tools,
-            stream: false,
+            // STREAM=true: ollama emits one NDJSON object per chunk with
+            // `message.thinking` and/or `message.content` deltas. The final
+            // chunk carries `done=true` plus prompt_eval_count / eval_count.
+            // This is what unblocks the chat UI from showing only "thinking..."
+            // for 4 minutes — the reactor can now emit `model_chunk` progress
+            // events as soon as the first token arrives.
+            stream: true,
             options: OllamaChatOptions {
                 temperature: 0.2,
                 top_p: 0.8,
@@ -190,11 +381,11 @@ impl OllamaChatProvider {
                 // budget; 2048 caused finish_reason="length" before content was
                 // emitted, producing empty answers.
                 num_predict: 8192,
-                // 16384: see OllamaChatOptions::num_ctx doc — without this
-                // ollama uses 4096 and our system prompt + 7 tool specs +
-                // multi-turn history overflow it, producing "error sending
-                // request for url".
-                num_ctx: 16384,
+                // 8192: see OllamaChatOptions::num_ctx doc — 6 GiB 单卡上
+                // 16384 太大（KV cache 占 ~1 GB 让 OCR 抢不到 GPU 互相 swap）；
+                // 4096 太小（多轮 ReAct + 工具结果回灌会被 ollama 截断）。
+                // 8192 装得下 prompt + 多轮历史 + 答案，KV cache ~500 MB。
+                num_ctx: 8192,
             },
         };
 
@@ -203,11 +394,11 @@ impl OllamaChatProvider {
         // zero trace in the log file (only in the per-session trace JSONL,
         // which nobody greps in real time).
         log::debug!(
-            "[recall_agent::provider] chat request: model={} messages_len={} tools_len={} num_ctx={} num_predict={}",
+            "[recall_agent::provider] chat request: model={} messages_len={} tools_len={} num_ctx={} num_predict={} stream=true",
             self.model,
             messages.len(),
             tools.len(),
-            16384,
+            8192,
             8192,
         );
         let request_start = std::time::Instant::now();
@@ -220,10 +411,6 @@ impl OllamaChatProvider {
             .await
             .map_err(|e| {
                 let elapsed = request_start.elapsed().as_secs_f64();
-                // RP-W: HTTP transport failure (timeout, connection refused,
-                // body stream broken) — this was the user's 13:12-13:16 case.
-                // Surface to cozmio.log with elapsed seconds so we can see
-                // whether 240s timeout was the culprit.
                 log::warn!(
                     "[recall_agent::provider] chat HTTP send failed after {:.1}s: {} (url={}, model={})",
                     elapsed, e, url, self.model
@@ -235,9 +422,6 @@ impl OllamaChatProvider {
         if !status.is_success() {
             let txt = resp.text().await.unwrap_or_default();
             let elapsed = request_start.elapsed().as_secs_f64();
-            // RP-W: ollama returned a non-2xx (e.g. 500 mid-stream when
-            // thinking exceeds context). Log status + body so we don't
-            // have to ask the user to dig into trace JSONL.
             log::warn!(
                 "[recall_agent::provider] chat HTTP {} after {:.1}s: {} (model={})",
                 status, elapsed, txt, self.model
@@ -245,68 +429,661 @@ impl OllamaChatProvider {
             return Err(format!("ollama /api/chat error {}: {}", status, txt));
         }
 
-        let body: OllamaChatResponse = resp
-            .json()
-            .await
-            .map_err(|e| {
-                // RP-W: response body wasn't valid JSON — typically when
-                // ollama drops the connection mid-stream. Distinct from the
-                // HTTP send failure above.
-                log::warn!(
-                    "[recall_agent::provider] chat response parse failed: {} (model={})",
-                    e, self.model
-                );
-                format!("parse chat response: {}", e)
-            })?;
+        // Parse the NDJSON stream. Ollama emits one JSON object per line; the
+        // last one has `done=true` and carries prompt_eval_count/eval_count.
+        // We accumulate thinking + content deltas + tool_calls and feed each
+        // chunk to the sink for real-time UI updates.
+        let mut accumulated_thinking = String::new();
+        let mut accumulated_content = String::new();
+        let mut final_tool_calls: Vec<ToolCallRequest> = Vec::new();
+        let mut prompt_tokens: u32 = 0;
+        let mut completion_tokens: u32 = 0;
+        let mut finish_reason: String = "stop".to_string();
+        let mut byte_buf: Vec<u8> = Vec::with_capacity(8 * 1024);
 
-        // Fold `thinking` (reasoning-mode models like qwen3-vl) into `content`
-        // so the reactor + downstream layers see the model's reasoning instead
-        // of an empty string. Pure string-concat — no semantic interpretation.
-        // Markdown blockquote keeps it visually distinct in the UI.
-        let combined_content = match &body.message.thinking {
-            Some(thinking) if !thinking.trim().is_empty() => {
-                let quoted = thinking.replace('\n', "\n> ");
-                if body.message.content.trim().is_empty() {
-                    // Model only emitted thinking (e.g. hit length budget before
-                    // producing a final answer) — surface it rather than nothing.
-                    format!("> **思考**：\n> {}", quoted)
-                } else {
-                    format!("> **思考**：\n> {}\n\n{}", quoted, body.message.content)
+        let mut response_stream = resp;
+        loop {
+            // Per-chunk heartbeat: ollama emits a chunk every few hundred ms
+            // while a model is genuinely producing tokens. If 60s pass with
+            // no chunk, the upstream is wedged — abort rather than make the
+            // user stare at "thinking..." forever.
+            let chunk_result = tokio::time::timeout(
+                HEARTBEAT_TIMEOUT,
+                response_stream.chunk(),
+            )
+            .await;
+
+            let bytes = match chunk_result {
+                Err(_) => {
+                    let elapsed = request_start.elapsed().as_secs_f64();
+                    log::warn!(
+                        "[recall_agent::provider] chat stream heartbeat timeout: no chunk for {}s after {:.1}s elapsed (model={})",
+                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model
+                    );
+                    return Err(format!(
+                        "ollama chat stream stalled: no chunk for {}s",
+                        HEARTBEAT_TIMEOUT.as_secs()
+                    ));
+                }
+                Ok(Err(e)) => {
+                    let elapsed = request_start.elapsed().as_secs_f64();
+                    log::warn!(
+                        "[recall_agent::provider] chat stream read failed after {:.1}s: {} (model={})",
+                        elapsed, e, self.model
+                    );
+                    return Err(format!("ollama chat stream read failed: {}", e));
+                }
+                Ok(Ok(None)) => break, // stream ended
+                Ok(Ok(Some(b))) => b,
+            };
+
+            byte_buf.extend_from_slice(&bytes);
+
+            // Drain complete NDJSON lines from the buffer.
+            while let Some(newline_pos) = byte_buf.iter().position(|b| *b == b'\n') {
+                let line_bytes: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
+                let line_str = match std::str::from_utf8(&line_bytes) {
+                    Ok(s) => s.trim(),
+                    Err(e) => {
+                        log::warn!(
+                            "[recall_agent::provider] chat stream line not utf8: {} (model={})",
+                            e, self.model
+                        );
+                        continue;
+                    }
+                };
+                if line_str.is_empty() {
+                    continue;
+                }
+
+                let obj: OllamaChatStreamChunk = match serde_json::from_str(line_str) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        log::warn!(
+                            "[recall_agent::provider] chat stream line parse failed: {} (line first 200 chars: {})",
+                            e,
+                            &line_str[..line_str.len().min(200)]
+                        );
+                        continue;
+                    }
+                };
+
+                // Accumulate deltas + push to the sink.
+                if let Some(msg) = obj.message.as_ref() {
+                    if let Some(thinking_delta) = msg.thinking.as_deref() {
+                        if !thinking_delta.is_empty() {
+                            accumulated_thinking.push_str(thinking_delta);
+                            sink.on_chunk(ChatChunk {
+                                kind: ChatChunkKind::Thinking,
+                                text: thinking_delta,
+                            });
+                        }
+                    }
+                    if !msg.content.is_empty() {
+                        accumulated_content.push_str(&msg.content);
+                        sink.on_chunk(ChatChunk {
+                            kind: ChatChunkKind::Content,
+                            text: &msg.content,
+                        });
+                    }
+                    if let Some(tcs) = msg.tool_calls.as_ref() {
+                        // tool_calls only appear in non-streaming mode normally,
+                        // but if ollama emits them mid-stream we keep the latest set.
+                        final_tool_calls = tcs.clone();
+                    }
+                }
+
+                if obj.done {
+                    if let Some(reason) = obj.done_reason.as_deref() {
+                        finish_reason = reason.to_string();
+                    }
+                    prompt_tokens = obj.prompt_eval_count.unwrap_or(0);
+                    completion_tokens = obj.eval_count.unwrap_or(0);
                 }
             }
-            _ => body.message.content.clone(),
+        }
+
+        // Drain any trailing partial line (defensive — ollama always ends with \n).
+        if !byte_buf.is_empty() {
+            let line_str = String::from_utf8_lossy(&byte_buf);
+            let trimmed = line_str.trim();
+            if !trimmed.is_empty() {
+                if let Ok(obj) = serde_json::from_str::<OllamaChatStreamChunk>(trimmed) {
+                    if let Some(msg) = obj.message.as_ref() {
+                        if let Some(t) = msg.thinking.as_deref() {
+                            accumulated_thinking.push_str(t);
+                        }
+                        if !msg.content.is_empty() {
+                            accumulated_content.push_str(&msg.content);
+                        }
+                        if let Some(tcs) = msg.tool_calls.as_ref() {
+                            final_tool_calls = tcs.clone();
+                        }
+                    }
+                    if obj.done {
+                        if let Some(reason) = obj.done_reason.as_deref() {
+                            finish_reason = reason.to_string();
+                        }
+                        prompt_tokens = obj.prompt_eval_count.unwrap_or(prompt_tokens);
+                        completion_tokens = obj.eval_count.unwrap_or(completion_tokens);
+                    }
+                }
+            }
+        }
+
+        // Fold thinking into content for the legacy `combined_content` shape:
+        // thinking-only callers downstream still get something to render, even
+        // though RP-A's foldable progress panel + RP-B's thinking-only retry
+        // are the preferred paths.
+        let combined_content = if !accumulated_thinking.trim().is_empty() {
+            let quoted = accumulated_thinking.replace('\n', "\n> ");
+            if accumulated_content.trim().is_empty() {
+                format!("> **思考**:\n> {}", quoted)
+            } else {
+                format!("> **思考**:\n> {}\n\n{}", quoted, accumulated_content)
+            }
+        } else {
+            accumulated_content.clone()
         };
 
-        let tool_calls = body.message.tool_calls.unwrap_or_default();
-        let finish_reason = body.done_reason.unwrap_or_else(|| "stop".to_string());
-        let thinking = body.message.thinking.clone().unwrap_or_default();
-        let raw_content = body.message.content.clone();
-
-        // RP-W: success path log so cozmio.log shows that a chat call
-        // completed and how long it took. Tokens + finish_reason help
-        // diagnose "model returned empty" (length cutoff) vs. transport
-        // issues vs. tool-call returns.
         let elapsed = request_start.elapsed().as_secs_f64();
         log::debug!(
-            "[recall_agent::provider] chat ok: elapsed={:.1}s prompt_tokens={} completion_tokens={} finish_reason={} thinking={}ch raw_content={}ch tool_calls={}",
+            "[recall_agent::provider] chat stream ok: elapsed={:.1}s prompt_tokens={} completion_tokens={} finish_reason={} thinking={}ch raw_content={}ch tool_calls={}",
             elapsed,
-            body.prompt_eval_count,
-            body.eval_count,
+            prompt_tokens,
+            completion_tokens,
             finish_reason,
-            thinking.len(),
-            raw_content.len(),
-            tool_calls.len(),
+            accumulated_thinking.len(),
+            accumulated_content.len(),
+            final_tool_calls.len(),
         );
 
         Ok(ChatResponse {
             content: combined_content,
-            tool_calls,
+            tool_calls: final_tool_calls,
             finish_reason,
-            prompt_tokens: body.prompt_eval_count,
-            completion_tokens: body.eval_count,
-            thinking,
-            raw_content,
+            prompt_tokens,
+            completion_tokens,
+            thinking: accumulated_thinking,
+            raw_content: accumulated_content,
         })
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "ollama"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI-compatible provider (RP-2)
+// ---------------------------------------------------------------------------
+
+/// Private SSE request/response types for OpenAI-compatible chat completions.
+#[derive(Serialize)]
+struct OpenAIChatRequest<'a> {
+    model: &'a str,
+    messages: &'a [serde_json::Value],
+    tools: &'a [serde_json::Value],
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+struct OpenAIStreamResponse {
+    #[serde(default)]
+    choices: Vec<OpenAIStreamChoice>,
+    #[serde(default)]
+    usage: Option<OpenAIUsage>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+struct OpenAIStreamChoice {
+    #[serde(default)]
+    delta: OpenAIStreamDelta,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+struct OpenAIStreamDelta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    tool_calls: Option<Vec<OpenAIToolCallDelta>>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+struct OpenAIToolCallDelta {
+    #[serde(default)]
+    index: usize,
+    #[allow(dead_code)] // present in SSE stream but not used (index-based accumulation)
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<OpenAIFunctionDelta>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+struct OpenAIFunctionDelta {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+struct OpenAIUsage {
+    #[serde(default)]
+    prompt_tokens: u32,
+    #[serde(default)]
+    completion_tokens: u32,
+}
+
+/// Convert a `ChatMessage` into an OpenAI-compatible JSON value.
+///
+/// Key differences from the Ollama wire format:
+/// - `images` → content parts array (vision)
+/// - `thinking` field is NOT sent (Ollama-specific)
+/// - `tool_calls` and `tool` role messages pass through as-is
+fn chat_message_to_openai(msg: &ChatMessage) -> serde_json::Value {
+    let role = &msg.role;
+
+    // Tool-result messages: pass through content + tool_call_id if present.
+    // We reconstruct from the serialized form since ChatMessage doesn't carry
+    // tool_call_id as a typed field — callers embed it in content.
+    if role == "tool" {
+        return serde_json::json!({
+            "role": role,
+            "content": msg.content,
+        });
+    }
+
+    // Assistant messages with tool_calls: pass through tool_calls, content as-is.
+    if let Some(tcs) = &msg.tool_calls {
+        let tool_calls_json: Vec<serde_json::Value> = tcs
+            .iter()
+            .map(|tc| {
+                serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    }
+                })
+            })
+            .collect();
+        let obj = serde_json::json!({
+            "role": role,
+            "content": if msg.content.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(msg.content.clone()) },
+            "tool_calls": tool_calls_json,
+        });
+        return obj;
+    }
+
+    // User messages with images: convert to content parts array.
+    if let Some(images) = &msg.images {
+        if !images.is_empty() {
+            let mut parts: Vec<serde_json::Value> = vec![serde_json::json!({
+                "type": "text",
+                "text": msg.content,
+            })];
+            for img_b64 in images {
+                parts.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:image/jpeg;base64,{}", img_b64),
+                    }
+                }));
+            }
+            return serde_json::json!({
+                "role": role,
+                "content": parts,
+            });
+        }
+    }
+
+    // Plain text message.
+    serde_json::json!({
+        "role": role,
+        "content": msg.content,
+    })
+}
+
+pub struct OpenAICompatibleProvider {
+    endpoint: String,
+    api_key: String,
+    model: String,
+    http: reqwest::Client,
+}
+
+impl OpenAICompatibleProvider {
+    pub fn new(endpoint: &str, api_key: &str, model: &str) -> Self {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .expect("build reqwest client");
+        Self {
+            endpoint: endpoint.trim_end_matches('/').to_string(),
+            api_key: api_key.to_string(),
+            model: model.to_string(),
+            http,
+        }
+    }
+}
+
+#[async_trait]
+impl ChatProvider for OpenAICompatibleProvider {
+    /// Lightweight liveness probe: GET {endpoint}/v1/models with auth header.
+    async fn health_check(&self) -> Result<(), String> {
+        let url = format!("{}/v1/models", self.endpoint);
+        let resp = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .send()
+            .await
+            .map_err(|e| format!("OpenAI-compatible endpoint not reachable: {}", e))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!(
+                "OpenAI-compatible health check returned {}: {}",
+                status,
+                resp.text().await.unwrap_or_default()
+            ));
+        }
+        Ok(())
+    }
+
+    /// SSE streaming chat: POST {endpoint}/v1/chat/completions with stream=true.
+    ///
+    /// Parses `data: ` prefixed SSE lines, accumulates tool calls by index,
+    /// and feeds thinking/content deltas to the sink in real time.
+    async fn chat_with_chunks(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+        sink: &mut dyn ChatChunkSink,
+    ) -> Result<ChatResponse, String> {
+        // Convert messages to OpenAI wire format.
+        let openai_messages: Vec<serde_json::Value> =
+            messages.iter().map(chat_message_to_openai).collect();
+
+        let url = format!("{}/v1/chat/completions", self.endpoint);
+        let req_body = OpenAIChatRequest {
+            model: &self.model,
+            messages: &openai_messages,
+            tools,
+            stream: true,
+            stream_options: Some(serde_json::json!({"include_usage": true})),
+        };
+
+        log::debug!(
+            "[recall_agent::provider] openai_compatible chat request: model={} messages_len={} tools_len={} stream=true",
+            self.model,
+            messages.len(),
+            tools.len(),
+        );
+        let request_start = std::time::Instant::now();
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("Content-Type", "application/json")
+            .json(&req_body)
+            .send()
+            .await
+            .map_err(|e| {
+                let elapsed = request_start.elapsed().as_secs_f64();
+                log::warn!(
+                    "[recall_agent::provider] openai_compatible chat HTTP send failed after {:.1}s: {} (url={}, model={})",
+                    elapsed, e, url, self.model
+                );
+                format!("openai_compatible chat request failed: {}", e)
+            })?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let txt = resp.text().await.unwrap_or_default();
+            let elapsed = request_start.elapsed().as_secs_f64();
+            log::warn!(
+                "[recall_agent::provider] openai_compatible chat HTTP {} after {:.1}s: {} (model={})",
+                status, elapsed, txt, self.model
+            );
+            return Err(format!(
+                "openai_compatible /v1/chat/completions error {}: {}",
+                status, txt
+            ));
+        }
+
+        // --- SSE stream parsing ---
+        let mut accumulated_thinking = String::new();
+        let mut accumulated_content = String::new();
+        // Tool call accumulation: index → (name, arguments_buffer).
+        let mut tool_call_accum: std::collections::HashMap<usize, (String, String)> =
+            std::collections::HashMap::new();
+        let mut prompt_tokens: u32 = 0;
+        let mut completion_tokens: u32 = 0;
+        let mut finish_reason: String = "stop".to_string();
+        let mut byte_buf: Vec<u8> = Vec::with_capacity(8 * 1024);
+
+        let mut response_stream = resp;
+        loop {
+            let chunk_result =
+                tokio::time::timeout(HEARTBEAT_TIMEOUT, response_stream.chunk()).await;
+
+            let bytes = match chunk_result {
+                Err(_) => {
+                    let elapsed = request_start.elapsed().as_secs_f64();
+                    log::warn!(
+                        "[recall_agent::provider] openai_compatible chat stream heartbeat timeout: no chunk for {}s after {:.1}s elapsed (model={})",
+                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model
+                    );
+                    return Err(format!(
+                        "openai_compatible chat stream stalled: no chunk for {}s",
+                        HEARTBEAT_TIMEOUT.as_secs()
+                    ));
+                }
+                Ok(Err(e)) => {
+                    let elapsed = request_start.elapsed().as_secs_f64();
+                    log::warn!(
+                        "[recall_agent::provider] openai_compatible chat stream read failed after {:.1}s: {} (model={})",
+                        elapsed, e, self.model
+                    );
+                    return Err(format!("openai_compatible chat stream read failed: {}", e));
+                }
+                Ok(Ok(None)) => break, // stream ended
+                Ok(Ok(Some(b))) => b,
+            };
+
+            byte_buf.extend_from_slice(&bytes);
+
+            // Drain complete SSE lines from the buffer.
+            while let Some(newline_pos) = byte_buf.iter().position(|b| *b == b'\n') {
+                let line_bytes: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
+                let line_str = match std::str::from_utf8(&line_bytes) {
+                    Ok(s) => s.trim(),
+                    Err(e) => {
+                        log::warn!(
+                            "[recall_agent::provider] openai_compatible stream line not utf8: {} (model={})",
+                            e, self.model
+                        );
+                        continue;
+                    }
+                };
+
+                // SSE: empty lines are separators.
+                if line_str.is_empty() {
+                    continue;
+                }
+
+                // SSE: lines must start with "data: ".
+                let data = match line_str.strip_prefix("data: ") {
+                    Some(d) => d,
+                    None => {
+                        // Lines like "event: ..." or comments — skip.
+                        continue;
+                    }
+                };
+
+                // SSE end signal.
+                if data == "[DONE]" {
+                    break;
+                }
+
+                let obj: OpenAIStreamResponse = match serde_json::from_str(data) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        log::warn!(
+                            "[recall_agent::provider] openai_compatible stream JSON parse failed: {} (line first 200 chars: {})",
+                            e,
+                            &data[..data.len().min(200)]
+                        );
+                        continue;
+                    }
+                };
+
+                // Process choices (usually exactly one).
+                for choice in &obj.choices {
+                    // Thinking / reasoning content.
+                    if let Some(reasoning) = choice.delta.reasoning_content.as_deref() {
+                        if !reasoning.is_empty() {
+                            accumulated_thinking.push_str(reasoning);
+                            sink.on_chunk(ChatChunk {
+                                kind: ChatChunkKind::Thinking,
+                                text: reasoning,
+                            });
+                        }
+                    }
+                    // Content.
+                    if let Some(content) = choice.delta.content.as_deref() {
+                        if !content.is_empty() {
+                            accumulated_content.push_str(content);
+                            sink.on_chunk(ChatChunk {
+                                kind: ChatChunkKind::Content,
+                                text: content,
+                            });
+                        }
+                    }
+                    // Tool calls (incremental — name in first chunk, arguments streamed).
+                    if let Some(tc_deltas) = &choice.delta.tool_calls {
+                        for delta in tc_deltas {
+                            let entry =
+                                tool_call_accum.entry(delta.index).or_insert_with(|| {
+                                    (String::new(), String::new())
+                                });
+                            if let Some(name) = &delta.function.as_ref().and_then(|f| f.name.as_deref()) {
+                                if !name.is_empty() {
+                                    entry.0 = name.to_string();
+                                }
+                            }
+                            if let Some(args) = &delta.function.as_ref().and_then(|f| f.arguments.as_deref()) {
+                                entry.1.push_str(args);
+                            }
+                        }
+                    }
+                    // Finish reason.
+                    if let Some(reason) = &choice.finish_reason {
+                        finish_reason = reason.clone();
+                    }
+                }
+
+                // Token usage (only in final chunk when stream_options.include_usage=true).
+                if let Some(usage) = &obj.usage {
+                    prompt_tokens = usage.prompt_tokens;
+                    completion_tokens = usage.completion_tokens;
+                }
+            }
+        }
+
+        // Drain any trailing partial line (defensive).
+        if !byte_buf.is_empty() {
+            let line_str = String::from_utf8_lossy(&byte_buf);
+            let trimmed = line_str.trim();
+            if let Some(data) = trimmed.strip_prefix("data: ") {
+                if data != "[DONE]" {
+                    if let Ok(obj) = serde_json::from_str::<OpenAIStreamResponse>(data) {
+                        for choice in &obj.choices {
+                            if let Some(r) = choice.delta.reasoning_content.as_deref() {
+                                accumulated_thinking.push_str(r);
+                            }
+                            if let Some(c) = choice.delta.content.as_deref() {
+                                accumulated_content.push_str(c);
+                            }
+                            if let Some(reason) = &choice.finish_reason {
+                                finish_reason = reason.clone();
+                            }
+                        }
+                        if let Some(usage) = &obj.usage {
+                            prompt_tokens = usage.prompt_tokens;
+                            completion_tokens = usage.completion_tokens;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Convert accumulated tool calls to Vec<ToolCallRequest>.
+        let mut indices: Vec<usize> = tool_call_accum.keys().copied().collect();
+        indices.sort();
+        let final_tool_calls: Vec<ToolCallRequest> = indices
+            .iter()
+            .filter_map(|idx| {
+                tool_call_accum.get(idx).map(|(name, args)| {
+                    let arguments: serde_json::Value =
+                        serde_json::from_str(args).unwrap_or_else(|_| {
+                            serde_json::Value::String(args.clone())
+                        });
+                    ToolCallRequest {
+                        function: ToolCallFunction {
+                            name: name.clone(),
+                            arguments,
+                        },
+                    }
+                })
+            })
+            .collect();
+
+        // Fold thinking into content for the legacy combined_content shape.
+        let combined_content = if !accumulated_thinking.trim().is_empty() {
+            let quoted = accumulated_thinking.replace('\n', "\n> ");
+            if accumulated_content.trim().is_empty() {
+                format!("> **思考**:\n> {}", quoted)
+            } else {
+                format!("> **思考**:\n> {}\n\n{}", quoted, accumulated_content)
+            }
+        } else {
+            accumulated_content.clone()
+        };
+
+        let elapsed = request_start.elapsed().as_secs_f64();
+        log::debug!(
+            "[recall_agent::provider] openai_compatible chat stream ok: elapsed={:.1}s prompt_tokens={} completion_tokens={} finish_reason={} thinking={}ch raw_content={}ch tool_calls={}",
+            elapsed,
+            prompt_tokens,
+            completion_tokens,
+            finish_reason,
+            accumulated_thinking.len(),
+            accumulated_content.len(),
+            final_tool_calls.len(),
+        );
+
+        Ok(ChatResponse {
+            content: combined_content,
+            tool_calls: final_tool_calls,
+            finish_reason,
+            prompt_tokens,
+            completion_tokens,
+            thinking: accumulated_thinking,
+            raw_content: accumulated_content,
+        })
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "openai_compatible"
     }
 }
 
@@ -486,16 +1263,16 @@ mod tests {
         // RP-1: without num_ctx in the serialized options, ollama falls back
         // to OLLAMA_CONTEXT_LENGTH=4096 and /api/chat truncates / drops the
         // request mid-stream. This test pins both the field name (`num_ctx`)
-        // and the default value (16384) into the JSON payload so a future
+        // and the default value (8192) into the JSON payload so a future
         // refactor can't silently drop it again.
         let opts = OllamaChatOptions {
             temperature: 0.2,
             top_p: 0.8,
             num_predict: 1024,
-            num_ctx: 16384,
+            num_ctx: 8192,
         };
         let json = serde_json::to_value(&opts).expect("serialize");
-        assert_eq!(json["num_ctx"], serde_json::json!(16384));
+        assert_eq!(json["num_ctx"], serde_json::json!(8192));
     }
 
     #[test]

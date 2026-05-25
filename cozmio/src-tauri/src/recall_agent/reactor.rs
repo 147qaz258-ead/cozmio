@@ -16,7 +16,8 @@ use base64::Engine;
 use serde::Serialize;
 
 use crate::recall_agent::provider::{
-    recall_tool_specs, ChatMessage, OllamaChatProvider, ToolCallRequest,
+    recall_tool_specs, ChatChunk, ChatChunkKind, ChatChunkSink, ChatMessage, ChatProvider,
+    ToolCallRequest,
 };
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
@@ -58,6 +59,36 @@ pub trait ProgressSink: Send + Sync {
 pub struct NoopSink;
 impl ProgressSink for NoopSink {
     fn emit(&self, _ev: &RecallProgressEvent) {}
+}
+
+/// Bridges streaming `ChatChunk` deltas from the provider into `ProgressSink`
+/// events so the chat UI can show real-time thinking/content tokens instead of
+/// a frozen "思考中..." spinner for minutes.
+///
+/// Each chunk is emitted as a `model_chunk` progress event with `delta` (text)
+/// and `chunk_kind` ("thinking" | "content") fields — matching the wire format
+/// that `Chat.js::handleProgress` already expects.
+struct ChunkToProgressAdapter<'a> {
+    progress: &'a dyn ProgressSink,
+    step: u32,
+}
+
+impl<'a> ChatChunkSink for ChunkToProgressAdapter<'a> {
+    fn on_chunk(&mut self, chunk: ChatChunk<'_>) {
+        let kind_str = match chunk.kind {
+            ChatChunkKind::Thinking => "thinking",
+            ChatChunkKind::Content => "content",
+        };
+        self.progress.emit(&RecallProgressEvent {
+            kind: "model_chunk",
+            step: Some(self.step),
+            ts_ms: TraceWriter::now_ms(),
+            data: serde_json::json!({
+                "delta": chunk.text,
+                "chunk_kind": kind_str,
+            }),
+        });
+    }
 }
 
 /// Convenience: clip a string to at most `max` chars (char-boundary safe).
@@ -109,7 +140,7 @@ pub struct ReactorResult {
 pub async fn run_react(
     messages: &mut Vec<ChatMessage>,
     tool_client: &mut RecallToolClient,
-    provider: &OllamaChatProvider,
+    provider: &dyn ChatProvider,
     trace: &mut TraceWriter,
     cache_dir: &Path,
     progress: &dyn ProgressSink,
@@ -156,7 +187,8 @@ pub async fn run_react(
             data: serde_json::json!({ "step": step }),
         });
 
-        let chat_result = match provider.chat(messages, &tools).await {
+        let mut chunk_sink = ChunkToProgressAdapter { progress, step };
+        let chat_result = match provider.chat_with_chunks(messages, &tools, &mut chunk_sink).await {
             Ok(r) => r,
             Err(e) => {
                 let ts = TraceWriter::now_ms();
