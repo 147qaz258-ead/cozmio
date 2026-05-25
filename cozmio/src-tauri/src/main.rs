@@ -36,6 +36,7 @@ mod protocol_handler;
 mod recall_agent;
 mod recovery;
 mod relay_bridge;
+mod resource_probe;
 mod run_guide;
 mod runtime_state;
 mod screen_memory;
@@ -611,6 +612,12 @@ mod cozmio {
                         crate::recall_agent::session::warmup_ollama(cfg).await;
                     });
                     log::info!("[MAIN] Recall agent ollama warmup spawned");
+
+                    // Single-GPU resource arbitration: log a one-shot GPU
+                    // snapshot now (before warmup completes) so cozmio.log
+                    // shows who held VRAM at startup. The post-warmup
+                    // counterpart is logged inside `warmup_ollama` itself.
+                    crate::resource_probe::log_gpu_snapshot("startup");
                 }
 
                 // Load config and start main loop.

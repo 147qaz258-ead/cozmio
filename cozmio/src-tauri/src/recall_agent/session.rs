@@ -12,7 +12,7 @@ use ulid::Ulid;
 
 use crate::config::Config;
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::provider::{ChatMessage, OllamaChatProvider};
+use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider, create_provider};
 use crate::recall_agent::reactor::{
     run_react, NoopSink, ProgressSink, RecallProgressEvent, MAX_STEPS,
 };
@@ -77,7 +77,7 @@ pub struct RecallSession {
     pub model: String,
     history: Vec<ChatMessage>,
     tool_client: RecallToolClient,
-    provider: OllamaChatProvider,
+    provider: Box<dyn ChatProvider>,
     pub trace: TraceWriter,
     paths: RecallAgentPaths,
     /// Derived from data_dir: `<data_dir>/memory` (= CuratorPaths.memory_root).
@@ -139,7 +139,7 @@ impl RecallSession {
         // raise above 1200s without evidence — see plan §RP-W fallback.
         // We deliberately do NOT use config.model_timeout_secs — that value is owned by the
         // main_loop /api/generate path and is independent from the recall agent's /api/chat path.
-        let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 600);
+        let provider = create_provider(config)?;
 
         // Health check — fail fast (spec §3.4)
         provider.health_check().await?;
@@ -149,7 +149,7 @@ impl RecallSession {
             ts_ms: TraceWriter::now_ms(),
             session_id: &session_id,
             model: &config.model_name,
-            provider: "ollama",
+            provider: provider.provider_type(),
             cozmio_version: env!("CARGO_PKG_VERSION"),
         });
 
@@ -158,7 +158,11 @@ impl RecallSession {
 
         Ok(Self {
             session_id,
-            model: config.model_name.clone(),
+            model: if config.provider_type == "openai_compatible" && !config.cloud_model.is_empty() {
+                config.cloud_model.clone()
+            } else {
+                config.model_name.clone()
+            },
             history: Vec::new(),
             tool_client,
             provider,
@@ -221,7 +225,7 @@ impl RecallSession {
             run_react(
                 &mut messages,
                 &mut self.tool_client,
-                &self.provider,
+                &*self.provider,
                 &mut self.trace,
                 &self.paths.cache_dir,
                 sink_holder.as_ref(),
@@ -278,6 +282,11 @@ pub fn sessions() -> &'static Mutex<HashMap<String, RecallSession>> {
 /// the global SESSIONS map. It pokes the provider directly. RP-X
 /// (2026-05-25 plan).
 pub async fn warmup_ollama(config: Config) {
+    // Cloud providers don't need warmup (no KV cache loading).
+    if config.provider_type != "ollama" {
+        log::info!("[recall_agent::warmup] skipping warmup for provider_type={}", config.provider_type);
+        return;
+    }
     log::info!(
         "[recall_agent::warmup] starting ollama warmup: model={} url={}",
         config.model_name,
@@ -314,12 +323,21 @@ pub async fn warmup_ollama(config: Config) {
                 resp.prompt_tokens,
                 resp.completion_tokens
             );
+            // Single-GPU resource arbitration: log post-warmup VRAM. By now
+            // ollama has loaded the model + allocated KV cache for num_ctx,
+            // so this snapshot reflects steady-state demand. The companion
+            // `startup` snapshot is logged in main.rs setup before the
+            // warmup task starts.
+            crate::resource_probe::log_gpu_snapshot("post_warmup");
         }
         Err(e) => {
             log::warn!(
                 "[recall_agent::warmup] ollama warmup chat failed (user's first message will pay reload cost): {}",
                 e
             );
+            // Even when warmup fails, a snapshot is still useful — it
+            // tells us whether the failure correlated with VRAM pressure.
+            crate::resource_probe::log_gpu_snapshot("post_warmup_failed");
         }
     }
 }
