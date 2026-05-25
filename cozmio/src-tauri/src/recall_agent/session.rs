@@ -373,10 +373,17 @@ mod tests {
             "{{NOW_TZ_OFFSET}} must remain in the un-substituted template body"
         );
         // Sanity: keywords from the template
-        assert!(s.contains("ocr_text"));
+        assert!(s.contains("grep_screen"));
+        assert!(s.contains("read_screen"));
         assert!(s.contains("[frame_id:"));
         assert!(s.contains("[segment_id:"));
         assert!(!s.contains("ocr_text_full"));
+        // 7→4 collapse: legacy tool names must not leak back into the prompt.
+        assert!(!s.contains("search_ocr"));
+        assert!(!s.contains("list_segments"));
+        assert!(!s.contains("read_segment"));
+        assert!(!s.contains("get_screenshot"));
+        assert!(!s.contains("get_neighbors"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! HTTP client for the 5 screen-memory tools.
+//! HTTP client for the 4 recall agent tools.
 //!
 //! Reads token from `<data_dir>/cozmio/api_token` and endpoint from
 //! `<data_dir>/cozmio/api_endpoint`. All non-whitelisted tool names are
@@ -8,13 +8,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const ALLOWED_TOOLS: &[&str] = &[
-    "search_ocr",
-    "list_segments",
-    "read_segment",
-    "get_screenshot",
-    "get_neighbors",
-    "read_memory", // Curator read-only API shared with Recall
-    "grep_memory", // Curator read-only API shared with Recall
+    // Screen memory (collapsed from 5 tools 2026-05-25)
+    "grep_screen",
+    "read_screen",
+    // Long-term memory (Curator read-only API shared with Recall)
+    "grep_memory",
+    "read_memory",
 ];
 
 #[derive(Debug)]
@@ -70,7 +69,9 @@ impl RecallToolClient {
     }
 
     /// Execute a tool call. Whitelist-checked. Retries 5xx/network errors up to 2 times.
-    /// Returns ToolResponse with ok flag, body, optional image_bytes (only get_screenshot).
+    /// Returns ToolResponse with ok flag and JSON body. (read_screen with
+    /// `with_image=true` carries the image as `image_base64` inside the JSON
+    /// body — there is no separate bytes path any more.)
     pub async fn call(&mut self, tool_name: &str, args: &serde_json::Value) -> ToolResponse {
         if !ALLOWED_TOOLS.contains(&tool_name) {
             return ToolResponse {
@@ -90,7 +91,7 @@ impl RecallToolClient {
             format!("{}/tools/{}?{}", self.base_url, tool_name, qs)
         };
 
-        let max_retries: u32 = if tool_name == "get_screenshot" { 0 } else { 2 };
+        let max_retries: u32 = 2;
         let mut retry_count: u32 = 0;
         let mut token_reread_attempted = false;
         let t0 = Instant::now();
@@ -116,19 +117,6 @@ impl RecallToolClient {
                             self.token = t.trim().to_string();
                         }
                         continue;
-                    }
-
-                    if tool_name == "get_screenshot" && status.is_success() {
-                        let bytes = resp.bytes().await.unwrap_or_default().to_vec();
-                        let frame_id = args.get("frame_id").cloned().unwrap_or_default();
-                        return ToolResponse {
-                            ok: true,
-                            body: serde_json::json!({"frame_id": frame_id}),
-                            image_bytes: Some(bytes),
-                            duration_ms,
-                            retry_count,
-                            error: None,
-                        };
                     }
 
                     let status_code = status.as_u16();
@@ -361,6 +349,43 @@ mod tests {
         }
     }
 
+    /// RP-2 (2026-05-25 plan §3.4): the 5 collapsed legacy tool names
+    /// must be hard-rejected by the whitelist with `ok=false` and
+    /// `error="tool_not_in_whitelist"`. No HTTP request fires for them
+    /// (duration_ms stays 0). Guards against a future revert that
+    /// silently re-adds them.
+    #[tokio::test]
+    async fn tool_client_rejects_old_tools() {
+        let legacy = [
+            "search_ocr",
+            "list_segments",
+            "read_segment",
+            "get_screenshot",
+            "get_neighbors",
+        ];
+        for name in legacy.iter() {
+            let mut c = RecallToolClient::with_base_url(
+                "http://127.0.0.1:1".to_string(),
+                "tok".to_string(),
+                std::env::temp_dir(),
+            );
+            let resp = c.call(name, &serde_json::json!({})).await;
+            assert!(!resp.ok, "legacy tool {} must be rejected", name);
+            assert_eq!(
+                resp.duration_ms, 0,
+                "legacy tool {} must not even open an HTTP connection",
+                name
+            );
+            let err = resp.error.as_deref().unwrap_or("");
+            assert!(
+                err.contains("tool_not_in_whitelist"),
+                "legacy tool {} must report tool_not_in_whitelist, got: {:?}",
+                name,
+                resp.error
+            );
+        }
+    }
+
     #[test]
     fn build_query_string_orders_keys_and_encodes() {
         let args = serde_json::json!({"query": "7B 量化", "limit": 10});
@@ -445,12 +470,12 @@ mod tests {
     /// validation errors. Client must surface http_400 + error + detail
     /// instead of the historic opaque "parse_failed".
     #[tokio::test]
-    async fn list_segments_non_2xx_surfaces_status_and_server_error() {
+    async fn read_screen_non_2xx_surfaces_status_and_server_error() {
         let hits = Arc::new(AtomicU32::new(0));
         let hits_for_route = hits.clone();
 
         let app = Router::new().route(
-            "/tools/list_segments",
+            "/tools/read_screen",
             ax_get(move || {
                 let hits = hits_for_route.clone();
                 async move {
@@ -458,8 +483,8 @@ mod tests {
                     (
                         AxStatus::BAD_REQUEST,
                         AxJson(json!({
-                            "error": "bad_range",
-                            "detail": "to_ts must be > from_ts"
+                            "error": "exactly_one_required",
+                            "detail": "exactly one of frame_id or segment_id is required"
                         })),
                     )
                 }
@@ -473,12 +498,7 @@ mod tests {
             std::env::temp_dir(),
         );
 
-        let resp = client
-            .call(
-                "list_segments",
-                &json!({"from_ts": 1, "to_ts": 1, "limit": 10}),
-            )
-            .await;
+        let resp = client.call("read_screen", &json!({})).await;
 
         let _ = shutdown.send(());
 
@@ -490,11 +510,11 @@ mod tests {
             "error must surface the HTTP status, got: {err}"
         );
         assert!(
-            err.contains("bad_range"),
+            err.contains("exactly_one_required"),
             "error must surface the server's error field, got: {err}"
         );
         assert!(
-            err.contains("to_ts must be > from_ts"),
+            err.contains("exactly one of frame_id or segment_id is required"),
             "error must surface the server's detail field, got: {err}"
         );
         assert!(
@@ -503,27 +523,20 @@ mod tests {
         );
     }
 
-    /// Mock returns 200 + the exact JSON shape the real list_segments handler
-    /// produces. Client must mark ok=true and pass through the body fields.
+    /// Mock returns 200 + the exact JSON shape the real read_screen handler
+    /// produces (frame mode). Client must mark ok=true and pass through.
     #[tokio::test]
-    async fn list_segments_2xx_parses_real_response_shape() {
+    async fn read_screen_2xx_parses_real_response_shape() {
         let app = Router::new().route(
-            "/tools/list_segments",
+            "/tools/read_screen",
             ax_get(|| async {
                 AxJson(json!({
-                    "segments": [
-                        {
-                            "segment_id": "seg-1",
-                            "started_at_ms": 1_700_000_000_000_i64,
-                            "ended_at_ms": 1_700_000_010_000_i64,
-                            "duration_ms": 10_000_i64,
-                            "main_process_name": "code.exe",
-                            "window_titles": ["VS Code"],
-                            "frame_count": 7,
-                            "thumbnail_frame_id": null
-                        }
-                    ],
-                    "count": 1
+                    "frame_id": "01HXMOCK01",
+                    "ts_ms": 1_700_000_000_000_i64,
+                    "process": "code.exe",
+                    "window_title": "reactor.rs - VS Code",
+                    "ocr_full_text": "alpha\nbeta",
+                    "image_base64": null,
                 }))
             }),
         );
@@ -536,30 +549,25 @@ mod tests {
         );
 
         let resp = client
-            .call(
-                "list_segments",
-                &json!({"from_ts": 1, "to_ts": 2, "limit": 10}),
-            )
+            .call("read_screen", &json!({"frame_id": "01HXMOCK01"}))
             .await;
 
         let _ = shutdown.send(());
 
         assert!(resp.ok, "2xx must mark ok=true, error={:?}", resp.error);
         assert!(resp.error.is_none());
-        assert_eq!(resp.body["count"], 1, "count field must round-trip");
-        assert_eq!(
-            resp.body["segments"][0]["segment_id"], "seg-1",
-            "segments array must round-trip"
-        );
+        assert_eq!(resp.body["frame_id"], "01HXMOCK01");
+        assert_eq!(resp.body["process"], "code.exe");
+        assert_eq!(resp.body["ocr_full_text"], "alpha\nbeta");
     }
 
     /// Mock returns 200 with a non-JSON body (e.g. an HTML page from a
     /// misconfigured local proxy). Client must report parse_failed AND
     /// include the body excerpt so the divergence is debuggable.
     #[tokio::test]
-    async fn list_segments_2xx_with_non_json_body_reports_parse_failed_with_excerpt() {
+    async fn read_screen_2xx_with_non_json_body_reports_parse_failed_with_excerpt() {
         let app = Router::new().route(
-            "/tools/list_segments",
+            "/tools/read_screen",
             ax_get(|| async {
                 (
                     AxStatus::OK,
@@ -577,10 +585,7 @@ mod tests {
         );
 
         let resp = client
-            .call(
-                "list_segments",
-                &json!({"from_ts": 1, "to_ts": 2, "limit": 10}),
-            )
+            .call("read_screen", &json!({"frame_id": "01HX"}))
             .await;
 
         let _ = shutdown.send(());

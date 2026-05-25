@@ -1087,21 +1087,27 @@ impl ChatProvider for OpenAICompatibleProvider {
     }
 }
 
-/// Static JSON specs for the 5 recall tools, passed in every /api/chat call.
+/// Static JSON specs for the 4 recall tools, passed in every /api/chat call.
+///
+/// Tool surface collapsed 7→4 on 2026-05-25 (see
+/// `docs/superpowers/plans/2026-05-25-tools-grep-read-collapse-plan.md`):
+///   - screen: `grep_screen` + `read_screen` replace search_ocr / list_segments
+///     / read_segment / get_screenshot / get_neighbors
+///   - memory: `grep_memory` + `read_memory` are unchanged
 pub fn recall_tool_specs() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "search_ocr",
-                "description": "全文搜索屏幕历史中出现过的文字。返回命中帧（含 frame_id/timestamp/matched_text）。注意：from_ts 和 to_ts 使用毫秒时间戳。",
+                "name": "grep_screen",
+                "description": "在屏幕历史里搜关键词，返回命中的位置（segment_id/frame_id/ts/进程/窗口/预览行）。只返回地址不返回完整内容。",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "query": {"type": "string"},
-                        "from_ts": {"type": "integer"},
-                        "to_ts": {"type": "integer"},
-                        "limit": {"type": "integer"}
+                        "from_ts": {"type": "integer", "description": "毫秒"},
+                        "to_ts": {"type": "integer", "description": "毫秒"},
+                        "limit": {"type": "integer", "description": "默认20，最大100"}
                     },
                     "required": ["query"]
                 }
@@ -1110,70 +1116,15 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "list_segments",
-                "description": "列出某时段内的屏幕活动段。必须传 from_ts 和 to_ts（毫秒）。时间窗口不超过 7 天。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "from_ts": {"type": "integer"},
-                        "to_ts": {"type": "integer"},
-                        "limit": {"type": "integer"}
-                    },
-                    "required": ["from_ts", "to_ts"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "read_segment",
-                "description": "读取某活动段的全部内容，返回字段 ocr_text 与 window_events。字段名是 ocr_text，不要使用旧的带后缀名。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"segment_id": {"type": "string"}},
-                    "required": ["segment_id"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "get_screenshot",
-                "description": "取某帧的截图图像（PNG 或 JPEG）。图像数据会作为下一条消息的图片内容传给你。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"frame_id": {"type": "string"}},
-                    "required": ["frame_id"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "get_neighbors",
-                "description": "取某帧前后的帧元数据。返回 before[] 和 after[] 两个数组（不含截图本体）。",
+                "name": "read_screen",
+                "description": "按地址取屏幕历史的全部内容。传 frame_id 拿一帧的全部 OCR + 窗口；传 segment_id 拿一段所有帧的 OCR。frame_id / segment_id 二选一。",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "frame_id": {"type": "string"},
-                        "before": {"type": "integer"},
-                        "after": {"type": "integer"}
-                    },
-                    "required": ["frame_id"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "read_memory",
-                "description": "读取一份长期记忆 md 文件的全文。path 必须以 6 类目录之一开头：decisions/lessons/preferences/procedures/facts/open_questions。例：decisions/2026-05-21-screen-memory.md",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"}
-                    },
-                    "required": ["path"]
+                        "segment_id": {"type": "string"},
+                        "with_image": {"type": "boolean", "description": "仅 frame_id 模式：是否一并返回截图"}
+                    }
                 }
             }
         }),
@@ -1181,7 +1132,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "grep_memory",
-                "description": "搜索长期记忆库。query 为关键词或短语（大小写不敏感）；type_filter 可选限定在 decisions|lessons|preferences|procedures|facts|open_questions 之一。返回命中文件路径、匹配行、状态、修改时间。",
+                "description": "在长期记忆库里搜关键词。type_filter 可限定 decisions/lessons/preferences/procedures/facts/open_questions 之一。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1193,6 +1144,20 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
                 }
             }
         }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "read_memory",
+                "description": "按路径取一份长期记忆 md 文件全文。path 必须以 6 类目录之一开头：decisions/lessons/preferences/procedures/facts/open_questions。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"}
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
     ]
 }
 
@@ -1201,54 +1166,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_expected_names() {
+    fn recall_tool_specs_returns_4_tools() {
         let specs = recall_tool_specs();
-        assert_eq!(specs.len(), 7);
+        assert_eq!(specs.len(), 4, "tool surface must be 4 after 7→4 collapse");
         let names: Vec<&str> = specs
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(
             names,
-            vec![
-                "search_ocr",
-                "list_segments",
-                "read_segment",
-                "get_screenshot",
-                "get_neighbors",
-                "read_memory",
-                "grep_memory",
-            ]
+            vec!["grep_screen", "read_screen", "grep_memory", "read_memory"]
         );
     }
 
     #[test]
-    fn read_segment_spec_uses_ocr_text_not_ocr_text_full() {
+    fn grep_screen_spec_takes_query_and_optional_time_window() {
         let specs = recall_tool_specs();
-        let read_seg = &specs[2];
-        let desc = read_seg["function"]["description"].as_str().unwrap();
-        assert!(desc.contains("ocr_text"), "must mention ocr_text");
-        assert!(
-            !desc.contains("ocr_text_full"),
-            "must NOT use legacy field name ocr_text_full"
-        );
+        let g = &specs[0];
+        assert_eq!(g["function"]["name"], "grep_screen");
+        let params = &g["function"]["parameters"]["properties"];
+        assert!(params.get("query").is_some());
+        assert!(params.get("from_ts").is_some());
+        assert!(params.get("to_ts").is_some());
+        assert!(params.get("limit").is_some());
+        let required = g["function"]["parameters"]["required"]
+            .as_array()
+            .unwrap();
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0], "query");
     }
 
     #[test]
-    fn get_neighbors_spec_says_before_and_after_arrays() {
+    fn read_screen_spec_accepts_frame_id_xor_segment_id() {
         let specs = recall_tool_specs();
-        let neighbors = &specs[4];
-        let desc = neighbors["function"]["description"].as_str().unwrap();
-        assert!(desc.contains("before"));
-        assert!(desc.contains("after"));
-    }
-
-    #[test]
-    fn list_segments_spec_mentions_7_day_constraint() {
-        let specs = recall_tool_specs();
-        let ls = &specs[1];
-        let desc = ls["function"]["description"].as_str().unwrap();
-        assert!(desc.contains("7"));
+        let r = &specs[1];
+        assert_eq!(r["function"]["name"], "read_screen");
+        let params = &r["function"]["parameters"]["properties"];
+        assert!(params.get("frame_id").is_some());
+        assert!(params.get("segment_id").is_some());
+        assert!(params.get("with_image").is_some());
+        // Neither frame_id nor segment_id is `required` — XOR enforcement is
+        // server-side. Locking this here so a future revert can't slip a
+        // `required: ["frame_id"]` past us.
+        let required = r["function"]["parameters"]
+            .get("required")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        assert_eq!(required, 0);
     }
 
     #[test]

@@ -56,24 +56,9 @@ impl QueryApiServer {
             .route("/timeline", get(handlers::list_timeline))
             .route("/timeline/cursor", get(handlers::cursor))
             .route("/timeline/visual/:id", get(handlers::visual))
-            // Layer 2 tool routes
-            .route("/tools/search_ocr", get(sm_handlers::search_ocr_handler))
-            .route(
-                "/tools/list_segments",
-                get(sm_handlers::list_segments_handler),
-            )
-            .route(
-                "/tools/read_segment",
-                get(sm_handlers::read_segment_handler),
-            )
-            .route(
-                "/tools/get_screenshot",
-                get(sm_handlers::get_screenshot_handler),
-            )
-            .route(
-                "/tools/get_neighbors",
-                get(sm_handlers::get_neighbors_handler),
-            )
+            // Layer 2 tool routes (4-tool collapse 2026-05-25)
+            .route("/tools/grep_screen", get(sm_handlers::grep_screen_handler))
+            .route("/tools/read_screen", get(sm_handlers::read_screen_handler))
             // Curator read-only tools (shared with Recall agent)
             .route(
                 "/tools/read_memory",
