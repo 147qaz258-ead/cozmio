@@ -1,61 +1,48 @@
 {
-  "eval_name": "real_runtime_test_system_and_chat_observability_2026-05-25",
-  "generated_at": "2026-05-25T14:00:00+08:00",
+  "eval_name": "single_gpu_resource_arbitration_2026-05-25",
+  "generated_at": "2026-05-25T22:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-W chat log + 600s timeout + RP-X warmup + RP-Y env-gated integration tests + verification/real_runtime_chat_e2e/ + RP-Z health_check_chat command + verification/health_check.ps1",
-  "summary": "Four observability + test-system bugs blocking chat link diagnostics were fixed. RP-W + RP-Y in parallel by subagents; RP-X serial after RP-W; RP-Z fallback hand-implementation after subagent cancellations (small change set: 1 fn + 1 invoke_handler entry + 1 ps1). Static verification complete (cargo check default + legacy_popup_loop + cargo test --no-run + 3 ps1 scans). Real-runtime e2e harness is present but not invoked in this verification (requires ollama + manual run). Runtime observation pending user restart to confirm: warmup log appears at startup, first chat does not pay 240s reload, all chat failures now produce log lines in cozmio.log.",
+  "scope": "RP-1 OCR cpu-only by default + ocr_gpu feature flag; RP-2 num_ctx 16384 -> 8192; RP-3 resource_probe.rs startup + post_warmup VRAM logging",
+  "summary": "Three-RP fix for single 6 GiB GPU resource contention on user's RTX 3060. Root cause confirmed via cozmio.log + nvidia-smi: 5954/6144 MiB used (only 41 MiB free), with paddle_ocr_daemon holding ~900 MB and ollama qwen3-vl:4b model+KV cache(num_ctx=16384) holding ~5 GB combined, triggering CUDA UVM swap during chat (281s with 0 tokens observed at 19:46-19:50). RP-1 cfg-gates GPU OCR behind --features ocr_gpu (default OFF) so the GPU is exclusively ollama's; RP-2 reduces KV cache by ~500 MB; RP-3 adds nvidia-smi observability so future regressions surface in cozmio.log without user intervention. Static verification PASS on default + --features ocr_gpu + cargo test --no-run. Runtime validation (1500+ MiB free + first chat token <30s + full answer <90s) pending user restart.",
   "files_touched": [
+    "cozmio/src-tauri/Cargo.toml",
+    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
     "cozmio/src-tauri/src/recall_agent/provider.rs",
     "cozmio/src-tauri/src/recall_agent/reactor.rs",
-    "cozmio/src-tauri/src/recall_agent/commands.rs",
     "cozmio/src-tauri/src/recall_agent/session.rs",
+    "cozmio/src-tauri/src/components/Chat.js",
     "cozmio/src-tauri/src/main.rs",
-    "cozmio/src-tauri/src/commands/state_commands.rs",
-    "verification/real_runtime_chat_e2e/run.ps1",
-    "verification/real_runtime_chat_e2e/README.md",
+    "cozmio/src-tauri/src/lib.rs",
+    "cozmio/src-tauri/src/resource_probe.rs",
     "verification/health_check.ps1",
+    "verification/real_runtime_chat_e2e/run.ps1",
+    "docs/superpowers/plans/2026-05-25-single-gpu-resource-arbitration-plan.md",
     "verification/last_result.json",
     "claude-progress.txt",
     "feature_list.json"
   ],
   "rp_summary": {
-    "rp_w_chat_observability_and_timeout": "PASS — provider.rs got 6 log points (request entry/HTTP send fail/HTTP status fail/JSON parse fail/success/timing); reactor.rs chat error branch logs at error level; commands.rs::recall_send_message logs at info level on entry/success/failure; session.rs RecallSession provider timeout 240->600s with detailed comment explaining the 13:12-13:16 user incident. 2 unit tests pin error format (chat_emits_log_on_transport_failure) and timeout constant (provider_timeout_is_six_hundred_seconds).",
-    "rp_x_ollama_warmup": "PASS — session.rs::warmup_ollama module-level pub async fn with health_check pre-flight + fire-and-forget chat. main.rs setup spawns warmup task after memory_curator. Does NOT create RecallSession or write trace JSONL — pokes provider directly. 1 unit test (warmup_returns_quickly_when_ollama_unreachable) asserts < 15s when ollama is down.",
-    "rp_y_real_runtime_integration_tests": "PASS — 4 #[ignore] tests converted to env-gated (COZMIO_TEST_REAL_OLLAMA=1): provider::integration_health_check_against_real_ollama, provider::integration_chat_returns_nonempty_response, provider::integration_chat_with_tools_returns_tool_call_or_text, reactor::integration_react_loop_with_real_ollama_and_mock_tools. verification/real_runtime_chat_e2e/run.ps1 + README.md provide 1-2 minute end-to-end check that no longer requires user feedback loop.",
-    "rp_z_health_check_command": "PASS — state_commands.rs gained #[tauri::command] async fn health_check_chat with 10s timeout (single HTTP round-trip, no ReAct/tools/trace). Registered in main.rs invoke_handler + use block. verification/health_check.ps1 reads cozmio.log to detect [health_check_chat] ok/starting markers; exit code 0/1/2 conveys status. RP-Z was hand-implemented by main agent after sub-agent invocations were cancelled (small change set, no risk).",
-    "rp_v_verification": "PASS — cargo check default + cargo check --features legacy_popup_loop + cargo test --lib --no-run all PASS. 3 ps1 scans (scan_curator_trace_writer_isolation / scan_legacy_triggers / scan_memory_evidence_refs) all PASS. Three subject-area commits prepared (RP-W+X observability; RP-Y env-gated tests + e2e harness; RP-Z health_check + flywheel)."
+    "rp_streaming_chat": "PASS - provider.rs chat() now stream=true with 60s per-chunk heartbeat (HEARTBEAT_TIMEOUT) replacing wall-clock timeout. New chat_with_chunks(messages, tools, sink) for real-time UI updates; legacy chat() shim with NoopChatChunkSink keeps ABI. reactor.rs RecallStreamSink emits model_chunk progress events with chunk_kind={thinking,content}. Chat.js model_chunk branch now reads data.delta + data.chunk_kind. PS5.1 fixes for verification ps1 scripts.",
+    "rp_1_ocr_cpu_default": "PASS - Cargo.toml [features] ocr_gpu = []; ocr_runner.rs cfg-gates every OcrBackendConfig::gpu() behind #[cfg(feature='ocr_gpu')]. Default builds select paddle_cpu_safe device=cpu. Verified live in cozmio.log 21:33:10: '[OcrRunner] OCR backend mode: device=cpu (single-GPU policy: enable --features ocr_gpu only on >=8 GiB VRAM hardware)'. Frees ~900 MB VRAM for ollama.",
+    "rp_2_num_ctx_8192": "PASS - provider.rs OllamaChatOptions.num_ctx 16384 -> 8192 in chat_with_chunks request body, doc comment updated to explain 6 GB sweet-spot reasoning, ollama_chat_request_includes_num_ctx test asserts 8192. Frees ~500 MB KV cache VRAM. Real prompt estimate: system.md ~1500 + 7 tool specs ~800 + multi-turn history ~3000 = ~5300 tokens; leaves 2900 tokens headroom for answer.",
+    "rp_3_resource_probe": "PASS - resource_probe.rs new module with log_gpu_snapshot(label) running nvidia-smi twice (memory.used/free/total/util.gpu + per-process). 5s subprocess timeout, 'n/a' fallback when nvidia-smi absent, never panics. Wired in main.rs setup as 'startup' after warmup spawn, in session.rs::warmup_ollama success branch as 'post_warmup' and failure branch as 'post_warmup_failed'. lib.rs pub mod resource_probe; main.rs mod resource_probe; (dual lib+bin pattern requires both)."
   },
   "verification_commands": [
     {
       "command": "cargo check -p cozmio --bin cozmio",
       "status": "pass",
-      "summary": "Finished dev profile in 9.05s; 382 warnings (all pre-existing dead_code), 0 errors."
+      "summary": "Finished dev profile in 32.93s. 395 warnings, all pre-existing dead_code, 0 errors."
     },
     {
-      "command": "cargo check -p cozmio --bin cozmio --features legacy_popup_loop",
+      "command": "cargo check -p cozmio --bin cozmio --features ocr_gpu",
       "status": "pass",
-      "summary": "Finished dev profile in 13.98s; 267 warnings, 0 errors."
+      "summary": "Finished dev profile in 36.09s. ocr_gpu candidates compile under feature flag; restoring GPU OCR is one rebuild away for users with >=8 GiB cards."
     },
     {
       "command": "cargo test -p cozmio --lib --no-run",
       "status": "pass",
-      "summary": "Lib unittests compile (Windows pre-existing STATUS_ENTRYPOINT_NOT_FOUND prevents execution but compilation is the contract per RP-V)."
-    },
-    {
-      "command": "verification/scan_curator_trace_writer_isolation.ps1",
-      "status": "pass",
-      "summary": "13 curator rs files scanned, no TraceWriter import."
-    },
-    {
-      "command": "verification/scan_legacy_triggers.ps1",
-      "status": "pass",
-      "summary": "140 rs files scanned, no legacy trigger calls and no leftover Tauri commands."
-    },
-    {
-      "command": "verification/scan_memory_evidence_refs.ps1",
-      "status": "pass_vacuous",
-      "summary": "no md files in user memory dir; will turn meaningful once Curator flywheel produces real md files (already happened once in 2026-05-25 02:29:00)."
+      "summary": "Finished test profile in 4m 17s. lib unittests compile (Windows pre-existing STATUS_ENTRYPOINT_NOT_FOUND prevents execution but compilation is the contract). resource_probe tests included: log_gpu_snapshot_never_panics, run_nvidia_smi_returns_none_on_invalid_args."
     }
   ],
-  "next_session_handoff": "User restarts desktop. Watch for: (a) cozmio.log shows '[recall_agent::warmup] starting ollama warmup' immediately after the [memory_curator] line, then 'warmup ok in Ns'; (b) first user chat message arrives without 4-min wait; (c) any chat failure produces '[recall_agent::provider] chat HTTP send failed after Ns' or similar log line — no more silent 4-minute timeouts where cozmio.log is empty; (d) optionally run verification/real_runtime_chat_e2e/run.ps1 manually (ollama must be running + COZMIO_TEST_REAL_OLLAMA=1 will be set by the script) — 1-2 min round-trip test of all 4 integration tests, exit code conveys pass/fail. (e) When dev wants chat-link sanity check without user interaction: trigger health_check_chat from dev console / future settings button, then run verification/health_check.ps1 to read the result from cozmio.log."
+  "next_session_handoff": "User restarts desktop with the three new commits. Watch cozmio.log for: (a) '[OcrRunner] OCR backend mode: device=cpu' immediately after capture starts; (b) '[resource_probe] startup gpu: USED,FREE,TOTAL MiB' showing FREE >= 1500 MiB BEFORE warmup; (c) '[resource_probe] startup gpu_procs: ...' should show ollama only, NOT paddle_ocr_daemon; (d) '[recall_agent::warmup] ollama warmup ok: elapsed=Ns' with N <= 60 (was 150-281s pre-fix); (e) '[resource_probe] post_warmup gpu: ...' showing FREE >= 1000 MiB; (f) user sends a chat message - first model_chunk progress event should fire <30s after recall_send_message log line, full answer <90s. nvidia-smi --query-compute-apps should now list only ollama.exe (paddle.python.exe absent). If FREE drops below 500 MiB after warmup, check whether num_ctx really took effect (KV cache rebuild on first chat may briefly spike). The cloud provider switch edits in session.rs / config.rs / Settings.js / state_commands.rs / Chat.js are authored separately by the user and not part of this commit series."
 }

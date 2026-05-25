@@ -15,6 +15,19 @@
   },
   "features": [
     {
+      "id": "SINGLE-GPU-RESOURCE-ARBITRATION-2026-05-25",
+      "title": "单卡 6 GiB GPU 资源仲裁 (OCR cpu-only + num_ctx 8192 + resource_probe)",
+      "type": "performance + traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-25",
+        "summary": "RP-1: Cargo.toml feature ocr_gpu (default OFF) cfg-gates every OcrBackendConfig::gpu() candidate. ocr_runner.rs default selects paddle_cpu_safe device=cpu (verified live cozmio.log 21:33:10). 释放 ~900 MB GPU。 RP-2: provider.rs OllamaChatOptions.num_ctx 16384→8192 (含注释 + 测试 + log 字面量同步)。释放 ~500 MB KV cache。 RP-3: 新模块 resource_probe.rs 包 nvidia-smi 子进程 (5s timeout + n/a fallback + 永不 panic)，main.rs setup 调 'startup'，session.rs::warmup_ollama 成功/失败两条路径调 'post_warmup'/'post_warmup_failed'。lib.rs + main.rs 都 mod 因为 dual lib+bin pattern。Runtime 验证待用户重启实测：cozmio.log [resource_probe] FREE ≥ 1500 MiB / warmup ≤ 60s / 首 chat token ≤ 30s。"
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-single-gpu-resource-arbitration-plan.md。三 commit：55b8e23c streaming chat + reactor sink + Chat.js model_chunk delta wiring（前置条件，让 thinking token 真能流到 UI）；77ec070e ocr cpu-only feature flag；ff09f058 resource_probe + plan。根因测量：nvidia-smi 5954/6144 MiB used (41 MiB free)，ollama 4.7GB weights + 1GB KV cache (16384) + paddle 0.9GB + WebView 0.3GB = 6.9GB > 6GB 触发 CUDA UVM swap。释放总量 ~1.4 GB 自由显存。语义边界：probe 只 log 数字不 log 判断，feature flag 不做运行时探测。云端 provider 切换是用户独立改动，不在本系列 commit 内。"
+    },
+    {
       "id": "REAL-RUNTIME-TEST-SYSTEM-AND-CHAT-OBSERVABILITY-2026-05-25",
       "title": "真打 ollama 测试体系 + Chat 链路可观测性 + ollama 预热",
       "type": "model_output_validated + traditional_software",
