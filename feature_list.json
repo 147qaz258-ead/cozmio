@@ -15,6 +15,19 @@
   },
   "features": [
     {
+      "id": "TOOLS-GREP-READ-COLLAPSE-2026-05-25",
+      "title": "工具收口 7→4 (grep_screen + read_screen 替代 5 个碎工具)",
+      "type": "api_surface_refactor",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-25",
+        "summary": "RP-1: HTTP 后端 5 handler→2 (grep_screen_handler + read_screen_handler)，reader.rs 新增 grep_screen/read_frame_full/read_segment_full。RP-2: tool_client ALLOWED_TOOLS 7→4，provider recall_tool_specs() 7→4，system.md 工具说明重写。RP-3: Chat.js NO-OP (动态 tool_name)。RP-4: flywheel 同步。静态验证全 PASS，runtime 待用户重启实测。"
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-tools-grep-read-collapse-plan.md。根因：模型收到 35 个孤立 OCR hit（无 process/window_title）后理性沉默（completion_tokens=0）。修复：grep_screen 返回地址+预览行（含 process/window_title），read_screen 返回全文。旧工具 search_ocr/list_segments/read_segment/get_screenshot/get_neighbors 全删，0 反向兼容期。Curator 不受影响。"
+    },
+    {
       "id": "SINGLE-GPU-RESOURCE-ARBITRATION-2026-05-25",
       "title": "单卡 6 GiB GPU 资源仲裁 (OCR cpu-only + num_ctx 8192 + resource_probe)",
       "type": "performance + traditional_software",

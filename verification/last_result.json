@@ -1,48 +1,41 @@
 {
-  "eval_name": "single_gpu_resource_arbitration_2026-05-25",
-  "generated_at": "2026-05-25T22:00:00+08:00",
+  "eval_name": "tools_grep_read_collapse_2026-05-25",
+  "generated_at": "2026-05-25T23:50:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1 OCR cpu-only by default + ocr_gpu feature flag; RP-2 num_ctx 16384 -> 8192; RP-3 resource_probe.rs startup + post_warmup VRAM logging",
-  "summary": "Three-RP fix for single 6 GiB GPU resource contention on user's RTX 3060. Root cause confirmed via cozmio.log + nvidia-smi: 5954/6144 MiB used (only 41 MiB free), with paddle_ocr_daemon holding ~900 MB and ollama qwen3-vl:4b model+KV cache(num_ctx=16384) holding ~5 GB combined, triggering CUDA UVM swap during chat (281s with 0 tokens observed at 19:46-19:50). RP-1 cfg-gates GPU OCR behind --features ocr_gpu (default OFF) so the GPU is exclusively ollama's; RP-2 reduces KV cache by ~500 MB; RP-3 adds nvidia-smi observability so future regressions surface in cozmio.log without user intervention. Static verification PASS on default + --features ocr_gpu + cargo test --no-run. Runtime validation (1500+ MiB free + first chat token <30s + full answer <90s) pending user restart.",
+  "scope": "RP-1 HTTP backend grep_screen + read_screen; RP-2 tool_client + tool_specs + system prompt 7→4; RP-3 Chat.js NO-OP (dynamic tool_name); RP-4 flywheel + commit",
+  "summary": "Tool surface collapse from 7 to 4 tools. Screen tools: grep_screen (address-only FTS5 search returning segment_id/frame_id/ts/process/window_title/preview) + read_screen (full OCR by frame_id or segment_id, optional image). Memory tools: grep_memory + read_memory unchanged. Old 5 screen tools (search_ocr/list_segments/read_segment/get_screenshot/get_neighbors) fully removed from HTTP routes, tool_client whitelist, provider specs, and system prompt. Root cause: model rational silence when given 35 isolated OCR hits without process/window context.",
   "files_touched": [
-    "cozmio/src-tauri/Cargo.toml",
-    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
+    "cozmio/src-tauri/src/screen_memory/http_api/handlers.rs",
+    "cozmio/src-tauri/src/screen_memory/storage/reader.rs",
+    "cozmio/src-tauri/src/screen_memory/types.rs",
+    "cozmio/src-tauri/src/agent_query_api/server.rs",
+    "cozmio/src-tauri/src/recall_agent/tool_client.rs",
     "cozmio/src-tauri/src/recall_agent/provider.rs",
-    "cozmio/src-tauri/src/recall_agent/reactor.rs",
     "cozmio/src-tauri/src/recall_agent/session.rs",
-    "cozmio/src-tauri/src/components/Chat.js",
-    "cozmio/src-tauri/src/main.rs",
-    "cozmio/src-tauri/src/lib.rs",
-    "cozmio/src-tauri/src/resource_probe.rs",
-    "verification/health_check.ps1",
-    "verification/real_runtime_chat_e2e/run.ps1",
-    "docs/superpowers/plans/2026-05-25-single-gpu-resource-arbitration-plan.md",
-    "verification/last_result.json",
-    "claude-progress.txt",
-    "feature_list.json"
+    "cozmio/src-tauri/src/recall_agent/prompts/system.md"
   ],
   "rp_summary": {
-    "rp_streaming_chat": "PASS - provider.rs chat() now stream=true with 60s per-chunk heartbeat (HEARTBEAT_TIMEOUT) replacing wall-clock timeout. New chat_with_chunks(messages, tools, sink) for real-time UI updates; legacy chat() shim with NoopChatChunkSink keeps ABI. reactor.rs RecallStreamSink emits model_chunk progress events with chunk_kind={thinking,content}. Chat.js model_chunk branch now reads data.delta + data.chunk_kind. PS5.1 fixes for verification ps1 scripts.",
-    "rp_1_ocr_cpu_default": "PASS - Cargo.toml [features] ocr_gpu = []; ocr_runner.rs cfg-gates every OcrBackendConfig::gpu() behind #[cfg(feature='ocr_gpu')]. Default builds select paddle_cpu_safe device=cpu. Verified live in cozmio.log 21:33:10: '[OcrRunner] OCR backend mode: device=cpu (single-GPU policy: enable --features ocr_gpu only on >=8 GiB VRAM hardware)'. Frees ~900 MB VRAM for ollama.",
-    "rp_2_num_ctx_8192": "PASS - provider.rs OllamaChatOptions.num_ctx 16384 -> 8192 in chat_with_chunks request body, doc comment updated to explain 6 GB sweet-spot reasoning, ollama_chat_request_includes_num_ctx test asserts 8192. Frees ~500 MB KV cache VRAM. Real prompt estimate: system.md ~1500 + 7 tool specs ~800 + multi-turn history ~3000 = ~5300 tokens; leaves 2900 tokens headroom for answer.",
-    "rp_3_resource_probe": "PASS - resource_probe.rs new module with log_gpu_snapshot(label) running nvidia-smi twice (memory.used/free/total/util.gpu + per-process). 5s subprocess timeout, 'n/a' fallback when nvidia-smi absent, never panics. Wired in main.rs setup as 'startup' after warmup spawn, in session.rs::warmup_ollama success branch as 'post_warmup' and failure branch as 'post_warmup_failed'. lib.rs pub mod resource_probe; main.rs mod resource_probe; (dual lib+bin pattern requires both)."
+    "rp_1_http_backend": "PASS - handlers.rs: 5 old handlers deleted (search_ocr/list_segments/read_segment/get_screenshot/get_neighbors), 2 new handlers added (grep_screen_handler/read_screen_handler). reader.rs: 3 new methods (grep_screen/read_frame_full/read_segment_full) + 4 new types (GrepMatchRow/FrameFullRow/SegmentWindowRow/SegmentFullRow). server.rs: 5 routes collapsed to 2. types.rs: forbidden field tests extended for new types.",
+    "rp_2_tool_client_specs_prompt": "PASS - tool_client.rs ALLOWED_TOOLS 7→4, old tool names hard-rejected with tool_not_in_whitelist error, get_screenshot bytes path removed (image now in JSON body via read_screen with_image=true). provider.rs recall_tool_specs() 7→4 specs matching plan §3.2/3.3 exactly. session.rs test asserts grep_screen/read_screen present, legacy names absent. system.md tool section rewritten per plan §3.5.",
+    "rp_3_chat_js": "NO-OP - Chat.js uses data.tool_name dynamically (line 315-323), no hardcoded old tool names found in any frontend component.",
+    "rp_4_flywheel": "PASS - this file + feature_list.json + claude-progress.txt updated."
   },
   "verification_commands": [
     {
       "command": "cargo check -p cozmio --bin cozmio",
       "status": "pass",
-      "summary": "Finished dev profile in 32.93s. 395 warnings, all pre-existing dead_code, 0 errors."
+      "summary": "Finished dev profile. 389 warnings (all pre-existing), 0 errors."
     },
     {
       "command": "cargo check -p cozmio --bin cozmio --features ocr_gpu",
       "status": "pass",
-      "summary": "Finished dev profile in 36.09s. ocr_gpu candidates compile under feature flag; restoring GPU OCR is one rebuild away for users with >=8 GiB cards."
+      "summary": "Finished dev profile. 388 warnings, 0 errors."
     },
     {
       "command": "cargo test -p cozmio --lib --no-run",
       "status": "pass",
-      "summary": "Finished test profile in 4m 17s. lib unittests compile (Windows pre-existing STATUS_ENTRYPOINT_NOT_FOUND prevents execution but compilation is the contract). resource_probe tests included: log_gpu_snapshot_never_panics, run_nvidia_smi_returns_none_on_invalid_args."
+      "summary": "Finished test profile. lib unittests compile. Runtime execution blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND DLL issue."
     }
   ],
-  "next_session_handoff": "User restarts desktop with the three new commits. Watch cozmio.log for: (a) '[OcrRunner] OCR backend mode: device=cpu' immediately after capture starts; (b) '[resource_probe] startup gpu: USED,FREE,TOTAL MiB' showing FREE >= 1500 MiB BEFORE warmup; (c) '[resource_probe] startup gpu_procs: ...' should show ollama only, NOT paddle_ocr_daemon; (d) '[recall_agent::warmup] ollama warmup ok: elapsed=Ns' with N <= 60 (was 150-281s pre-fix); (e) '[resource_probe] post_warmup gpu: ...' showing FREE >= 1000 MiB; (f) user sends a chat message - first model_chunk progress event should fire <30s after recall_send_message log line, full answer <90s. nvidia-smi --query-compute-apps should now list only ollama.exe (paddle.python.exe absent). If FREE drops below 500 MiB after warmup, check whether num_ctx really took effect (KV cache rebuild on first chat may briefly spike). The cloud provider switch edits in session.rs / config.rs / Settings.js / state_commands.rs / Chat.js are authored separately by the user and not part of this commit series."
+  "next_session_handoff": "User restarts desktop. Send a chat message asking '我刚才在干什么'. Watch cozmio.log for: (a) [recall_agent::provider] chat request: ... tools_len=4 (was 7); (b) ToolCall tool_name=grep_screen at least once; (c) ToolCall tool_name=read_screen at least once (if grep hit); (d) AgentResponse.text not empty (model actually answers). If model still silent, check trace JSONL for whether grep_screen returned matches with process/window_title fields populated. Three commits: c1 RP-1 handlers+reader, c2 RP-2+RP-3 tool surface, c3 RP-4 flywheel."
 }
