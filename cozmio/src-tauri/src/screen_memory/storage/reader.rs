@@ -22,6 +22,54 @@ pub struct OcrSearchHit {
     pub confidence: f64,
 }
 
+/// One match row for grep_screen — a single OCR line plus the address that
+/// localizes it (segment / frame / time / window). Returns the matched line
+/// itself as `preview`. Address-only by design: no confidence, no bbox, no
+/// summary; the caller is expected to call `read_screen` with the address
+/// to get the full surrounding OCR.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GrepMatchRow {
+    pub segment_id: String,
+    pub frame_id: String,
+    pub ts_ms: i64,
+    pub process: String,
+    pub window_title: String,
+    pub preview: String,
+}
+
+/// Full content of a single frame: window metadata + every OCR line on the
+/// frame, ordered by (y, x), joined by `\n`. No filtering, no truncation.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FrameFullRow {
+    pub frame_id: String,
+    pub ts_ms: i64,
+    pub process: String,
+    pub window_title: String,
+    pub ocr_full_text: String,
+}
+
+/// One window seen during a segment.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SegmentWindowRow {
+    pub process: String,
+    pub window_title: String,
+    pub first_ts_ms: i64,
+    pub last_ts_ms: i64,
+}
+
+/// Full content of a segment: distinct windows + every frame's full OCR text.
+/// Frames in `frames` are ordered by ts_ms ascending. Each frame's
+/// `ocr_full_text` is joined by `\n` in (y, x) order — same as `FrameFullRow`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SegmentFullRow {
+    pub segment_id: String,
+    pub from_ts_ms: i64,
+    pub to_ts_ms: i64,
+    pub frame_count: usize,
+    pub windows: Vec<SegmentWindowRow>,
+    pub frames: Vec<FrameFullRow>,
+}
+
 impl ScreenMemoryReader {
     /// Create a new reader pointing at the given database path.
     pub fn new(db_path: &Path) -> Self {
@@ -394,6 +442,280 @@ impl ScreenMemoryReader {
         }
 
         Ok(key_frames)
+    }
+
+    /// Grep across screen-memory OCR via FTS5, returning ADDRESSES only.
+    ///
+    /// Each row is a single matched OCR line plus the metadata needed to
+    /// locate it: `segment_id` / `frame_id` / `ts_ms` / `process` /
+    /// `window_title` / `preview`. The caller must follow up with
+    /// `read_frame_full` or `read_segment_full` to retrieve the full
+    /// surrounding context. We deliberately do NOT include confidence /
+    /// bbox / matched_excerpts: those are noise for the model that has to
+    /// pick which address to read next.
+    ///
+    /// SQL note: this reuses the same FTS5 index + tokenization as
+    /// `search_ocr` (no new index, no schema change). Only the projection
+    /// + JOIN to `window_events` differs. Hits with no associated window
+    /// event return empty strings for `process` / `window_title`.
+    pub fn grep_screen(
+        &self,
+        query: &str,
+        from_ts: Option<i64>,
+        to_ts: Option<i64>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<GrepMatchRow>> {
+        let conn = self.open_readonly()?;
+
+        // Build safe FTS5 query using the same scheme as search_ocr.
+        let fts_query: String = query
+            .split_whitespace()
+            .filter(|w| !w.is_empty())
+            .map(|w| format!("\"{}\"", w.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+
+        if fts_query.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let limit = limit.min(100);
+
+        let sql = format!(
+            "SELECT f.segment_id, o.frame_id, f.timestamp_ms, \
+                    COALESCE(we.process_name, '') AS process, \
+                    COALESCE(we.window_title, '') AS window_title, \
+                    o.text \
+             FROM ocr_text o \
+             JOIN frames f ON f.frame_id = o.frame_id \
+             LEFT JOIN window_events we ON we.event_id = f.window_event_id \
+             WHERE ocr_text MATCH ?1 \
+             {from_clause} {to_clause} \
+             ORDER BY f.timestamp_ms DESC \
+             LIMIT ?4",
+            from_clause = if from_ts.is_some() {
+                "AND f.timestamp_ms >= ?2"
+            } else {
+                ""
+            },
+            to_clause = if to_ts.is_some() {
+                "AND f.timestamp_ms <= ?3"
+            } else {
+                ""
+            },
+        );
+
+        let mut stmt = conn.prepare(&sql)?;
+
+        let params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![
+            Box::new(fts_query),
+            Box::new(from_ts.unwrap_or(0)),
+            Box::new(to_ts.unwrap_or(i64::MAX)),
+            Box::new(limit as i64),
+        ];
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
+
+        let rows = stmt.query_map(param_refs.as_slice(), |row| {
+            Ok(GrepMatchRow {
+                segment_id: row.get(0)?,
+                frame_id: row.get(1)?,
+                ts_ms: row.get(2)?,
+                process: row.get(3)?,
+                window_title: row.get(4)?,
+                preview: row.get(5)?,
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Return the full OCR text + window metadata for a single frame.
+    ///
+    /// All OCR rows for the frame are concatenated by `\n` in `(bbox_y1,
+    /// bbox_x1)` order (top-to-bottom, then left-to-right). No filtering
+    /// by confidence, no merging of adjacent fragments — the model gets
+    /// every line that the OCR pipeline wrote, in spatial order, and
+    /// decides what is signal.
+    pub fn read_frame_full(&self, frame_id: &str) -> rusqlite::Result<Option<FrameFullRow>> {
+        let conn = self.open_readonly()?;
+
+        // 1. Frame existence + ts + window event id.
+        let frame_row = conn.query_row(
+            "SELECT timestamp_ms, window_event_id FROM frames WHERE frame_id = ?1",
+            [frame_id],
+            |r| {
+                let ts: i64 = r.get(0)?;
+                let we: Option<String> = r.get(1)?;
+                Ok((ts, we))
+            },
+        );
+        let (ts_ms, window_event_id) = match frame_row {
+            Ok(t) => t,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+
+        // 2. Window event lookup (best-effort; missing → empty strings).
+        let (process, window_title) = match window_event_id {
+            Some(eid) => match conn.query_row(
+                "SELECT COALESCE(process_name, ''), COALESCE(window_title, '') \
+                 FROM window_events WHERE event_id = ?1",
+                [&eid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            ) {
+                Ok(p) => p,
+                Err(rusqlite::Error::QueryReturnedNoRows) => (String::new(), String::new()),
+                Err(e) => return Err(e),
+            },
+            None => (String::new(), String::new()),
+        };
+
+        // 3. OCR rows in (y, x) order, joined with \n.
+        let mut stmt = conn.prepare(
+            "SELECT text FROM ocr_text WHERE frame_id = ?1 \
+             ORDER BY bbox_y1 ASC, bbox_x1 ASC",
+        )?;
+        let ocr_rows = stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
+        let mut lines = Vec::new();
+        for row in ocr_rows {
+            lines.push(row?);
+        }
+        let ocr_full_text = lines.join("\n");
+
+        Ok(Some(FrameFullRow {
+            frame_id: frame_id.to_string(),
+            ts_ms,
+            process,
+            window_title,
+            ocr_full_text,
+        }))
+    }
+
+    /// Return every frame in a segment with full OCR text, plus the
+    /// distinct windows seen across the segment.
+    ///
+    /// Frame order: ascending `timestamp_ms`. For each frame we run the
+    /// same `(y, x)` ordered `\n` join as `read_frame_full`. No frame is
+    /// dropped or summarized.
+    pub fn read_segment_full(
+        &self,
+        segment_id: &str,
+    ) -> rusqlite::Result<Option<SegmentFullRow>> {
+        let conn = self.open_readonly()?;
+
+        // 1. Segment existence — we don't need its row, but we want to
+        //    distinguish "no segment" from "empty segment". `frames` is
+        //    the canonical population indicator since segments can
+        //    technically exist without frames during a write race.
+        //    Query the frames first; if zero rows AND no segment row, return None.
+        let segment_exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM segments WHERE segment_id = ?1",
+            [segment_id],
+            |r| r.get(0),
+        )?;
+
+        // 2. Frames in segment, ordered by ts.
+        let mut stmt = conn.prepare(
+            "SELECT frame_id, timestamp_ms, window_event_id FROM frames \
+             WHERE segment_id = ?1 ORDER BY timestamp_ms ASC",
+        )?;
+        let frame_rows: Vec<(String, i64, Option<String>)> = stmt
+            .query_map([segment_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if frame_rows.is_empty() && segment_exists == 0 {
+            return Ok(None);
+        }
+
+        // 3. Window events for this segment, with first/last ts per
+        //    (process, window_title).
+        let mut win_stmt = conn.prepare(
+            "SELECT COALESCE(we.process_name, ''), COALESCE(we.window_title, ''), \
+                    MIN(we.timestamp_ms), MAX(we.timestamp_ms) \
+             FROM window_events we \
+             JOIN frames f ON f.window_event_id = we.event_id \
+             WHERE f.segment_id = ?1 \
+             GROUP BY we.process_name, we.window_title \
+             ORDER BY MIN(we.timestamp_ms) ASC",
+        )?;
+        let windows: Vec<SegmentWindowRow> = win_stmt
+            .query_map([segment_id], |r| {
+                Ok(SegmentWindowRow {
+                    process: r.get(0)?,
+                    window_title: r.get(1)?,
+                    first_ts_ms: r.get(2)?,
+                    last_ts_ms: r.get(3)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        // 4. Per-frame OCR + window metadata. We deliberately re-issue the
+        //    OCR query per frame (rather than one big sort) so the order
+        //    matches `read_frame_full` exactly and the test for "all
+        //    frames unfiltered" can rely on consistent shape.
+        let mut frames_out = Vec::with_capacity(frame_rows.len());
+        for (frame_id, ts_ms, window_event_id) in &frame_rows {
+            let (process, window_title) = match window_event_id {
+                Some(eid) => match conn.query_row(
+                    "SELECT COALESCE(process_name, ''), COALESCE(window_title, '') \
+                     FROM window_events WHERE event_id = ?1",
+                    [eid],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                ) {
+                    Ok(p) => p,
+                    Err(rusqlite::Error::QueryReturnedNoRows) => {
+                        (String::new(), String::new())
+                    }
+                    Err(e) => return Err(e),
+                },
+                None => (String::new(), String::new()),
+            };
+
+            let mut ocr_stmt = conn.prepare(
+                "SELECT text FROM ocr_text WHERE frame_id = ?1 \
+                 ORDER BY bbox_y1 ASC, bbox_x1 ASC",
+            )?;
+            let ocr_rows = ocr_stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
+            let mut lines = Vec::new();
+            for row in ocr_rows {
+                lines.push(row?);
+            }
+            let ocr_full_text = lines.join("\n");
+
+            frames_out.push(FrameFullRow {
+                frame_id: frame_id.clone(),
+                ts_ms: *ts_ms,
+                process,
+                window_title,
+                ocr_full_text,
+            });
+        }
+
+        let from_ts_ms = frames_out.first().map(|f| f.ts_ms).unwrap_or(0);
+        let to_ts_ms = frames_out.last().map(|f| f.ts_ms).unwrap_or(0);
+        let frame_count = frames_out.len();
+
+        Ok(Some(SegmentFullRow {
+            segment_id: segment_id.to_string(),
+            from_ts_ms,
+            to_ts_ms,
+            frame_count,
+            windows,
+            frames: frames_out,
+        }))
     }
 }
 

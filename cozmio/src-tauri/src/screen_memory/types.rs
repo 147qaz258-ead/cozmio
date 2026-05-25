@@ -147,6 +147,31 @@ mod forbidden_field_tests {
             ("OcrSearchHit", "matched_text"),
             ("OcrSearchHit", "bbox"),
             ("OcrSearchHit", "confidence"),
+            // GrepMatchRow (in reader.rs)
+            ("GrepMatchRow", "segment_id"),
+            ("GrepMatchRow", "frame_id"),
+            ("GrepMatchRow", "ts_ms"),
+            ("GrepMatchRow", "process"),
+            ("GrepMatchRow", "window_title"),
+            ("GrepMatchRow", "preview"),
+            // FrameFullRow
+            ("FrameFullRow", "frame_id"),
+            ("FrameFullRow", "ts_ms"),
+            ("FrameFullRow", "process"),
+            ("FrameFullRow", "window_title"),
+            ("FrameFullRow", "ocr_full_text"),
+            // SegmentWindowRow
+            ("SegmentWindowRow", "process"),
+            ("SegmentWindowRow", "window_title"),
+            ("SegmentWindowRow", "first_ts_ms"),
+            ("SegmentWindowRow", "last_ts_ms"),
+            // SegmentFullRow
+            ("SegmentFullRow", "segment_id"),
+            ("SegmentFullRow", "from_ts_ms"),
+            ("SegmentFullRow", "to_ts_ms"),
+            ("SegmentFullRow", "frame_count"),
+            ("SegmentFullRow", "windows"),
+            ("SegmentFullRow", "frames"),
         ];
 
         for (struct_name, field_name) in &all_fields {
