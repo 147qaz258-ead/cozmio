@@ -2365,3 +2365,30 @@ body {
     font-family: monospace;
     color: #555;
 }
+
+.chat-progress-thinking {
+    margin: 4px 0;
+}
+
+.chat-progress-thinking summary {
+    cursor: pointer;
+    user-select: none;
+}
+
+.chat-progress-thinking summary:hover {
+    text-decoration: underline;
+}
+
+.chat-progress-thinking-body {
+    margin: 6px 0 6px 12px;
+    padding: 8px 12px;
+    background: rgba(0, 0, 0, 0.04);
+    border-left: 2px solid #d6cfb8;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 320px;
+    overflow-y: auto;
+    color: #5e564a;
+}

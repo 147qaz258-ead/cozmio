@@ -76,6 +76,21 @@ fn error_summary(err: Option<&str>) -> Option<String> {
     err.map(|e| clip(e, 200))
 }
 
+/// Pure detector: did the step produce only thinking text (no actual
+/// answer content + no tool calls)? Used by `run_react` to decide whether
+/// to retry the step with a "give final answer now" follow-up prompt.
+///
+/// Returns true iff `raw_content` is empty/whitespace, `thinking` has
+/// non-whitespace content, AND there are zero tool calls. All three
+/// conditions must hold — a tool_call (regardless of content) means the
+/// model is still progressing, and an empty thinking stream means the
+/// model produced literally nothing (handled elsewhere via empty answer).
+fn is_thinking_only(raw_content: &str, thinking: &str, tool_calls_len: usize) -> bool {
+    raw_content.trim().is_empty()
+        && !thinking.trim().is_empty()
+        && tool_calls_len == 0
+}
+
 #[derive(Debug)]
 pub struct ReactorResult {
     pub text: String,
@@ -101,6 +116,13 @@ pub async fn run_react(
 ) -> ReactorResult {
     let tools = recall_tool_specs();
     let mut step: u32 = 0;
+    // RP-B: tracks the last step we re-issued chat() on after detecting a
+    // thinking-only response. We use `Option<u32>` (step marker) instead of
+    // a bool because the loop's `step` index naturally serves as a fresh
+    // marker — once `step` advances (via tool_calls path or final-answer
+    // return), `Some(old_step) != Some(new_step)` and the guard auto-resets
+    // without needing explicit `= false` resets sprinkled around the code.
+    let mut retried_thinking_only_at_step: Option<u32> = None;
 
     loop {
         if step >= MAX_STEPS {
@@ -179,8 +201,58 @@ pub async fn run_react(
                 "finish_reason": chat_result.finish_reason,
                 "prompt_tokens": chat_result.prompt_tokens,
                 "completion_tokens": chat_result.completion_tokens,
+                "thinking": chat_result.thinking,
             }),
         });
+
+        // RP-B: Detect "thinking-only" responses where the model emitted
+        // reasoning text but no actual answer content AND no tool calls.
+        // This typically happens when num_predict budget is consumed by
+        // thinking before the model commits to a final answer. Without
+        // intervention the upstream provider.rs would surface the thinking
+        // text as the final answer (via combined_content fallback),
+        // confusing the user.
+        //
+        // Recovery: append a synthetic user message ("基于以上思考立刻给出
+        // 最终答案，不要继续思考，直接以中文给出回答") and re-issue chat()
+        // once on the SAME step (no `step += 1`). If the second call still
+        // produces empty raw_content, fall through and let the existing
+        // final-answer path handle it (the user will see the thinking via
+        // combined_content fallback — still better than a hard error).
+        //
+        // Guard: `retried_thinking_only_at_step` records the step we already
+        // retried. Because `step` only advances when real progress happens
+        // (tool_calls processed or final answer returned), comparing
+        // `Some(step)` against the stored marker auto-resets when step
+        // advances — no explicit `= None` reset needed.
+        let thinking_only = is_thinking_only(
+            &chat_result.raw_content,
+            &chat_result.thinking,
+            chat_result.tool_calls.len(),
+        );
+
+        if thinking_only && retried_thinking_only_at_step != Some(step) {
+            log::warn!(
+                "[recall_agent] step {} produced thinking-only response \
+                 (thinking={}ch, raw_content empty, no tool_calls); \
+                 retrying with explicit 'give final answer now' prompt",
+                step,
+                chat_result.thinking.len()
+            );
+
+            messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: "基于上面的思考立刻给出最终答案。不要再继续思考，直接以中文给出回答。"
+                    .to_string(),
+                thinking: None,
+                tool_calls: None,
+                images: None,
+            });
+
+            retried_thinking_only_at_step = Some(step);
+            // Do NOT increment `step` — this is a retry of the SAME step.
+            continue;
+        }
 
         if !chat_result.tool_calls.is_empty() {
             // Execute every tool call from this step before the next chat.
@@ -377,6 +449,20 @@ mod tests {
         assert_eq!(MAX_STEPS, 8);
     }
 
+    #[test]
+    fn is_thinking_only_detector_boundaries() {
+        // RP-B: trigger condition for retry must be exactly:
+        //   raw_content empty AND thinking non-empty AND no tool_calls.
+        // Each of the three conditions must independently disqualify a
+        // retry when violated, so the reactor never loops on real answers
+        // or on stalled-but-empty streams.
+        assert!(is_thinking_only("", "Okay let me think...", 0));
+        assert!(is_thinking_only("   \n  ", "thinking", 0));
+        assert!(!is_thinking_only("real answer", "thinking", 0));
+        assert!(!is_thinking_only("", "thinking", 1)); // tool call present
+        assert!(!is_thinking_only("", "", 0)); // truly empty stream
+    }
+
     /// Captures every emitted progress event for assertion.
     #[derive(Default)]
     struct CapturingSink {
@@ -450,6 +536,39 @@ mod tests {
         assert_eq!(evs.len(), 2);
         assert_eq!(evs[0].kind, "step_start");
         assert_eq!(evs[1].kind, "tool_call");
+    }
+
+    #[test]
+    fn model_step_end_event_carries_thinking_in_data() {
+        // RP-A: progress payload for `model_step_end` must surface the raw
+        // thinking text under data.thinking so the frontend can render a
+        // foldable "click to view reasoning" panel (Claude-Code style).
+        // The legacy fields (completion_tokens / finish_reason) MUST also
+        // remain so the existing single-line summary keeps working when
+        // thinking is empty.
+        let s = CapturingSink::default();
+        s.emit(&RecallProgressEvent {
+            kind: "model_step_end",
+            step: Some(0),
+            ts_ms: 0,
+            data: serde_json::json!({
+                "step": 0,
+                "completion_tokens": 1200,
+                "prompt_tokens": 100,
+                "finish_reason": "stop",
+                "thinking": "Okay, let me think about this step by step.",
+            }),
+        });
+        let evs = s.events.lock().unwrap();
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].kind, "model_step_end");
+        assert_eq!(
+            evs[0].data["thinking"].as_str(),
+            Some("Okay, let me think about this step by step.")
+        );
+        // Legacy fields must remain alongside the new thinking field.
+        assert_eq!(evs[0].data["completion_tokens"], 1200);
+        assert_eq!(evs[0].data["finish_reason"], "stop");
     }
 
     #[test]

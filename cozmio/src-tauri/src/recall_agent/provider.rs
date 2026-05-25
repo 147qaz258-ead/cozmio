@@ -78,6 +78,20 @@ pub struct ChatResponse {
     pub finish_reason: String,
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
+    /// Raw thinking text from reasoning-mode models (e.g. qwen3-vl).
+    /// Empty string when the model didn't emit thinking.
+    /// Reactor uses this for: (a) progress event payload (RP-A), and
+    /// (b) detecting thinking-only responses to retry (RP-B).
+    /// This is preserved separately from `combined_content` (which folds
+    /// thinking into a markdown blockquote when content was empty) so the
+    /// reactor / UI can decide independently how to surface it.
+    pub thinking: String,
+    /// Raw `body.message.content` from ollama. Empty when the model only
+    /// emitted thinking. Used by reactor to decide whether to retry the
+    /// step with a "give the final answer now" follow-up prompt.
+    /// Note: this is the unmodified upstream content; `content` field above
+    /// may include thinking text via the combined_content fallback.
+    pub raw_content: String,
 }
 
 pub struct OllamaChatProvider {
@@ -223,6 +237,8 @@ impl OllamaChatProvider {
 
         let tool_calls = body.message.tool_calls.unwrap_or_default();
         let finish_reason = body.done_reason.unwrap_or_else(|| "stop".to_string());
+        let thinking = body.message.thinking.clone().unwrap_or_default();
+        let raw_content = body.message.content.clone();
 
         Ok(ChatResponse {
             content: combined_content,
@@ -230,6 +246,8 @@ impl OllamaChatProvider {
             finish_reason,
             prompt_tokens: body.prompt_eval_count,
             completion_tokens: body.eval_count,
+            thinking,
+            raw_content,
         })
     }
 }
@@ -483,6 +501,35 @@ mod tests {
         let resp: OllamaChatResponse = serde_json::from_str(json).unwrap();
         assert!(resp.message.thinking.is_none());
         assert_eq!(resp.message.content, "hi");
+    }
+
+    #[test]
+    fn chat_response_carries_raw_thinking_field() {
+        // RP-A: ChatResponse must expose raw thinking text separately from
+        // `combined_content` so the reactor can both (a) emit it to the UI
+        // for the foldable progress panel, and (b) detect thinking-only
+        // responses for the retry loop in RP-B. This serialization test
+        // pins the upstream OllamaChatResponse shape so the chat() boundary
+        // can reliably populate `chat_result.thinking` non-empty exactly
+        // when ollama emitted thinking.
+        let json = r#"{
+            "message": {
+                "role": "assistant",
+                "content": "正文",
+                "thinking": "我先想想..."
+            },
+            "done": true,
+            "done_reason": "stop",
+            "prompt_eval_count": 100,
+            "eval_count": 50
+        }"#;
+        let resp: OllamaChatResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.message.thinking.as_deref(), Some("我先想想..."));
+        // Raw thinking is preserved verbatim on the wire; the chat()
+        // boundary copies it into ChatResponse.thinking via
+        // body.message.thinking.clone().unwrap_or_default(). Empty-string
+        // semantics: when the field is absent, ChatResponse.thinking is "".
+        assert_eq!(resp.message.content, "正文");
     }
 
     #[test]

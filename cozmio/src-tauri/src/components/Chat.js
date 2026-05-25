@@ -299,7 +299,19 @@ function handleProgress(panel, payload) {
     if (kind === 'model_step_end') {
         const tok = typeof data.completion_tokens === 'number'
             ? data.completion_tokens : '?';
-        line = `<span class="chat-progress-model">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok)</span>`;
+        const thinking = typeof data.thinking === 'string' ? data.thinking : '';
+
+        if (thinking.trim().length === 0) {
+            // No thinking text (non-reasoning model or empty stream): keep
+            // the single-line summary so the timeline isn't cluttered.
+            line = `<span class="chat-progress-model">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok)</span>`;
+        } else {
+            // Reasoning model emitted thinking text. Show a foldable
+            // <details> panel so the timeline stays compact by default but
+            // the user can open it to inspect the reasoning trace
+            // (Claude-Code style). Browser-native — no JS toggle needed.
+            line = `<details class="chat-progress-thinking"><summary class="chat-progress-model">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok) · 点击查看思考</summary><pre class="chat-progress-thinking-body">${escapeHtml(thinking)}</pre></details>`;
+        }
     } else if (kind === 'tool_call') {
         const toolName = String(data.tool_name || 'unknown');
         let argsStr = '';
