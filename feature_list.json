@@ -15,6 +15,19 @@
   },
   "features": [
     {
+      "id": "REAL-RUNTIME-TEST-SYSTEM-AND-CHAT-OBSERVABILITY-2026-05-25",
+      "title": "真打 ollama 测试体系 + Chat 链路可观测性 + ollama 预热",
+      "type": "model_output_validated + traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-25",
+        "summary": "RP-W: provider.rs 加 6 个 log + reactor.rs error log + commands.rs 3 个 log + session.rs RecallSession provider timeout 240->600s（修用户实机 13:12-13:16 卡 4 分钟问题）。RP-X: session.rs::warmup_ollama 模块级 fn + main.rs setup spawn 让 ollama 模型 + KV cache 在用户首次发消息前预热到 GPU。RP-Y: 4 个 #[ignore] integration 测试改成 COZMIO_TEST_REAL_OLLAMA=1 env-gated + verification/real_runtime_chat_e2e/run.ps1 让 1-2 分钟跑完真打 ollama 端到端测试不需要用户走反馈路径。RP-Z: state_commands.rs 加 health_check_chat Tauri command（10s timeout）+ main.rs invoke_handler 注册 + verification/health_check.ps1 通过 cozmio.log 解析判定。Runtime 验证待用户重启桌面端。"
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-real-runtime-test-system-and-chat-observability-plan.md。3 个并行子 agent（RP-W + RP-Y）+ 串行子 agent（RP-X）+ 主 agent 手实现 RP-Z（子 agent 被 cancel 两次）+ RP-V 验证收尾。三主题 commit。用户铁律落地：'测试必须真跑'通过 RP-Y 落地；'不需要用户走反馈路径'通过 RP-W 全量埋点 + RP-Z health_check 落地。"
+    },
+    {
       "id": "CHAT-EXPERIENCE-AND-MP4-FINALIZE-2026-05-25",
       "title": "Chat 思考可见 + thinking-only retry + mp4 finalize 文件锁修复",
       "type": "model_output_validated + traditional_software",

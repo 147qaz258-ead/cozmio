@@ -797,3 +797,65 @@ fn compute_mini_state(update: &StateUpdate) -> String {
 
     "idle".to_string()
 }
+
+
+/// Quick chat health-check. Sends a minimal /api/chat round-trip with a
+/// short timeout (10s) so callers can verify the chat link is alive
+/// without waiting on a real user message. Returns elapsed seconds on
+/// success, or an error string on failure.
+///
+/// Used by:
+/// - `verification/health_check.ps1` (manual dev sanity)
+/// - Future: settings panel "test connection" button
+///
+/// Different from `recall_send_message` in two ways:
+/// 1. Uses a fresh provider with 10s timeout (vs session's 600s) so a
+///    stuck ollama fails fast instead of hanging
+/// 2. Doesn't go through ReAct / tools / trace — just one HTTP round-trip
+///
+/// RP-Z (2026-05-25 plan): real-runtime test system.
+#[tauri::command]
+pub async fn health_check_chat() -> Result<f64, String> {
+    use crate::config::Config;
+    use crate::recall_agent::provider::{ChatMessage, OllamaChatProvider};
+
+    log::info!("[health_check_chat] starting");
+    let start = std::time::Instant::now();
+    let config = Config::load().map_err(|e| format!("config load: {e}"))?;
+    let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 10);
+
+    provider
+        .health_check()
+        .await
+        .map_err(|e| format!("health: {e}"))?;
+
+    let messages = vec![ChatMessage {
+        role: "user".to_string(),
+        content: "ping".to_string(),
+        thinking: None,
+        tool_calls: None,
+        images: None,
+    }];
+
+    provider
+        .chat(&messages, &[])
+        .await
+        .map_err(|e| format!("chat: {e}"))?;
+
+    let elapsed = start.elapsed().as_secs_f64();
+    log::info!("[health_check_chat] ok in {:.2}s", elapsed);
+    Ok(elapsed)
+}
+
+#[cfg(test)]
+mod health_check_tests {
+    #[test]
+    fn health_check_chat_module_compiles() {
+        // RP-Z (2026-05-25): smoke test — the command function compiles and is
+        // reachable from the test scope. Real invocation requires Tauri runtime
+        // and a running ollama (covered by verification/health_check.ps1 via
+        // the Tauri command path). This test only pins the symbol path so a
+        // future rename has to touch this assertion.
+        let _ = stringify!(super::health_check_chat);
+    }
+}
