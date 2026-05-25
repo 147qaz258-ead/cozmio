@@ -160,6 +160,14 @@ pub async fn run_react(
             Ok(r) => r,
             Err(e) => {
                 let ts = TraceWriter::now_ms();
+                // RP-W: chat failed → reactor will abstain. Surface this to
+                // cozmio.log so the failure is visible without grepping the
+                // per-session trace JSONL. Trace + progress emit + abstain
+                // behavior below are unchanged.
+                log::error!(
+                    "[recall_agent::reactor] step {} chat failed, abstaining: {}",
+                    step, e
+                );
                 let _ = trace.append(&TraceEvent::Error {
                     ts_ms: ts,
                     layer: "model",
@@ -735,9 +743,16 @@ mod integration_tests {
 
     /// REAL RUNTIME: requires `ollama serve` running with qwen3-vl:4b.
     /// Spawns a mock screen_memory HTTP server, then runs full ReAct.
+    /// Skipped unless `COZMIO_TEST_REAL_OLLAMA=1` is set in the environment.
+    /// Run manually:
+    ///   $env:COZMIO_TEST_REAL_OLLAMA=1; cargo test integration_react_loop_with_real_ollama_and_mock_tools -- --nocapture
+    /// Or use `verification/real_runtime_chat_e2e/run.ps1`.
     #[tokio::test]
-    #[ignore]
     async fn integration_react_loop_with_real_ollama_and_mock_tools() {
+        if std::env::var("COZMIO_TEST_REAL_OLLAMA").as_deref() != Ok("1") {
+            eprintln!("skipping integration_react_loop_with_real_ollama_and_mock_tools (set COZMIO_TEST_REAL_OLLAMA=1 to run)");
+            return;
+        }
         // 1. Spin up mock screen_memory HTTP
         let token = "deadbeef-test-token";
         let (port, hit_counter) = spawn_mock_screen_memory(token).await;

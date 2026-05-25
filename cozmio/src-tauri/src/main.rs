@@ -190,7 +190,8 @@ mod cozmio {
         dismiss_pending_task, dismiss_update_reminder, dispatch_self_iteration_session,
         get_app_version, get_claude_code_observer_status, get_config, get_execution_sessions,
         get_executor_session_detail, get_history, get_running_state, get_runtime_state,
-        get_session_progress, get_tray_state, get_ui_state, get_update_state, hide_main_window,
+        get_session_progress, get_tray_state, get_ui_state, get_update_state, health_check_chat,
+        hide_main_window,
         ingest_claude_code_hook_event, install_claude_code_local_hooks, interrupt_current_task,
         list_executor_adapters, list_executor_events, list_executor_sessions, list_models,
         list_trace_events, mini_action, preview_claude_code_local_hooks, record_session_feedback,
@@ -268,6 +269,7 @@ mod cozmio {
                 hide_main_window,
                 get_runtime_state,
                 get_ui_state,
+                health_check_chat,
                 list_models,
                 run_relay_demo,
                 confirm_pending_task,
@@ -599,6 +601,17 @@ mod cozmio {
                     // We never await this JoinHandle — it's a daemon. Detach.
                     std::mem::forget(handle);
                 });
+
+                // Warmup ollama: fire-and-forget chat request to pre-load the model +
+                // KV cache onto the GPU so the user's first real chat doesn't pay the
+                // first-reload cost. RP-X (2026-05-25 plan): real-runtime test system.
+                {
+                    let cfg = Config::load().unwrap_or_default();
+                    tauri::async_runtime::spawn(async move {
+                        crate::recall_agent::session::warmup_ollama(cfg).await;
+                    });
+                    log::info!("[MAIN] Recall agent ollama warmup spawned");
+                }
 
                 // Load config and start main loop.
                 //

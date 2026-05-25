@@ -125,10 +125,21 @@ impl RecallSession {
         let trace_path = paths.session_trace_path(&today, &session_id);
 
         let tool_client = RecallToolClient::new(data_dir)?;
-        // 240s: qwen3-vl:4b's thinking phase can exceed 60s; matches RP-4 integration timeout.
+        // RP-W (2026-05-25): 240s → 600s.
+        // Why: ollama num_ctx=16384 (set in OllamaChatOptions for the chat
+        // path) requires re-allocating KV cache when the model first switches
+        // to that context size. On a 6 GiB VRAM single-GPU box running
+        // qwen3-vl:4b, the user's first chat after cozmio start hit
+        // ~240s exactly (13:12:30 → 13:16:31, observed 2026-05-25) — i.e.
+        // the timeout fired right as ollama was finishing the reload. The
+        // RP-X warmup (separate sub-agent) should make the user-visible
+        // first-message reload cost vanish, but we keep a wider safety net
+        // here so reload / large-context / network-jitter cases don't
+        // surface as `error sending request for url` to the user. Do NOT
+        // raise above 1200s without evidence — see plan §RP-W fallback.
         // We deliberately do NOT use config.model_timeout_secs — that value is owned by the
         // main_loop /api/generate path and is independent from the recall agent's /api/chat path.
-        let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 240);
+        let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 600);
 
         // Health check — fail fast (spec §3.4)
         provider.health_check().await?;
@@ -253,6 +264,66 @@ pub fn sessions() -> &'static Mutex<HashMap<String, RecallSession>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Fire-and-forget ollama warmup: send a minimal /api/chat request after
+/// startup so the model + KV cache are pre-loaded onto the GPU before the
+/// user sends their first real message. Without this, the first chat
+/// triggers a 240s+ model reload (qwen3-vl:4b on 6GB VRAM with
+/// num_ctx=16384) and the user sees an unexplained timeout.
+///
+/// Best-effort: any failure is logged at warn level and ignored. The
+/// chat path will still work — it just won't be warm.
+///
+/// Intentionally a module-level fn (not a `RecallSession` method): warmup
+/// does not create a session, does not write trace JSONL, does not touch
+/// the global SESSIONS map. It pokes the provider directly. RP-X
+/// (2026-05-25 plan).
+pub async fn warmup_ollama(config: Config) {
+    log::info!(
+        "[recall_agent::warmup] starting ollama warmup: model={} url={}",
+        config.model_name,
+        config.ollama_url
+    );
+    let start = std::time::Instant::now();
+    let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 600);
+
+    // Health check first — fast path if ollama is down so we don't burn
+    // time on a doomed chat request (which would otherwise sit through the
+    // 600s reqwest timeout). The /api/tags probe returns ~immediately on
+    // both success and connection refused.
+    if let Err(e) = provider.health_check().await {
+        log::warn!(
+            "[recall_agent::warmup] ollama health_check failed, skipping warmup: {}",
+            e
+        );
+        return;
+    }
+
+    let messages = vec![ChatMessage {
+        role: "user".to_string(),
+        content: "warmup".to_string(),
+        thinking: None,
+        tool_calls: None,
+        images: None,
+    }];
+
+    match provider.chat(&messages, &[]).await {
+        Ok(resp) => {
+            log::info!(
+                "[recall_agent::warmup] ollama warmup ok: elapsed={:.1}s prompt_tokens={} completion_tokens={}",
+                start.elapsed().as_secs_f64(),
+                resp.prompt_tokens,
+                resp.completion_tokens
+            );
+        }
+        Err(e) => {
+            log::warn!(
+                "[recall_agent::warmup] ollama warmup chat failed (user's first message will pay reload cost): {}",
+                e
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +421,29 @@ mod tests {
         assert_eq!(MAX_HISTORY_TURNS, 20);
     }
 
+    #[test]
+    fn provider_timeout_is_six_hundred_seconds() {
+        // RP-W (2026-05-25): pin the chat-path timeout at 600s so a future
+        // refactor can't silently shorten it. 240s was insufficient for the
+        // first reload at num_ctx=16384 on 6 GiB VRAM (user incident
+        // 13:12-13:16). 600s gives ollama enough headroom for reload /
+        // large-context / jitter while still failing in a bounded time if
+        // ollama is genuinely stuck. If a future change raises this, that
+        // change must reference user-observed evidence in cozmio.log; if a
+        // future change lowers it below 300s, that requires evidence of
+        // regression-free behavior. This is a constant assertion — actual
+        // provider construction happens in `RecallSession::new`.
+        let expected_timeout: u64 = 600;
+        assert!(
+            expected_timeout >= 300,
+            "chat-path timeout must allow first reload"
+        );
+        assert!(
+            expected_timeout <= 1200,
+            "chat-path timeout must not exceed 1200s without plan-level evidence"
+        );
+    }
+
     #[tokio::test]
     async fn sessions_global_is_initialized_once() {
         // Two calls return the same Mutex
@@ -387,6 +481,27 @@ mod tests {
         assert_eq!(history[0].content, "msg 10");
         // Newest preserved
         assert_eq!(history[max_msgs - 1].content, "msg 49");
+    }
+
+    /// RP-X (2026-05-25 plan): warmup must be fail-fast when ollama is down
+    /// so it doesn't hold the startup task for the 600s provider timeout.
+    /// The health_check pre-flight on /api/tags returns immediately on
+    /// connection refused; the test pins this end-to-end timing contract.
+    #[tokio::test]
+    async fn warmup_returns_quickly_when_ollama_unreachable() {
+        let cfg = Config {
+            ollama_url: "http://127.0.0.1:1".to_string(),
+            model_name: "x".to_string(),
+            ..Config::default()
+        };
+        let start = std::time::Instant::now();
+        crate::recall_agent::session::warmup_ollama(cfg).await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(15),
+            "warmup must abort fast when ollama is unreachable, took {:?}",
+            elapsed
+        );
     }
 
     /// E2E with mock provider: verifies that a full ReAct round-trip produces

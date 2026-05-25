@@ -35,6 +35,14 @@ pub async fn recall_send_message(
     session_id: String,
     text: String,
 ) -> Result<String, String> {
+    // RP-W: log every recall_send_message at the Tauri command boundary so
+    // cozmio.log shows the full chat pipeline (entry / success / failure)
+    // without needing to grep the per-session trace JSONL.
+    log::info!(
+        "[recall_agent::commands] recall_send_message session={} text_len={}",
+        session_id,
+        text.chars().count()
+    );
     let mut guard = sessions().lock().await;
     let sess = guard
         .get_mut(&session_id)
@@ -43,7 +51,23 @@ pub async fn recall_send_message(
     // single window, and a parallel panel mount could otherwise hold a stale
     // handle pointing at a destroyed webview.
     sess.set_app_handle(app);
-    sess.send(&text).await
+    let result = sess.send(&text).await;
+    match &result {
+        Ok(answer) => {
+            log::info!(
+                "[recall_agent::commands] recall_send_message session={} ok answer_len={}",
+                session_id,
+                answer.chars().count()
+            );
+        }
+        Err(e) => {
+            log::warn!(
+                "[recall_agent::commands] recall_send_message session={} failed: {}",
+                session_id, e
+            );
+        }
+    }
+    result
 }
 
 /// Close a Recall Agent session. Writes SessionEnd trace and removes from map.
