@@ -31,6 +31,75 @@ fn should_rotate_segment(elapsed_secs: u64, segment_duration_secs: u64) -> bool 
     elapsed_secs >= segment_duration_secs.saturating_add(FFMPEG_GRACE_SECS)
 }
 
+/// Retry `fs::rename` with exponential backoff on Windows
+/// `ERROR_SHARING_VIOLATION` (raw_os_error == Some(32)).
+///
+/// Why this is needed: when ffmpeg self-exits cleanly, `child.try_wait()`
+/// returns `Some(status)` as soon as the process token is released — but
+/// Windows file handles are released asynchronously. There's a 50–500ms
+/// window where the OS still considers the file "in use" by the (now-dead)
+/// ffmpeg process. A naive `fs::rename` during that window fails with
+/// os error 32 and we lose the segment's final filename (the .mp4.tmp
+/// orphan also breaks downstream segments_index ingestion that scans for
+/// `.mp4`). cozmio.log shows this fire roughly every 5 minutes, matching
+/// the segment rotation cadence.
+///
+/// On Linux/macOS the first attempt succeeds immediately; on Windows the
+/// helper transparently retries up to 4 times (50/100/200/400 ms = 750 ms
+/// total) before giving up. Total wall-time bound is 750ms, well below
+/// the 1Hz tick budget so the recorder loop is never starved.
+///
+/// Only `ERROR_SHARING_VIOLATION` (32) and `ERROR_ACCESS_DENIED` (5) trigger
+/// retries — both are the canonical Windows handle-release race signatures.
+/// All other errors (NOT_FOUND, permission denied on the destination,
+/// disk full, …) are real and fail fast on the first attempt to avoid
+/// burning 750ms of wall time on a hopeless rename.
+///
+/// Returns `Ok(())` if the rename succeeded (possibly after retries); on
+/// success after retry, logs which attempt succeeded so we can observe the
+/// retry hit-rate in production.
+fn rename_with_sharing_violation_backoff(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::time::Duration;
+    const BACKOFFS_MS: &[u64] = &[50, 100, 200, 400];
+
+    let mut last_err: Option<std::io::Error> = None;
+    for (attempt, delay_ms) in std::iter::once(&0u64)
+        .chain(BACKOFFS_MS.iter())
+        .enumerate()
+    {
+        if *delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(*delay_ms));
+        }
+        match std::fs::rename(src, dst) {
+            Ok(()) => {
+                if attempt > 0 {
+                    log::info!(
+                        "[VideoRecorder] rename succeeded on retry {} after {}ms",
+                        attempt,
+                        BACKOFFS_MS[..attempt].iter().sum::<u64>()
+                    );
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                // Only retry on Windows ERROR_SHARING_VIOLATION (32) or
+                // ERROR_ACCESS_DENIED (5). Other errors (NOT_FOUND,
+                // permission, …) are real and should fail fast.
+                let raw = e.raw_os_error();
+                let is_sharing_violation = matches!(raw, Some(32) | Some(5));
+                if !is_sharing_violation {
+                    return Err(e);
+                }
+                last_err = Some(e);
+            }
+        }
+    }
+    Err(last_err.expect("loop body always sets last_err on Err path"))
+}
+
 /// Recording mode determined by ffmpeg availability.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecordingMode {
@@ -222,8 +291,10 @@ impl VideoRecorder {
                 } else {
                     tmp_path.clone()
                 };
-            if let Err(e) = fs::rename(&tmp_path, &final_path) {
-                log::error!("[VideoRecorder] Failed to rename {tmp_path:?} → {final_path:?}: {e}");
+            if let Err(e) = rename_with_sharing_violation_backoff(&tmp_path, &final_path) {
+                log::error!(
+                    "[VideoRecorder] Failed to rename {tmp_path:?} → {final_path:?} (after retries): {e}"
+                );
             }
         }
         self.current_mp4_rel = None;
@@ -482,5 +553,40 @@ mod tests {
         // if ffmpeg is genuinely wedged past this point).
         assert!(should_rotate_segment(308, 300));
         assert!(should_rotate_segment(400, 300));
+    }
+
+    #[test]
+    fn rename_with_backoff_succeeds_on_normal_rename() {
+        // Happy path: no sharing violation, rename returns Ok on first try.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("source.txt");
+        let dst = tmp.path().join("dest.txt");
+        std::fs::write(&src, "hello").unwrap();
+
+        let r = rename_with_sharing_violation_backoff(&src, &dst);
+        assert!(r.is_ok(), "happy path rename must succeed: {:?}", r.err());
+        assert!(!src.exists(), "source must be moved");
+        assert!(dst.exists(), "dest must exist");
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "hello");
+    }
+
+    #[test]
+    fn rename_with_backoff_returns_err_on_missing_source() {
+        // Real failure (NOT_FOUND, not sharing violation) must NOT be retried;
+        // it should return Err on first attempt to avoid 750ms wasted wall time.
+        let tmp = tempfile::tempdir().unwrap();
+        let nonexistent = tmp.path().join("does_not_exist.txt");
+        let dst = tmp.path().join("dest.txt");
+
+        let start = std::time::Instant::now();
+        let r = rename_with_sharing_violation_backoff(&nonexistent, &dst);
+        let elapsed = start.elapsed();
+
+        assert!(r.is_err(), "missing source must error");
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "non-sharing-violation errors must fail fast (no retries), took {:?}",
+            elapsed
+        );
     }
 }

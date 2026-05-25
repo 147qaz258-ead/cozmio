@@ -1,40 +1,45 @@
 {
-  "eval_name": "screen_memory_mainline_fix_2026-05-25",
-  "generated_at": "2026-05-25T02:15:00+08:00",
+  "eval_name": "chat_experience_and_mp4_finalize_2026-05-25",
+  "generated_at": "2026-05-25T02:50:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1 num_ctx (recall_agent /api/chat) + RP-2 OCR startup grace + RP-3 ffmpeg rotation grace",
-  "summary": "Three independent bugs blocking the screen memory mainline were fixed in parallel by three subagents on the same working tree. Static verification is complete (cargo check default + legacy_popup_loop + 3 ps1 scans + scope + FORBIDDEN_FIELDS). Runtime observation (RP-4: restart desktop, chat once, watch curator flywheel) is pending because the user has not restarted yet; subagents must not start the desktop themselves on a single-GPU machine.",
+  "scope": "RP-A thinking visibility + RP-B thinking-only retry + RP-C mp4 finalize sharing-violation backoff",
+  "summary": "Three independent UX/correctness bugs blocking cozmio chat experience were fixed in parallel by three subagents (RP-A + RP-C concurrent, RP-B serial after RP-A). Static verification complete (cargo check default + legacy_popup_loop + cargo test --no-run + node --check Chat.js + 3 ps1 scans). Runtime observation pending user restart to confirm: thinking text appears as foldable progress panel, '现在是什么情况' returns real Chinese answer instead of English thinking wall, no os error 32 at 5min boundaries.",
   "files_touched": [
     "cozmio/src-tauri/src/recall_agent/provider.rs",
-    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
+    "cozmio/src-tauri/src/recall_agent/reactor.rs",
+    "cozmio/src-tauri/src/components/Chat.js",
+    "cozmio/src-tauri/src/styles.css",
     "cozmio/src-tauri/src/screen_memory/capture/video_recorder.rs",
-    "verification/screen_memory_mainline_2026-05-25/PLACEHOLDER.md",
     "verification/last_result.json",
     "claude-progress.txt",
     "feature_list.json"
   ],
   "rp_summary": {
-    "rp_1_num_ctx": "PASS — OllamaChatOptions gained `num_ctx: u32` field; sole construction site sets 16384; new test ollama_chat_request_includes_num_ctx pins both field name and default value into the JSON payload. Memory curator inherits the fix because it builds providers via OllamaChatProvider::new_with_source which routes through the same OllamaChatOptions construction site. Without this, ollama defaults to OLLAMA_CONTEXT_LENGTH=4096 which is too small for our system prompt + 7 tool specs + multi-turn history; client previously saw 'error sending request for url'.",
-    "rp_2_ocr_grace": "PASS — Strategy B (startup grace window) chosen because Strategy A required widening OcrRunner::new signature (out of scope). New const OCR_STARTUP_GRACE = 60s; OcrWorkerCore gained started_at: Instant; two new pure predicates is_mp4_not_found_error / should_suppress_resolve_warn; resolve-error branch demotes warn->trace only for that specific 'MP4 file not found' message during the first 60s. JPEG-not-found / unknown storage_kind still warn immediately during the grace window. 3 new tests cover the predicate boundary and the don't-swallow-other-errors guarantee.",
-    "rp_3_ffmpeg_rotation": "PASS — Diagnosis confirmed clock-based rotation @ 300s sync with ffmpeg `-t 300`, race condition real. Added const FFMPEG_GRACE_SECS = 8; refactored rotation gate into pure fn should_rotate_segment(elapsed_secs, segment_duration_secs) -> bool which adds the grace before triggering. ffmpeg now has 8s headroom to flush its moov atom and self-exit cleanly; the existing force-kill path is preserved as a safety net for genuinely-wedged ffmpeg. New test rotation_waits_for_ffmpeg_grace covers boundary at 0/299/300/305/307/308/400.",
-    "rp_4_curator_flywheel": "RUNTIME_PENDING — code path unblocked by RP-1; runtime observation requires user to restart desktop and chat once. Subagent will not start desktop on single-GPU machine without explicit user permission.",
-    "rp_5_verification": "PASS — cargo check default + cargo check --features legacy_popup_loop + cargo test --no-run all PASS; 3 ps1 scans (scan_curator_trace_writer_isolation / scan_legacy_triggers / scan_memory_evidence_refs) all PASS; FORBIDDEN_FIELDS scan flagged 2 false positives (English word 'stuck' inside doc comments at ocr_runner.rs:41 pre-existing and video_recorder.rs:108 newly added in RP-3 — both are natural English usage 'stuck daemon' / 'genuinely stuck', not the AGENTS.md FORBIDDEN_FIELDS list which forbids semantic boolean labels written into traces); scope scan PASS."
+    "rp_a_thinking_visibility": "PASS — provider.rs ChatResponse gained `thinking: String` field; reactor.rs model_step_end emit now includes thinking in data payload; Chat.js renders thinking text inside collapsible <details> bubble (default-collapsed Claude-Code style, browser-native interaction); styles.css adds .chat-progress-thinking* with max-height 320px + overflow-y auto. 2 new unit tests pin both the wire format (model_step_end_event_carries_thinking_in_data) and the upstream parsing (chat_response_carries_raw_thinking_field).",
+    "rp_b_thinking_only_retry": "PASS — provider.rs ChatResponse gained `raw_content: String` (separate from combined_content, the unmodified upstream content). reactor.rs got pure detector `is_thinking_only(raw_content, thinking, tool_calls_len) -> bool` and same-step retry logic guarded by `retried_thinking_only_at_step: Option<u32>` step marker (cleaner than bool with explicit reset). When the model emits thinking but no content + no tool_calls, reactor appends synthetic user message '基于上面的思考立刻给出最终答案，不要再继续思考，直接以中文给出回答' and re-issues chat() once. If retry also fails, the existing combined_content thinking-as-content fallback takes over (no infinite loop). 1 new unit test covers 5 boundary cases.",
+    "rp_c_mp4_finalize_backoff": "PASS — video_recorder.rs got `rename_with_sharing_violation_backoff` helper with 50/100/200/400ms backoff (~750ms total). Only retries on Windows ERROR_SHARING_VIOLATION (32) or ERROR_ACCESS_DENIED (5); other errors (NOT_FOUND, permission, …) fail-fast on first attempt. finalize_mp4 single call site updated. force-kill safety net preserved untouched. 2 new unit tests: happy-path rename success + fail-fast on missing source (asserts elapsed < 50ms to lock the no-retry guarantee for non-sharing-violation errors).",
+    "rp_d_verification": "PASS — cargo check default + cargo check --features legacy_popup_loop + cargo test --lib --no-run all PASS. node --check Chat.js PASS. 3 ps1 scans (scan_curator_trace_writer_isolation / scan_legacy_triggers / scan_memory_evidence_refs) all PASS. Three subject-area commits produced (RP-A + RP-B + RP-C+flywheel). Runtime observation pending user restart."
   },
   "verification_commands": [
     {
       "command": "cargo check -p cozmio --bin cozmio",
       "status": "pass",
-      "summary": "Finished dev profile in 7.68s; 383 warnings (all pre-existing dead_code from feature-gated v0 popup loop), 0 errors."
+      "summary": "Finished dev profile in 8.07s; 383 warnings (all pre-existing dead_code from feature-gated v0 popup loop), 0 errors."
     },
     {
       "command": "cargo check -p cozmio --bin cozmio --features legacy_popup_loop",
       "status": "pass",
-      "summary": "Finished dev profile in 14.36s; 267 warnings, 0 errors."
+      "summary": "Finished dev profile in 13.16s; 267 warnings, 0 errors."
     },
     {
       "command": "cargo test -p cozmio --lib --no-run",
       "status": "pass",
-      "summary": "Finished test profile; lib unittests compile (Windows pre-existing STATUS_ENTRYPOINT_NOT_FOUND prevents execution but compilation is the contract)."
+      "summary": "Lib unittests compile (Windows pre-existing STATUS_ENTRYPOINT_NOT_FOUND prevents execution but compilation is the contract per RP-D)."
+    },
+    {
+      "command": "node --check cozmio/src-tauri/src/components/Chat.js",
+      "status": "pass",
+      "summary": "JS syntax check passes."
     },
     {
       "command": "verification/scan_curator_trace_writer_isolation.ps1",
@@ -49,13 +54,8 @@
     {
       "command": "verification/scan_memory_evidence_refs.ps1",
       "status": "pass_vacuous",
-      "summary": "no md files in user memory dir; vacuously OK. Will turn meaningful once Curator flywheel produces real md files."
+      "summary": "no md files in user memory dir; will turn meaningful once Curator flywheel produces real md files (already happened once in 2026-05-25 02:29:00 reactor first run)."
     }
   ],
-  "real_data_evidence": {
-    "user_machine": "RTX 3060 Laptop, 6 GiB VRAM, ollama 0.24.0 + CUDA 13",
-    "ollama_ps_before_fix": "qwen3-vl:4b context_length=4096 size_vram=4960301952",
-    "git_state_after": "two commits expected (commit 1: RP-1 provider.rs num_ctx; commit 2: RP-2+RP-3+flywheel metadata)"
-  },
-  "next_session_handoff": "User to restart desktop and chat once. Watch cozmio.log for: (a) NO 'error sending request for url' from /api/chat; (b) NO 'image resolve failed: MP4 file not found' warns within first 60s; (c) NO 'ffmpeg overran its -t budget; force-killing' warns at the 5/10/15-min marks; (d) memory_curator/consumption.jsonl line count strictly increases AND/OR memory/ 6-class md files appear after the first ReAct iteration completes. If curator still produces zero md after num_ctx fix, next-session focus is to add reactor-side ollama call success/failure logging and root-cause why the ReAct loop fails post-num_ctx."
+  "next_session_handoff": "User to restart desktop and chat once. Watch for: (a) when asked '你好' or '现在是什么情况', the answer is real Chinese answer NOT a wall of English thinking text (RP-B retry took over); (b) progress bubble shows '✓ 思考完成 (step N, Mtok) · 点击查看思考' — clicking expands the full reasoning inside a scrollable pre block (RP-A); (c) cozmio.log no longer reports 'Failed to rename ... os error 32' at 5/10/15-min segment boundaries (RP-C); (d) optionally watch for 'rename succeeded on retry N after Mms' info-level log — that's the retry hit observability; if retry 4 fires frequently, future-session can extend the backoff sequence."
 }

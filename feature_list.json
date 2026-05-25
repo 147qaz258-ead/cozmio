@@ -15,6 +15,19 @@
   },
   "features": [
     {
+      "id": "CHAT-EXPERIENCE-AND-MP4-FINALIZE-2026-05-25",
+      "title": "Chat 思考可见 + thinking-only retry + mp4 finalize 文件锁修复",
+      "type": "model_output_validated + traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-25",
+        "summary": "RP-A: ChatResponse.thinking + reactor emit + Chat.js <details> 折叠 + styles.css，让用户能像 Claude Code 一样看到模型思考过程。RP-B: ChatResponse.raw_content + pure fn is_thinking_only + 同 step retry 一次，修第二张截图英文 thinking 当答案的 bug。RP-C: rename_with_sharing_violation_backoff 50/100/200/400ms 修 mp4 finalize 在 Windows 句柄释放滞后时 os error 32 的问题。三主题 commit 拆分。Runtime 验证待用户重启桌面端。"
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-chat-experience-and-mp4-finalize-plan.md。3 个子 agent 协调（RP-A + RP-C 真并行；RP-B 串行接 RP-A 因为共享 provider.rs）。三主题 commit：(c1) RP-A thinking visibility；(c2) RP-B thinking-only retry；(c3) RP-C mp4 finalize backoff + flywheel 三件套。"
+    },
+    {
       "id": "SCREEN-MEMORY-MAINLINE-FIX-2026-05-25",
       "title": "屏幕记忆主线 3 件修复（num_ctx + OCR grace + ffmpeg rotation）",
       "type": "model_output_validated + traditional_software",
