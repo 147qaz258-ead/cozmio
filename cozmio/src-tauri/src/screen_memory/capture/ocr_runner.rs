@@ -325,6 +325,10 @@ fn find_ocr_backend_candidate() -> Option<OcrBackendCandidate> {
                     candidate.backend_config.backend_id,
                     candidate.backend_config.device
                 );
+                log::info!(
+                    "[OcrRunner] OCR backend mode: device={} (single-GPU policy: enable --features ocr_gpu only on >=8 GiB VRAM hardware)",
+                    candidate.backend_config.device
+                );
                 return Some(candidate);
             }
             Err(reason) => {
@@ -350,7 +354,16 @@ fn build_ocr_backend_candidates() -> Vec<OcrBackendCandidate> {
             &mut candidates,
             PathBuf::from(dir),
             "env:COZMIO_OCR_RUNTIME_DIR",
-            OcrBackendConfig::gpu(),
+            {
+                #[cfg(feature = "ocr_gpu")]
+                {
+                    OcrBackendConfig::gpu()
+                }
+                #[cfg(not(feature = "ocr_gpu"))]
+                {
+                    OcrBackendConfig::cpu_safe()
+                }
+            },
         );
     }
 
@@ -359,16 +372,43 @@ fn build_ocr_backend_candidates() -> Vec<OcrBackendCandidate> {
             &mut candidates,
             PathBuf::from(dir),
             "tauri-resource",
-            OcrBackendConfig::gpu(),
+            {
+                #[cfg(feature = "ocr_gpu")]
+                {
+                    OcrBackendConfig::gpu()
+                }
+                #[cfg(not(feature = "ocr_gpu"))]
+                {
+                    OcrBackendConfig::cpu_safe()
+                }
+            },
         );
     }
 
     if let Some(dir) = default_app_data_ocr_runtime_dir() {
-        push_runtime_candidate(&mut candidates, dir, "app-data", OcrBackendConfig::gpu());
+        push_runtime_candidate(&mut candidates, dir, "app-data", {
+            #[cfg(feature = "ocr_gpu")]
+            {
+                OcrBackendConfig::gpu()
+            }
+            #[cfg(not(feature = "ocr_gpu"))]
+            {
+                OcrBackendConfig::cpu_safe()
+            }
+        });
     }
 
     for dir in infer_near_exe_ocr_runtime_dirs() {
-        push_runtime_candidate(&mut candidates, dir, "near-exe", OcrBackendConfig::gpu());
+        push_runtime_candidate(&mut candidates, dir, "near-exe", {
+            #[cfg(feature = "ocr_gpu")]
+            {
+                OcrBackendConfig::gpu()
+            }
+            #[cfg(not(feature = "ocr_gpu"))]
+            {
+                OcrBackendConfig::cpu_safe()
+            }
+        });
     }
 
     let dev_script = dev_daemon_script_path();
@@ -393,7 +433,16 @@ fn build_ocr_backend_candidates() -> Vec<OcrBackendCandidate> {
             candidates.push(OcrBackendCandidate {
                 python_path: p,
                 script_path: script.clone(),
-                backend_config: OcrBackendConfig::gpu(),
+                backend_config: {
+                    #[cfg(feature = "ocr_gpu")]
+                    {
+                        OcrBackendConfig::gpu()
+                    }
+                    #[cfg(not(feature = "ocr_gpu"))]
+                    {
+                        OcrBackendConfig::cpu_safe()
+                    }
+                },
                 source: "dev:gpu_python_path_file".to_string(),
             });
         }
@@ -402,7 +451,16 @@ fn build_ocr_backend_candidates() -> Vec<OcrBackendCandidate> {
             candidates.push(OcrBackendCandidate {
                 python_path: p,
                 script_path: script.clone(),
-                backend_config: OcrBackendConfig::gpu(),
+                backend_config: {
+                    #[cfg(feature = "ocr_gpu")]
+                    {
+                        OcrBackendConfig::gpu()
+                    }
+                    #[cfg(not(feature = "ocr_gpu"))]
+                    {
+                        OcrBackendConfig::cpu_safe()
+                    }
+                },
                 source: "dev:verification_venv_gpu".to_string(),
             });
         }

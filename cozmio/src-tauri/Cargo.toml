@@ -43,6 +43,7 @@ image = "0.25"
 walkdir = "2"
 git2 = { version = "0.19", default-features = false }
 clap = { version = "4", features = ["derive"] }
+async-trait = "0.1"
 
 [dev-dependencies]
 serial_test = "3"
@@ -61,6 +62,13 @@ custom-protocol = ["tauri/custom-protocol"]
 # pending) but do not spawn the loop unless this feature is on.
 # To re-enable: cargo run --features legacy_popup_loop
 legacy_popup_loop = []
+
+# Single-GPU policy: OCR runs on CPU by default so ollama owns the GPU.
+# Enable this on machines with >=8 GiB VRAM where OCR + LLM can coexist on
+# GPU. The gpu() backend code stays compiled in tree (see ocr_runner.rs);
+# this flag only flips which backend the production candidate selectors
+# request. To re-enable GPU OCR: cargo build --features ocr_gpu
+ocr_gpu = []
 
 # Headless eval CLI — runs the recall agent without the Tauri desktop app.
 # Build with: cargo build --bin cozmio-eval
