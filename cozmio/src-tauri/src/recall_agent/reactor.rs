@@ -509,7 +509,7 @@ mod tests {
             concat!("基于以上", "思考立刻"),
             concat!("立刻给出", "最终答案"),
             concat!("无法得出", "完整结论"),
-            "模型调用失败:",
+            concat!("模型调用", "失败:"),
             concat!("⚠️ 此回答", "缺少屏幕证据"),
         ];
         for forbidden in forbidden_fragments {
