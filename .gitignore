@@ -82,3 +82,6 @@ node_modules/
 # Temporary workspace files
 _tmp_*
 *.tmp
+
+# Build check artifacts
+cozmio/target-check/

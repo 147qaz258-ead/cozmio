@@ -1,8 +1,0 @@
-feat(web): make download button reach /api/downloads with 302 redirect
-
-- backend api/downloads/latest gains ?redirect=1 branch returning 302 to S3 signed URL
-- new /api/updates/check endpoint (signed URL + sha256 signature)
-- site-config.downloads.windows -> /api/downloads/latest?platform=windows&redirect=1
-- CozButton routes /api/* and http(s) hrefs through native <a> so the browser actually follows the 302
-
-Verification: tsc --noEmit on web introduces 0 new errors in changed files; IDE diagnostics clean on Primitives.tsx and 7 caller pages.
