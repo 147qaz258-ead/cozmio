@@ -1,41 +1,32 @@
 {
-  "eval_name": "tools_grep_read_collapse_2026-05-25",
-  "generated_at": "2026-05-25T23:50:00+08:00",
+  "eval_name": "existential_prompt_rewrite_2026-05-26",
+  "generated_at": "2026-05-26T23:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1 HTTP backend grep_screen + read_screen; RP-2 tool_client + tool_specs + system prompt 7→4; RP-3 Chat.js NO-OP (dynamic tool_name); RP-4 flywheel + commit",
-  "summary": "Tool surface collapse from 7 to 4 tools. Screen tools: grep_screen (address-only FTS5 search returning segment_id/frame_id/ts/process/window_title/preview) + read_screen (full OCR by frame_id or segment_id, optional image). Memory tools: grep_memory + read_memory unchanged. Old 5 screen tools (search_ocr/list_segments/read_segment/get_screenshot/get_neighbors) fully removed from HTTP routes, tool_client whitelist, provider specs, and system prompt. Root cause: model rational silence when given 35 isolated OCR hits without process/window context.",
+  "scope": "RP-1 system.md existential rewrite; RP-2 session.rs INDEX_MD_CONTENT + provider.rs tool descriptions; RP-3 smoke verification script; RP-4 flywheel sync",
+  "summary": "Existential prompt rewrite for recall_agent. System prompt changed from imperative role-play style to first-person sensory awareness. Removed all '你是/必须/禁止/不允许' command words. Added {{INDEX_MD_CONTENT}} placeholder (renamed from {{MEMORY_INDEX}}) with full INDEX.md injection (no 200-line truncation). Chinese fallback when INDEX.md missing. 4 tool descriptions shortened to ≤80 chars existential voice. Smoke verification script created for runtime validation.",
   "files_touched": [
-    "cozmio/src-tauri/src/screen_memory/http_api/handlers.rs",
-    "cozmio/src-tauri/src/screen_memory/storage/reader.rs",
-    "cozmio/src-tauri/src/screen_memory/types.rs",
-    "cozmio/src-tauri/src/agent_query_api/server.rs",
-    "cozmio/src-tauri/src/recall_agent/tool_client.rs",
-    "cozmio/src-tauri/src/recall_agent/provider.rs",
+    "cozmio/src-tauri/src/recall_agent/prompts/system.md",
     "cozmio/src-tauri/src/recall_agent/session.rs",
-    "cozmio/src-tauri/src/recall_agent/prompts/system.md"
+    "cozmio/src-tauri/src/recall_agent/provider.rs",
+    "verification/existential_prompt_smoke/run.ps1"
   ],
   "rp_summary": {
-    "rp_1_http_backend": "PASS - handlers.rs: 5 old handlers deleted (search_ocr/list_segments/read_segment/get_screenshot/get_neighbors), 2 new handlers added (grep_screen_handler/read_screen_handler). reader.rs: 3 new methods (grep_screen/read_frame_full/read_segment_full) + 4 new types (GrepMatchRow/FrameFullRow/SegmentWindowRow/SegmentFullRow). server.rs: 5 routes collapsed to 2. types.rs: forbidden field tests extended for new types.",
-    "rp_2_tool_client_specs_prompt": "PASS - tool_client.rs ALLOWED_TOOLS 7→4, old tool names hard-rejected with tool_not_in_whitelist error, get_screenshot bytes path removed (image now in JSON body via read_screen with_image=true). provider.rs recall_tool_specs() 7→4 specs matching plan §3.2/3.3 exactly. session.rs test asserts grep_screen/read_screen present, legacy names absent. system.md tool section rewritten per plan §3.5.",
-    "rp_3_chat_js": "NO-OP - Chat.js uses data.tool_name dynamically (line 315-323), no hardcoded old tool names found in any frontend component.",
-    "rp_4_flywheel": "PASS - this file + feature_list.json + claude-progress.txt updated."
+    "rp_1_system_md": "PASS - system.md replaced with §3.2 existential content. No forbidden words (你是/agent/助手/扮演/必须/禁止/不允许). Uses {{INDEX_MD_CONTENT}} placeholder. Sections: 你的感官, 你看不到的, 你的边界, 你的能力上限, 你的长期记忆索引.",
+    "rp_2_session_and_provider": "PASS - session.rs: {{MEMORY_INDEX}} → {{INDEX_MD_CONTENT}}, removed 200-line truncation, Chinese fallback '（你还没积累过长期记忆。）'. provider.rs: 4 tool descriptions shortened (grep_screen: 26 chars, read_screen: 22 chars, grep_memory: 19 chars, read_memory: 18 chars). Tests updated: system_prompt_replaces_index_md_content, system_prompt_injects_full_index_no_truncation, system_prompt_falls_back_when_index_missing, tool_specs_descriptions_use_existential_voice.",
+    "rp_3_smoke_script": "PASS - verification/existential_prompt_smoke/run.ps1 created. Reads latest trace JSONL, finds UserMessage→AgentResponse pairs matching test questions, checks no self-identification (我是 agent/助手/Cozmio) and proper abstention language (不知道/找不到/屏幕上没出现过).",
+    "rp_4_flywheel": "PASS - verification/last_result.json, feature_list.json, claude-progress.txt updated. 3 commits planned."
   },
   "verification_commands": [
     {
-      "command": "cargo check -p cozmio --bin cozmio",
+      "command": "cargo check --manifest-path cozmio/Cargo.toml --lib",
       "status": "pass",
-      "summary": "Finished dev profile. 389 warnings (all pre-existing), 0 errors."
+      "summary": "0 errors. 5 warnings (all pre-existing). Exit code 0."
     },
     {
-      "command": "cargo check -p cozmio --bin cozmio --features ocr_gpu",
+      "command": "cargo test --manifest-path cozmio/Cargo.toml --lib --no-run",
       "status": "pass",
-      "summary": "Finished dev profile. 388 warnings, 0 errors."
-    },
-    {
-      "command": "cargo test -p cozmio --lib --no-run",
-      "status": "pass",
-      "summary": "Finished test profile. lib unittests compile. Runtime execution blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND DLL issue."
+      "summary": "Test binary compiles. Runtime execution blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND DLL issue."
     }
   ],
-  "next_session_handoff": "User restarts desktop. Send a chat message asking '我刚才在干什么'. Watch cozmio.log for: (a) [recall_agent::provider] chat request: ... tools_len=4 (was 7); (b) ToolCall tool_name=grep_screen at least once; (c) ToolCall tool_name=read_screen at least once (if grep hit); (d) AgentResponse.text not empty (model actually answers). If model still silent, check trace JSONL for whether grep_screen returned matches with process/window_title fields populated. Three commits: c1 RP-1 handlers+reader, c2 RP-2+RP-3 tool surface, c3 RP-4 flywheel."
+  "next_session_handoff": "Runtime verification pending: (1) User restarts desktop app. (2) Ask test question 1: '我刚才在干什么？' — model should answer screen activity without self-identifying as agent/助手. (3) Ask test question 2: '我昨天去吃饭吃了什么？' — model should abstain (admit it doesn't know). (4) Run verification/existential_prompt_smoke/run.ps1 to check trace. (5) Verify step 0 completion_tokens ≥ 200 (model should think before calling tools, not generate empty query like ' ')."
 }

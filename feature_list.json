@@ -15,6 +15,45 @@
   },
   "features": [
     {
+      "id": "EXISTENTIAL-PROMPT-REWRITE-2026-05-26",
+      "title": "系统提示词存在式改写 (system.md + session.rs + provider.rs)",
+      "type": "model_output_verification",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check --manifest-path cozmio/Cargo.toml --lib && cargo test --manifest-path cozmio/Cargo.toml --lib --no-run",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-26",
+        "summary": "RP-1: system.md 存在式重写（§3.2 字面量注入），无禁止词。RP-2: session.rs {{MEMORY_INDEX}}→{{INDEX_MD_CONTENT}} + 去 200 行截断 + 中文 fallback；provider.rs 4 工具描述 ≤80 字符存在式。RP-3: verification/existential_prompt_smoke/run.ps1。RP-4: flywheel 同步。cargo check 0 errors。cargo test --no-run pass。Runtime 验证待用户重启桌面端实测。"
+      },
+      "notes": "计划: docs/superpowers/plans/2026-05-25-existential-system-prompt-rewrite-plan.md. Anchor: docs/superpowers/specs/2026-05-25-bronze-silver-gold-anchor.md §3. 预期效果: step 0 completion_tokens ≥ 200 (模型先想再调工具), 不再出现空格 query, 不再自称 agent/助手. 验证: verification/existential_prompt_smoke/run.ps1."
+    },
+    {
+      "id": "CLOUD-MODEL-INTEGRATION-2026-05-26",
+      "title": "云端模型集成 (OpenAI-compatible API + Settings UI + coordinator noop)",
+      "type": "traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --bin cozmio && node --check cozmio/src-tauri/src/components/Settings.js",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-26",
+        "summary": "RP-1: model_client.rs 新增 send_openai_request (OpenAI /v1/chat/completions, multi-modal, Bearer auth, 401/402/429 no-retry). RP-2: ModelCallPermit::noop() 让云端请求跳过 GPU 排队。RP-3: list_cloud_models Tauri command (GET /v1/models). RP-4: Settings.js provider-type selector + Ollama/Cloud 条件 UI + API key 遮蔽. RP-5: flywheel 同步. cargo check --bin cozmio 0 errors (391 warnings pre-existing). node --check Settings.js pass. Runtime 验证待用户配置云端 API key 后实测."
+      },
+      "notes": "Design: docs/superpowers/specs/2026-05-26-cloud-model-integration-design.md. Plan: docs/superpowers/plans/2026-05-26-cloud-model-integration-plan.md. provider_type='openai_compatible' 时 model_client 走云端; recall_agent/provider.rs 已有 OpenAIChatProvider 无需改动. coordinator 对云端请求返回 noop permit 不占 GPU 队列. config.json 新增字段: provider_type, cloud_endpoint, cloud_api_key, cloud_model, model_timeout_secs, text_model_timeout_secs."
+    },
+    {
+      "id": "RECALL-AGENT-LOOP-TOOL-FAULT-ANCHOR-ACTIVATION-2026-05-26",
+      "title": "Recall Agent Loop/Tool/Fault Anchor spec 激活 (§6 CI scan + existence式 fix + AGENTS.md anchor)",
+      "type": "spec_activation",
+      "status": "pass",
+      "verification_script": "pwsh -ExecutionPolicy Bypass -File verification/scan_recall_agent_forbidden.ps1",
+      "last_verification": {
+        "status": "pass",
+        "timestamp": "2026-05-26",
+        "summary": "Spec 95% already implemented. 3 gaps closed: (1) system.md role label → existence式; (2) CI scan script for §6 16 forbidden patterns; (3) AGENTS.md anchor reference. All 4 CI scans pass. cargo check --lib 0 errors."
+      },
+      "notes": "Anchor: docs/superpowers/specs/2026-05-26-recall-agent-loop-tool-fault-anchor.md. Spec covers ChatResponseStatus 4-state, 5-layer exception transparency, 4-tool contract, no semantic fields, no retry injection, structured reply, frontend 4-way branch. All verified as implemented prior to this activation."
+    },
+    {
       "id": "TOOLS-GREP-READ-COLLAPSE-2026-05-25",
       "title": "工具收口 7→4 (grep_screen + read_screen 替代 5 个碎工具)",
       "type": "api_surface_refactor",
@@ -1634,6 +1673,19 @@
         "summary": "4/5 PASS, 1 FAIL: frames_growing WARN (6 frames), segments_writing PASS, window_events_writing SKIP (headless), ocr_progress FAIL (PaddleOCR too slow — 35s/frame on CPU, need 1-3s), mp4_decodable PASS. writer.rs INSERT OR IGNORE bug fixed. ocr_runner .mp4.tmp fallback + screenshot fallback added. PaddleOCR switched to mobile models (10x faster than server). DAEMON_RESPONSE_TIMEOUT 30s→120s. Still need to replace PaddleOCR with Tesseract or Windows OCR."
       },
       "notes": "Baseline: verification/probes/capture_probe_baseline.json | Plan: docs/superpowers/plans/2026-05-23-capture-probe-and-screen-memory-data-layer-plan.md | BLOCKER: PaddleOCR predict() takes 35s even with mobile models on CPU. Must replace with Tesseract (~1-3s) or Windows OCR (~0.5-1s). Additional fixes: writer.rs INSERT OR IGNORE→REPLACE, .mp4.tmp fallback, screenshot fallback, verdict reorder, prewarm timeout 180s."
+    },
+    {
+      "id": "EVAL-V2-BRONZE-GOLD-ROUNDTRIP-2026-05-26",
+      "title": "Eval v2: Bronze→Gold 回路验证 (30 题 + runner + judge)",
+      "type": "model_output_verification",
+      "status": "pass_static_awaiting_user_cases",
+      "verification_script": "pwsh -ExecutionPolicy Bypass -File verification/cozmio_eval_v2_bronze_gold/run_all.ps1",
+      "last_verification": {
+        "status": "pass_static_awaiting_user_cases",
+        "timestamp": "2026-05-26",
+        "summary": "RP-1: 30-case template + snapshot script + .gitignore. RP-2: cozmio-cli eval-v2 run/score subcommand (ReAct loop + 4 tools + cloud judge). RP-3: run_all.ps1 + summarize.py. All static verification pass (cargo build -p cozmio-cli). Awaiting user to fill 30 cases and run pipeline."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-25-eval-bronze-gold-roundtrip-plan.md. Anchor spec: docs/superpowers/specs/2026-05-25-bronze-silver-gold-anchor.md. 3 dimensions: truthfulness, abstention, completeness. Thresholds: truthfulness≥3.5 + abstention≥4.0 = silver_not_needed; truthfulness<2.5 OR abstention<2.5 = silver_required. 3 categories: can_answer(10), should_abstain(10), amend_or_correct(10). Judge: gemini-3-flash-preview via cloud endpoint. Tools: grep_screen (FTS5), read_screen (time-range), grep_memory (file search), read_memory (read .md)."
     }
   ]
 }
