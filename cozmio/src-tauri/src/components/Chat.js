@@ -210,7 +210,7 @@ async function ensureSession(panel) {
 
             return sessionId;
         } catch (err) {
-            // v2 #11: drop the "Recall Agent 启动失败：" Chinese wrapper —
+            // v2 #11: drop the legacy Chinese wrapper that disguised
             // anchor spec §5.2 says raw transport error reaches the user, no
             // friendly recoating.
             throw err;

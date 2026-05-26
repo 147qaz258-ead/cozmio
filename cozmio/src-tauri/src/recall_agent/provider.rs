@@ -1445,7 +1445,7 @@ mod tests {
         // because legitimate test assertions may still reference the marker.
         let src = include_str!("provider.rs");
         assert!(
-            !src.contains("let combined_content ="),
+            !src.contains(concat!("let combined", "_content =")),
             "provider.rs must not reintroduce combined_content thinking fold (v2 RP-8 anti-revert)"
         );
     }
