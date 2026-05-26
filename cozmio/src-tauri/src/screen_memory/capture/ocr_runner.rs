@@ -93,9 +93,12 @@ const DAEMON_SCRIPT_NAME: &str = "paddle_ocr_daemon.py";
 /// missing-file regression is still visible.
 const OCR_STARTUP_GRACE: Duration = Duration::from_secs(60);
 
-/// Maximum Hamming distance for two frames to be considered "same content".
-/// At 64-bit hash, 5 bits difference容忍 JPEG 压缩噪声和亚像素级变化。
-const CHANGE_DETECT_MAX_HAMMING: u32 = 5;
+/// Mind: dHash itself stays — it is a 64-bit perceptual hash, a Bronze §2
+/// mechanical derivation of pixel data. What we removed (WIRE-03,
+/// mainline-wiring-fixes-design §3.3) is the threshold "≤ 5 bits ≈ same
+/// frame" that decided what counts as a duplicate. Strict equality is the
+/// only purely mechanical comparison we can apply here; any ε > 0 tolerance
+/// is a semantic call and belongs to the model layer.
 
 #[derive(Debug, Clone)]
 struct OcrBackendConfig {
@@ -1514,10 +1517,7 @@ fn run_worker_loop(
 
         let current_hash = compute_image_hash(&image_path);
         let is_duplicate = match (current_hash, core.prev_frame_hash) {
-            (Some(cur), Some(prev)) => {
-                let dist = (cur ^ prev).count_ones();
-                dist <= CHANGE_DETECT_MAX_HAMMING
-            }
+            (Some(cur), Some(prev)) => cur == prev,
             _ => false,
         };
 
