@@ -92,6 +92,10 @@ impl ScreenMemoryWriter {
                     count += 1;
                 }
                 WriteRequest::AppendUrlVisits(visits) => {
+                    // NOT WIRED IN v1 — see types::UrlVisitFact doc comment.
+                    // Path retained so a future browser-UIA / screenpipe-URL
+                    // producer can light up without schema migration.
+                    // mainline-wiring-anchor §3.4 WIRE-06.
                     for v in &visits {
                         tx.execute(
                             "INSERT OR IGNORE INTO url_visits (visit_id, timestamp_ms, url, nearest_frame_id) VALUES (?1,?2,?3,?4)",

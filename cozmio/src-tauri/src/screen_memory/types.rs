@@ -83,6 +83,20 @@ pub struct SegmentFact {
 }
 
 /// A browser URL visit event.
+///
+/// **NOT WIRED IN v1.** No producer writes this fact today.
+///
+/// Anchors:
+/// - `docs/superpowers/specs/2026-05-26-mainline-wiring-anchor.md` §3.4 WIRE-06
+/// - `docs/superpowers/specs/2026-05-26-mainline-wiring-fixes-design.md` §3.5
+///
+/// The schema, the `WriteRequest::AppendUrlVisits` arm in
+/// `storage::writer`, and this struct are all retained verbatim so a
+/// future browser-UIA / screenpipe-URL producer can light up without a
+/// schema migration. Reading `url_visits` is allowed (it returns empty
+/// until a producer is wired). v1 is Windows-only and we have not yet
+/// committed to UIA or screenpipe URL ingest, so the table is left
+/// dormant rather than removed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrlVisitFact {
     pub visit_id: String, // ULID
