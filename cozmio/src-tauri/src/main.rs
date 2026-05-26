@@ -509,6 +509,13 @@ mod cozmio {
                         log::error!("Failed to ensure screen_memory schema: {}", e);
                         return;
                     }
+                    // WIRE-05: backfill historical frames.window_event_id rows
+                    // (~33 k NULL on production audit, 5/26). The migration
+                    // is idempotent (tag in import_state) so subsequent
+                    // startups are no-ops. Run before the writer + supervisor
+                    // come up so write-time `lookup_window_event_id_at` can
+                    // assume the schema invariant is consistent.
+                    crate::screen_memory::storage::migrations::run_migrations(&sm_paths.db_path);
                     let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
 
                     // Spawn writer flush loop in a dedicated thread

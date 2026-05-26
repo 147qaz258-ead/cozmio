@@ -52,6 +52,12 @@ pub struct CaptureSupervisor {
     /// data_dir; they are read-only.
     fact_stream_reader: FactStreamReader,
 
+    /// Path to the screen_memory SQLite. Used by `tick` to look up the
+    /// nearest `window_event_id` at frame.timestamp_ms before forwarding
+    /// the frame to the writer (WIRE-05). Read-only access, opened with
+    /// SQLITE_OPEN_READ_ONLY each tick.
+    db_path: PathBuf,
+
     last_window_meta_import_at: Instant,
 }
 
@@ -91,7 +97,8 @@ impl CaptureSupervisor {
 
         // Build the reader passed into the linker (consumed there)…
         let linker_reader = FactStreamReader::new(FactStreamStorage::new(&fact_stream_data_dir));
-        let window_meta_linker = WindowMetaLinker::new(linker_reader, writer_tx.clone(), db_path);
+        let window_meta_linker =
+            WindowMetaLinker::new(linker_reader, writer_tx.clone(), db_path.clone());
 
         // …and the reader the supervisor keeps for `latest_window_meta`.
         let fact_stream_reader =
@@ -111,6 +118,7 @@ impl CaptureSupervisor {
             ocr_runner,
             window_meta_linker,
             fact_stream_reader,
+            db_path,
             last_window_meta_import_at,
         }
     }
@@ -131,7 +139,15 @@ impl CaptureSupervisor {
     /// Called every second in the background loop.
     /// Drives all four subsystems in order.
     pub fn tick(&mut self) -> Option<FrameFact> {
-        let frame = self.recorder.tick()?;
+        let mut frame = self.recorder.tick()?;
+
+        // WIRE-05: tag the frame with the nearest window_event_id BEFORE
+        // forwarding to the writer. window_events.event_id ≤ frame.ts is a
+        // mechanical relation between Bronze rows already on disk
+        // (Bronze §2 "关联已有事实之间的时间 / id 关系" is allowed). If no
+        // qualifying event exists yet (early bootstrap, very first frames),
+        // we leave window_event_id = None.
+        frame.window_event_id = lookup_window_event_id_at(&self.db_path, frame.timestamp_ms);
 
         // 1. Forward to writer for the frames table.
         let _ = self
@@ -211,6 +227,55 @@ impl CaptureSupervisor {
                 log::debug!("[screen_memory] fact_stream read failed: {}", e);
                 (None, None)
             }
+        }
+    }
+}
+
+/// Look up the event_id of the most recent `window_events` row whose
+/// `timestamp_ms` is ≤ the given frame timestamp.
+///
+/// WIRE-05 (mainline-wiring-anchor §3.4 / mainline-wiring-fixes-design §3.4):
+/// before this commit `frames.window_event_id` was always None (33267 of
+/// 33267 rows on the production audit), even though the schema describes
+/// a bidirectional link and `reader.rs` joins on it for grep_screen
+/// previews. The reader-side join silently returned empty.
+///
+/// This is a Bronze §2 mechanical relation: it relates two existing rows
+/// in time order without inventing any fact. If no qualifying event exists
+/// (very first frames before fact_stream has emitted anything), we return
+/// None — the column is NULL-able and downstream readers handle that.
+///
+/// SQL failures are logged at warn and treated as None: a transient DB
+/// lock during capture is not fatal — the column ends up NULL and the
+/// migration in `storage::migrations::run_migrations` will backfill it on
+/// the next startup.
+fn lookup_window_event_id_at(db_path: &std::path::Path, ts_ms: i64) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags};
+    let conn = match Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!(
+                "[screen_memory] window_event lookup: open db failed ({}), frame.window_event_id=None",
+                e
+            );
+            return None;
+        }
+    };
+    match conn.query_row(
+        "SELECT event_id FROM window_events \
+         WHERE timestamp_ms <= ?1 \
+         ORDER BY timestamp_ms DESC LIMIT 1",
+        rusqlite::params![ts_ms],
+        |r| r.get::<_, String>(0),
+    ) {
+        Ok(eid) => Some(eid),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => {
+            log::warn!(
+                "[screen_memory] window_event lookup: query failed ({}), frame.window_event_id=None",
+                e
+            );
+            None
         }
     }
 }
