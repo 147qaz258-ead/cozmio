@@ -295,11 +295,25 @@ pub trait ChatProvider: Send + Sync {
 /// - `"ollama"` → `OllamaChatProvider`
 /// - `"openai_compatible"` → validates config fields, returns `OpenAICompatibleProvider`
 pub fn create_provider(config: &Config) -> Result<Box<dyn ChatProvider>, String> {
+    create_provider_with_source(config, "recall_agent")
+}
+
+/// Like `create_provider` but tags the provider with an explicit
+/// `request_source` so the global ModelCallCoordinator can route the
+/// resulting calls to the right priority class (e.g. `"memory_curator"`
+/// → Low + allow_wait=false). The string must be a key understood by
+/// `model_call_coordinator::classify_request_source`; unknown tags fall
+/// through to the coordinator's default classification.
+pub fn create_provider_with_source(
+    config: &Config,
+    request_source: &'static str,
+) -> Result<Box<dyn ChatProvider>, String> {
     match config.provider_type.as_str() {
-        "ollama" => Ok(Box::new(OllamaChatProvider::new(
+        "ollama" => Ok(Box::new(OllamaChatProvider::new_with_source(
             &config.ollama_url,
             &config.model_name,
             600,
+            request_source,
         ))),
         "openai_compatible" => {
             if config.cloud_api_key.is_empty() {
@@ -308,6 +322,11 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn ChatProvider>, String>
             if config.cloud_endpoint.is_empty() {
                 return Err("cloud_endpoint is required for openai_compatible provider".into());
             }
+            // OpenAICompatibleProvider does not yet route through the
+            // ModelCallCoordinator, so request_source is informational
+            // only at this provider; the coordinator hook is added when
+            // cloud-side concurrency policy is decided.
+            let _ = request_source;
             Ok(Box::new(OpenAICompatibleProvider::new(
                 &config.cloud_endpoint,
                 &config.cloud_api_key,

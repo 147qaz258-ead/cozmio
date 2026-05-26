@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::memory_curator::{ledger, paths::CuratorPaths, reactor, schema::*};
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::provider::OllamaChatProvider;
+use crate::recall_agent::provider::ChatProvider;
 use crate::recall_agent::trace::{read_trace_file, TraceEventOwned};
 
 /// Snapshot of detection inputs used by check_triggers — kept as a struct
@@ -34,7 +34,7 @@ pub struct TriggerContext<'a> {
 pub fn spawn_trigger_loop(
     paths: CuratorPaths,
     recall_paths: RecallAgentPaths,
-    provider: Arc<OllamaChatProvider>,
+    provider: Arc<dyn ChatProvider>,
     effective_model: Arc<RwLock<String>>,
     cozmio_version: String,
 ) -> JoinHandle<()> {
@@ -854,11 +854,16 @@ mod tests {
     #[tokio::test]
     async fn spawn_trigger_loop_compiles_and_aborts() {
         let (_t, cp, rp) = setup();
-        let provider = Arc::new(OllamaChatProvider::new(
-            "http://127.0.0.1:11434",
-            "test-model",
-            30,
-        ));
+        // Cast to Arc<dyn ChatProvider> to mirror the production wiring
+        // path (main.rs builds the provider via create_provider_with_source
+        // and hands curator a trait object). WIRE-02.
+        let provider: Arc<dyn ChatProvider> = Arc::new(
+            crate::recall_agent::provider::OllamaChatProvider::new(
+                "http://127.0.0.1:11434",
+                "test-model",
+                30,
+            ),
+        );
         let model = Arc::new(RwLock::new("test-model".to_string()));
         let handle = spawn_trigger_loop(cp, rp, provider, model, "0.1.0".to_string());
         // Don't wait for the 60s tick — just verify we can abort the task.

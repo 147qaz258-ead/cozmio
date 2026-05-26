@@ -27,7 +27,7 @@ use crate::memory_curator::schema::{
 use crate::memory_curator::system_prompt;
 use crate::memory_curator::tools::{self, CURATOR_ALLOWED_TOOLS};
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::provider::{ChatMessage, OllamaChatProvider, ToolCallRequest};
+use crate::recall_agent::provider::{ChatMessage, ChatProvider, ToolCallRequest};
 
 /// Singleton lock to prevent concurrent Curator runs (spec §2 "Curator 不能并发跑多个实例").
 fn curator_run_lock() -> &'static Mutex<()> {
@@ -53,7 +53,7 @@ pub async fn run_curator_once(
     reason: TriggerReason,
     paths: &CuratorPaths,
     recall_paths: &RecallAgentPaths,
-    provider: &OllamaChatProvider,
+    provider: &dyn ChatProvider,
     effective_model: &str,
     cozmio_version: &str,
 ) -> CuratorRunResult {
@@ -257,7 +257,7 @@ async fn run_loop_inner(
     mut messages: Vec<ChatMessage>,
     paths: &CuratorPaths,
     recall_paths: &RecallAgentPaths,
-    provider: &OllamaChatProvider,
+    provider: &dyn ChatProvider,
     state: &mut LoopState,
 ) -> Result<(), String> {
     let tools = tools::curator_tool_specs();
@@ -273,7 +273,20 @@ async fn run_loop_inner(
             return Ok(());
         }
 
-        let chat_result = match provider.chat(&messages, &tools).await {
+        // Drive the streaming trait method directly with a no-op sink so
+        // curator stays purely behind `dyn ChatProvider`. WIRE-02 (provider
+        // trait dispatch): we deliberately do not bind to OllamaChatProvider
+        // or its inherent `chat()` shim — that would re-couple the curator
+        // to a single concrete provider and re-introduce the cloud-config
+        // hard-fail that mainline-wiring-anchor §3.1 logged.
+        let chat_result = match provider
+            .chat_with_chunks(
+                &messages,
+                &tools,
+                &mut crate::recall_agent::provider::NoopChatChunkSink,
+            )
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 state.total_steps = step;

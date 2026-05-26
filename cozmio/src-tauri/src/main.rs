@@ -574,17 +574,32 @@ mod cozmio {
                     }
 
                     let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());
-                    // Tag the provider as "memory_curator" so the global
-                    // ModelCallCoordinator routes its calls to Low priority +
-                    // allow_wait=false: curator must yield to user-driven
-                    // recall_agent / chat_with_memory requests instead of
-                    // queuing behind them and blocking the user.
-                    let provider = Arc::new(crate::recall_agent::provider::OllamaChatProvider::new_with_source(
-                        &cfg.ollama_url,
-                        &effective_model,
-                        cfg.model_timeout_secs,
-                        "memory_curator",
-                    ));
+                    // WIRE-02 (mainline-wiring-anchor §3.1): build the provider
+                    // through the trait factory so when the user switches
+                    // provider_type to "openai_compatible", curator follows.
+                    // The factory tags this provider with request_source
+                    // = "memory_curator" so the global ModelCallCoordinator
+                    // routes its calls to Low priority + allow_wait=false:
+                    // curator must yield to user-driven recall_agent /
+                    // chat_with_memory requests instead of queuing behind
+                    // them. If the factory rejects (cloud config invalid),
+                    // we log and skip spawning — never silently fall back
+                    // to ollama (mainline-wiring-fixes-design §4.2).
+                    let provider: Arc<dyn crate::recall_agent::provider::ChatProvider> =
+                        match crate::recall_agent::provider::create_provider_with_source(
+                            &cfg,
+                            "memory_curator",
+                        ) {
+                            Ok(p) => Arc::from(p),
+                            Err(e) => {
+                                log::error!(
+                                    "[memory_curator] create_provider failed: {} — \
+                                     curator will not start",
+                                    e
+                                );
+                                return;
+                            }
+                        };
                     let effective_model_arc = Arc::new(RwLock::new(effective_model.clone()));
                     let cozmio_version = env!("CARGO_PKG_VERSION").to_string();
 
