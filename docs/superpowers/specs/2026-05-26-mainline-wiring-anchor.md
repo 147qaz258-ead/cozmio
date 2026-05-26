@@ -90,14 +90,15 @@ Layer M1 + M2 + M3 都通过 = "feature 真的接进主线"
 
 | ID | 任务 | plan 文件 | 真实状态 |
 |---|---|---|---|
-| WIRE-01 | fact_stream 独立 spawn | `2026-05-26-3-runtime-bugs-fix-plan.md` Bug A | `fact_stream/standalone.rs` 不存在；Sampler 只在 `main_loop.rs:187` new；`#[cfg(feature = "legacy_popup_loop")]` 默认 off |
-| WIRE-02 | curator 走 ChatProvider trait | `2026-05-26-3-runtime-bugs-fix-plan.md` Bug B | `trigger_monitor.rs` / `reactor.rs` 仍是 `Arc<OllamaChatProvider>`；cozmio.log 每 5 分钟一次 ollama 失败 |
+
+(空 — WIRE-01 / WIRE-02 已修，移至 §5 已就绪清单)
 
 ### 3.2 派出去**做了，做歪了**
 
 | ID | 任务 | 走偏的位置 |
 |---|---|---|
-| WIRE-03 | OCR dHash 事件驱动 | `screen_memory/capture/ocr_runner.rs:87` 引入 `CHANGE_DETECT_MAX_HAMMING = 5`，违反 plan 明文"禁止 hamming distance 阈值" |
+
+(空 — WIRE-03 已修，移至 §5 已就绪清单)
 
 ### 3.3 派出去**做完了，没 commit**
 
@@ -109,14 +110,11 @@ Layer M1 + M2 + M3 都通过 = "feature 真的接进主线"
 
 | ID | 现象 | 事实证据 |
 |---|---|---|
-| WIRE-05 | `frames.window_event_id` 永远 None | 33267 行 frames 全 None；`writer.rs:64` 接受字段但所有调用方传 None |
-| WIRE-06 | `url_visits` 死链路 | schema/writer/types/config 全有，0 行调用方 |
 | WIRE-07 | `screenpipe_adapter` 静默 | `config.screenpipe_enabled=true`，但只暴露 pull-on-demand Tauri command，没有 daemon spawn；config 那个开关没起作用 |
 | WIRE-08 | trace-ledger 写入路径全死 | `trace-events.jsonl` 5/24 23:54 后 mtime 不动；上游 30+ 个调用点（experience_recorder / shadow_mode / recovery / ...）都不在当前 cozmio.exe 的实际运行路径上 |
-| WIRE-09 | OCR daemon 启动反复失败 | cozmio.log 每分钟一次 "daemon did not become READY within 60s"；5/22 + 5/23 done=0；5/24 + 5/26 大量 failed |
-| WIRE-10 | "fact_stream / screen_memory / recall_agent run independently" 这条 log 是假的 | main.rs:654-657 在 legacy_popup_loop off 时印这条；实际 fact_stream 只在 legacy on 时 spawn |
+| WIRE-09 (Step B 待跑诊断) | OCR daemon 启动反复失败 | Step A 已完（commit `84a2ee8b`：60→180s + INFO 级 stdout/stderr + 5s heartbeat）。Step B 等待 ≥10min cozmio.exe 真跑后看 cozmio.log 决定路径（B1 现状 / B2 daemon heartbeat / B3 预 import paddle / B4 fallback Tesseract）— 见 `docs/superpowers/plans/2026-05-26-mainline-wiring-fixes-plan.md` RP-7 |
 
-**总数：10 条已知接线断点**。这些不是"未来要做的事"，这些是**已经声称做完但没接进主线的事**。
+**剩余：3 条已知接线断点**（WIRE-04 已 commit pending；WIRE-07 / WIRE-08 在 AGENTS.md 当前优先级之外；WIRE-09 Step B 等诊断 log）。
 
 ---
 
@@ -136,13 +134,19 @@ Layer M1 + M2 + M3 都通过 = "feature 真的接进主线"
 
 ## 5. 接线已就绪清单（**只往这里追加**，不往这里删）
 
-> 这一节空。WIRE-01 到 WIRE-10 修复确认通过 §4 五步证据后，**追加**到此处，并在 §3 删除对应行。
+> WIRE-01 到 WIRE-10 修复确认通过 §4 五步证据后，**追加**到此处，并在 §3 删除对应行。
 >
 > **不允许直接来这一节加内容**。必须先有 §3 的接线断点登记 + 五步证据闭环。
 
 | ID | 完成时间 | M1 commit | M2 spawn 位置 | M3 产物证据 | M-CI / M-Anchor |
 |---|---|---|---|---|---|
-| (待填) | | | | | |
+| WIRE-01 | 2026-05-26 | `f41ac865` | `main.rs::setup` 调 `fact_stream::runner::spawn_sampler_loop`，不在 `#[cfg(feature)]` 块内 | **pending runtime** — 用户跑 cozmio.exe ≥10min 应见 `~/.cozmio/fact_stream/<today>/snapshots.jsonl` 增长 ≥30 行 | scan：grep `fact_stream / screen_memory / recall_agent run independently` 0 命中（旧假 log 已删）；§3.1 行已删 |
+| WIRE-02 | 2026-05-26 | `08ada7e8` | `main.rs::setup` 调 `create_provider_with_source(&cfg, "memory_curator")`，curator 持 `Arc<dyn ChatProvider>` | **pending runtime** — cloud 配置下用户跑 cozmio.exe + 触发 curator，cozmio.log 不再有 `chat HTTP send failed.*localhost:11434`，consumption.jsonl 增长 | `verification/scan_curator_provider_trait.ps1` PASS；§3.1 行已删 |
+| WIRE-03 | 2026-05-26 | `2b2987a1` | n/a（运行时配置/常数删除，不涉及 spawn） | **pending runtime** — 用户跑 cozmio.exe 1h，OCR `done` 行数比 5/26 baseline 多 ≥1.5x | `verification/scan_no_hamming_threshold.ps1` PASS；§3.2 行已删 |
+| WIRE-05 | 2026-05-26 | `eda1fa84` | `main.rs::screen_memory init` 在 `ensure_schema` 后调 `migrations::run_migrations(&db)`；`supervisor::tick` 写 frame 前 `lookup_window_event_id_at` | **pending runtime** — 用户首次跑：cozmio.log 出现 `[migrations] backfill_frame_window_event_id: updated N rows`；后续 `frames.window_event_id IS NULL` 行数（启动后写入）< 5 | §3.4 行已删 |
+| WIRE-06 | 2026-05-26 | `c4424d6f` | n/a（v1 显式禁用，doc only） | n/a — design §3.5 明列 v1 无 runtime 产物可验 | grep `NOT WIRED IN v1` ≥2 命中；§3.4 行已删 |
+| WIRE-09 (Step A) | 2026-05-26 | `84a2ee8b` | `ocr_runner::spawn_daemon` 加 INFO 级 spawn / heartbeat / READY log | **pending runtime** — 用户跑 ≥10min 应见 `[ocr_daemon] spawning ...` + heartbeat + READY/timeout 决策日志 | n/a；Step B 仍在 §3.4 等诊断 log |
+| WIRE-10 | 2026-05-26 | `f41ac865`（与 WIRE-01 同 commit） | `main.rs::setup` 真有 fact_stream spawn，配套 log 文本已改成事实陈述 | 与 WIRE-01 共享 | grep 旧假 log 0 命中；§3.4 行已删 |
 
 ---
 

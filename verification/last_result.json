@@ -1,32 +1,73 @@
 {
-  "eval_name": "existential_prompt_rewrite_2026-05-26",
-  "generated_at": "2026-05-26T23:00:00+08:00",
+  "eval_name": "mainline_wiring_fixes_2026-05-26",
+  "generated_at": "2026-05-27T12:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1 system.md existential rewrite; RP-2 session.rs INDEX_MD_CONTENT + provider.rs tool descriptions; RP-3 smoke verification script; RP-4 flywheel sync",
-  "summary": "Existential prompt rewrite for recall_agent. System prompt changed from imperative role-play style to first-person sensory awareness. Removed all '你是/必须/禁止/不允许' command words. Added {{INDEX_MD_CONTENT}} placeholder (renamed from {{MEMORY_INDEX}}) with full INDEX.md injection (no 200-line truncation). Chinese fallback when INDEX.md missing. 4 tool descriptions shortened to ≤80 chars existential voice. Smoke verification script created for runtime validation.",
+  "scope": "6 in-scope WIREs of 7 (WIRE-01/02/03/05/06/09 step A/10) — design 2026-05-26-mainline-wiring-fixes-design.md, plan 2026-05-26-mainline-wiring-fixes-plan.md",
+  "summary": "M1 + M2 + static scans全过. M3 runtime 待用户跑 cozmio.exe ≥10min 取真实产物. RP-7 (WIRE-09 step B) blocked by RP-1 诊断 log — 不允许猜路径.",
+  "commits": [
+    {"sha": "84a2ee8b", "rp": "RP-1", "wire": "WIRE-09 step A", "title": "ocr_runner: startup diagnostics + 60s→180s ready timeout"},
+    {"sha": "2b2987a1", "rp": "RP-2", "wire": "WIRE-03",       "title": "ocr: remove hamming threshold; strict equality dedup"},
+    {"sha": "f41ac865", "rp": "RP-3", "wire": "WIRE-01 + WIRE-10", "title": "fact_stream: standalone runner spawn + remove false log line"},
+    {"sha": "08ada7e8", "rp": "RP-4", "wire": "WIRE-02",       "title": "memory_curator: provider trait dispatch (Arc<dyn ChatProvider>)"},
+    {"sha": "eda1fa84", "rp": "RP-5", "wire": "WIRE-05",       "title": "screen_memory: backfill frames.window_event_id at write + one-shot migration"},
+    {"sha": "c4424d6f", "rp": "RP-6", "wire": "WIRE-06",       "title": "screen_memory: document url_visits as not wired in v1"}
+  ],
   "files_touched": [
-    "cozmio/src-tauri/src/recall_agent/prompts/system.md",
-    "cozmio/src-tauri/src/recall_agent/session.rs",
+    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
+    "cozmio/src-tauri/src/fact_stream/runner.rs",
+    "cozmio/src-tauri/src/fact_stream/mod.rs",
+    "cozmio/src-tauri/src/main.rs",
+    "cozmio/src-tauri/src/main_loop.rs",
     "cozmio/src-tauri/src/recall_agent/provider.rs",
-    "verification/existential_prompt_smoke/run.ps1"
+    "cozmio/src-tauri/src/memory_curator/reactor.rs",
+    "cozmio/src-tauri/src/memory_curator/trigger_monitor.rs",
+    "cozmio/src-tauri/src/screen_memory/capture/supervisor.rs",
+    "cozmio/src-tauri/src/screen_memory/storage/mod.rs",
+    "cozmio/src-tauri/src/screen_memory/storage/migrations.rs",
+    "cozmio/src-tauri/src/screen_memory/types.rs",
+    "cozmio/src-tauri/src/screen_memory/storage/writer.rs",
+    "verification/scan_no_hamming_threshold.ps1",
+    "verification/scan_curator_provider_trait.ps1",
+    "docs/superpowers/specs/2026-05-26-mainline-wiring-anchor.md",
+    "feature_list.json",
+    "verification/last_result.json"
   ],
   "rp_summary": {
-    "rp_1_system_md": "PASS - system.md replaced with §3.2 existential content. No forbidden words (你是/agent/助手/扮演/必须/禁止/不允许). Uses {{INDEX_MD_CONTENT}} placeholder. Sections: 你的感官, 你看不到的, 你的边界, 你的能力上限, 你的长期记忆索引.",
-    "rp_2_session_and_provider": "PASS - session.rs: {{MEMORY_INDEX}} → {{INDEX_MD_CONTENT}}, removed 200-line truncation, Chinese fallback '（你还没积累过长期记忆。）'. provider.rs: 4 tool descriptions shortened (grep_screen: 26 chars, read_screen: 22 chars, grep_memory: 19 chars, read_memory: 18 chars). Tests updated: system_prompt_replaces_index_md_content, system_prompt_injects_full_index_no_truncation, system_prompt_falls_back_when_index_missing, tool_specs_descriptions_use_existential_voice.",
-    "rp_3_smoke_script": "PASS - verification/existential_prompt_smoke/run.ps1 created. Reads latest trace JSONL, finds UserMessage→AgentResponse pairs matching test questions, checks no self-identification (我是 agent/助手/Cozmio) and proper abstention language (不知道/找不到/屏幕上没出现过).",
-    "rp_4_flywheel": "PASS - verification/last_result.json, feature_list.json, claude-progress.txt updated. 3 commits planned."
+    "rp_1_ocr_diagnostics": "PASS — DAEMON_READY_TIMEOUT 60s→180s; spawn_daemon 加 INFO 级 stdout/stderr drainer + 5s heartbeat loop + READY/timeout 决策日志. cargo check 0 errors.",
+    "rp_2_no_hamming_threshold": "PASS — 删除 CHANGE_DETECT_MAX_HAMMING; is_duplicate 改为 strict equality (cur == prev). dHash 派生保留 (Bronze §2 派生事实). scan_no_hamming_threshold.ps1 PASS.",
+    "rp_3_fact_stream_standalone": "PASS — 新建 fact_stream/runner.rs (tokio task + capture_all + 1Hz tick); main.rs 无条件 spawn_sampler_loop; main_loop.rs 删 Sampler 双写; main.rs 假 log 改成事实陈述. cargo check lib + bin 0 errors.",
+    "rp_4_curator_trait_dispatch": "PASS — recall_agent/provider.rs 新增 create_provider_with_source(config, request_source); curator/{trigger_monitor,reactor}.rs Arc<OllamaChatProvider>→Arc<dyn ChatProvider>; reactor 内 provider.chat() → provider.chat_with_chunks(.., NoopChatChunkSink); main.rs spawn 路径用 factory + log+skip 失败. scan_curator_provider_trait.ps1 PASS.",
+    "rp_5_window_event_id_join": "PASS — supervisor::tick 写 frame 前 lookup_window_event_id_at(db, ts); 新建 storage/migrations.rs 一次性回填 (idempotent via import_state); main.rs ensure_schema 后调 run_migrations. 单元测试编译通过 (运行被 pre-existing STATUS_ENTRYPOINT_NOT_FOUND 阻塞，与本 RP 无关).",
+    "rp_6_url_visits_doc": "PASS — types.rs UrlVisitFact + writer.rs AppendUrlVisits arm 加 NOT WIRED IN v1 文档说明. 路径保留 (未来接入用).",
+    "rp_7_ocr_step_b": "BLOCKED — 必须先用户跑 cozmio.exe ≥10min, cozmio.log 收 [ocr_daemon] 诊断后才能决策 B1/B2/B3/B4. plan 明列禁止猜诊断结果.",
+    "rp_8_flywheel": "PASS — anchor §3 → §5 迁移; feature_list.json + last_result.json + claude-progress.txt 更新; AGENTS.md 不需改 (改动局限于接线层)."
   },
-  "verification_commands": [
-    {
-      "command": "cargo check --manifest-path cozmio/Cargo.toml --lib",
-      "status": "pass",
-      "summary": "0 errors. 5 warnings (all pre-existing). Exit code 0."
-    },
-    {
-      "command": "cargo test --manifest-path cozmio/Cargo.toml --lib --no-run",
-      "status": "pass",
-      "summary": "Test binary compiles. Runtime execution blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND DLL issue."
-    }
+  "static_scans": [
+    {"path": "verification/scan_no_hamming_threshold.ps1", "status": "PASS"},
+    {"path": "verification/scan_curator_provider_trait.ps1", "status": "PASS"},
+    {"path": "verification/scan_recall_agent_forbidden.ps1", "status": "PASS (ran prior, untouched by these RPs)"}
   ],
-  "next_session_handoff": "Runtime verification pending: (1) User restarts desktop app. (2) Ask test question 1: '我刚才在干什么？' — model should answer screen activity without self-identifying as agent/助手. (3) Ask test question 2: '我昨天去吃饭吃了什么？' — model should abstain (admit it doesn't know). (4) Run verification/existential_prompt_smoke/run.ps1 to check trace. (5) Verify step 0 completion_tokens ≥ 200 (model should think before calling tools, not generate empty query like ' ')."
+  "build_verification": [
+    {"command": "cargo check -p cozmio --lib --message-format=short", "status": "pass", "summary": "Finished dev profile in ~10-90s (with build-cache lock waits). 5 unrelated warnings, 0 errors."},
+    {"command": "cargo check -p cozmio --bin cozmio --message-format=short", "status": "pass", "summary": "Finished dev profile in ~19s. 3 unrelated warnings, 0 errors."},
+    {"command": "cargo check -p cozmio --features legacy_popup_loop", "status": "pre_existing_failures", "summary": "bench.rs:258 + cozmio_eval.rs:276 报 String/ReactorResult 类型不匹配。验证为 pre-existing — git stash round-trip 显示这两条错误在 RP-3 改动之前已存在 (来自 f77c9eb1 series 的外部并行 commit)。不影响 cozmio.exe 主程序。"}
+  ],
+  "m3_runtime_pending": {
+    "instructions": "Build: cargo build -p cozmio --bin cozmio --release. Run cozmio.exe ≥10min. Expected log artefacts:",
+    "expected_artefacts": [
+      "[fact_stream::runner] standalone sampler loop started",
+      "[ocr_daemon] spawning python=... script=...",
+      "[ocr_daemon] spawned pid=N, waiting for READY (timeout=180s)",
+      "[ocr_daemon] still waiting, elapsed=Ns (every 5s until READY or timeout)",
+      "[ocr_daemon] READY after N.Ns | OR | [ocr_daemon] not READY after 180s",
+      "[migrations] backfill_frame_window_event_id: updated N rows in M.MMs (first run only)",
+      "[MAIN] fact_stream standalone runner spawned"
+    ],
+    "expected_db_state": [
+      "frames.ocr_status='done' / 'failed' ratio ≥ 5:1 (after RP-7 step B based on diagnostics)",
+      "frames.window_event_id IS NULL count < 100 (post-migration)",
+      "snapshots.jsonl row count grows ≥ 30 in 10 min"
+    ]
+  },
+  "next_session_handoff": "RP-7 (OCR step B) 等用户跑后看 [ocr_daemon] 诊断 log。决策树 (互斥): B1 维持 180s + INFO log; B2 daemon 端 boot heartbeat (改 paddle_ocr_daemon.py); B3 预 import paddle (减 cold start); B4 fallback Tesseract / Windows OCR。Commit message 必须引用 cozmio.log 行号作决策依据。所有其他 fix 6 个 commit 已 pass static + lib/bin compile，等真跑收 M3 产物证据闭环 anchor §5。"
 }

@@ -1,5 +1,5 @@
 {
-  "current_task_id": "ALL-RPS-COMPLETE",
+  "current_task_id": "MAINLINE-WIRING-FIXES-2026-05-26",
   "completed_task": {
     "id": "RP8-RECALL-EVAL-DATASET",
     "title": "Recall Eval Dataset And 98% Gate",
@@ -14,6 +14,19 @@
     "notes": "Eval runner blocks pass_98_gate when runtime_labeled_case_count < 50. pass_fixture_gate means quality thresholds are met on synthetic fixtures."
   },
   "features": [
+    {
+      "id": "MAINLINE-WIRING-FIXES-2026-05-26",
+      "title": "Mainline wiring fixes (WIRE-01/02/03/05/06/09 step A/10) — six接线断点修复 + RP-7 step B 等诊断",
+      "type": "wiring_fix + traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "see verification/last_result.json",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-27",
+        "summary": "6 of 7 in-scope WIREs landed: 84a2ee8b (RP-1 OCR diagnostics, 60s→180s + heartbeat), 2b2987a1 (RP-2 删 hamming threshold), f41ac865 (RP-3 fact_stream standalone runner + 删假 log = WIRE-01 + WIRE-10), 08ada7e8 (RP-4 curator → Arc<dyn ChatProvider> + create_provider_with_source), eda1fa84 (RP-5 frames.window_event_id 写入 join + 一次性 migration), c4424d6f (RP-6 url_visits NOT WIRED in v1 doc). cargo check -p cozmio --lib + --bin cozmio: 0 errors. 静态扫描两份新增全 PASS (scan_no_hamming_threshold + scan_curator_provider_trait). RP-7 (WIRE-09 step B) blocked: 必须先用户跑 cozmio.exe ≥10min 收 [ocr_daemon] 诊断 log 才能决策路径 (B1/B2/B3/B4)."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-26-mainline-wiring-fixes-plan.md。Spec: docs/superpowers/specs/2026-05-26-mainline-wiring-fixes-design.md。Anchor: docs/superpowers/specs/2026-05-26-mainline-wiring-anchor.md (§3 → §5 已迁移). M3 runtime 验证 pending — 需用户跑 cozmio.exe ≥10min: (1) ~/.cozmio/fact_stream/<today>/snapshots.jsonl 增长 ≥30 行; (2) cozmio.log 出现 [ocr_daemon] spawning + heartbeat + READY/timeout; (3) cozmio.log 首次启动出现 [migrations] backfill_frame_window_event_id: updated N rows; (4) frames.ocr_status='done' 比 5/26 baseline 多 ≥1.5x; (5) cloud config 下 curator 触发后 chat HTTP send failed.*localhost:11434 不再出现，consumption.jsonl 增长。WIRE-04 已 commit pending 上游 (f77c9eb1 系列)；WIRE-07/08 在 AGENTS.md 当前优先级之外，未在此 plan 范围内。"
+    },
     {
       "id": "EXISTENTIAL-PROMPT-REWRITE-2026-05-26",
       "title": "系统提示词存在式改写 (system.md + session.rs + provider.rs)",
