@@ -43,9 +43,14 @@ const TICK_INTERVAL: Duration = Duration::from_secs(1);
 /// The returned `JoinHandle` is not awaited — main.rs detaches it as a
 /// daemon. The loop terminates only on process exit, matching the
 /// screen_memory supervisor pattern.
-pub fn spawn_sampler_loop(data_dir: &Path) -> tokio::task::JoinHandle<()> {
+///
+/// Uses `tauri::async_runtime::spawn` rather than `tokio::spawn` because
+/// main.rs's setup block is synchronous and there is no entered Tokio
+/// runtime; tauri's async runtime is the multi-thread executor that the
+/// rest of the app (curator trigger loop, warmup) already uses.
+pub fn spawn_sampler_loop(data_dir: &Path) -> tauri::async_runtime::JoinHandle<()> {
     let data_dir = data_dir.to_path_buf();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         // Build storage / writer / sampler in the task so any I/O failure
         // here is logged (not bubbled to the caller during setup).
         let storage = FactStreamStorage::new(&data_dir);
