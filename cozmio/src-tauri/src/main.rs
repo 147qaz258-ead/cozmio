@@ -620,6 +620,19 @@ mod cozmio {
                     crate::resource_probe::log_gpu_snapshot("startup");
                 }
 
+                // Spawn fact_stream standalone runner (Layer A — information
+                // acquisition). WIRE-01 + WIRE-10 (mainline-wiring-anchor §3.1 / §3.4):
+                // before this commit, fact_stream's Sampler was pinned inside
+                // `main_loop::start_main_loop` which only runs under the
+                // `legacy_popup_loop` feature (default OFF) — so default
+                // builds wrote zero rows for ~35 h at a time. The runner
+                // here decouples the sampler from the popup loop and runs
+                // it under all build configurations.
+                let fact_stream_data_dir = data_dir.clone();
+                let _fact_stream_handle =
+                    crate::fact_stream::runner::spawn_sampler_loop(&fact_stream_data_dir);
+                log::info!("[MAIN] fact_stream standalone runner spawned");
+
                 // Load config and start main loop.
                 //
                 // Gated behind `legacy_popup_loop` feature: the v0 main_loop runs the
@@ -652,8 +665,8 @@ mod cozmio {
                 #[cfg(not(feature = "legacy_popup_loop"))]
                 {
                     log::info!(
-                        "[MAIN] Legacy popup main_loop disabled (feature legacy_popup_loop off). \
-                         fact_stream / screen_memory / recall_agent run independently."
+                        "[MAIN] Legacy popup main_loop disabled (feature off). \
+                         fact_stream + screen_memory + recall_agent each spawned independently above."
                     );
                 }
 

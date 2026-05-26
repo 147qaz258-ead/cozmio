@@ -2,10 +2,6 @@ use crate::app_running::is_running;
 use crate::commands::{self, AppState};
 use crate::config::Config;
 use crate::fact_stream::client::FactStreamClient;
-use crate::fact_stream::sampler::Sampler;
-use crate::fact_stream::schema::ScreenRect;
-use crate::fact_stream::storage::FactStreamStorage;
-use crate::fact_stream::writer::FactStreamWriter;
 use crate::logging::{
     ActionLogger, ActionRecord, FactualActionRecord, FactualEventType, SystemRoute,
 };
@@ -182,9 +178,13 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
     let data_dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("cozmio");
-    let storage = FactStreamStorage::new(&data_dir);
-    let writer = FactStreamWriter::new(storage);
-    let mut fact_sampler = Sampler::new(writer);
+    // NOTE: fact_stream Sampler is no longer instantiated here. It runs in
+    // a standalone tokio task spawned from main.rs (see
+    // `fact_stream::runner::spawn_sampler_loop`) so the information
+    // acquisition layer stays alive in default builds where this
+    // legacy_popup_loop is gated OFF. Keeping a copy here would cause
+    // double-writes to snapshots.jsonl when both code paths run.
+    // WIRE-01 (mainline-wiring-anchor §3.1).
     let mut monitor = WindowMonitor::new();
     let initial_model_name = config.model_name.clone();
     let startup_config = config.clone();
@@ -492,24 +492,12 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             }
         }
 
-        let current_rect = ScreenRect {
-            x: snapshot.window_info.rect.x,
-            y: snapshot.window_info.rect.y,
-            width: snapshot.window_info.rect.width,
-            height: snapshot.window_info.rect.height,
-        };
-        let screenshot_bytes = decode_screenshot_base64(&snapshot.screenshot_base64);
-        if let Err(error) = fact_sampler.process_capture(
-            &snapshot.window_info.title,
-            &snapshot.window_info.process_name,
-            snapshot.window_info.process_id,
-            None,
-            current_rect,
-            screenshot_bytes,
-            Instant::now(),
-        ) {
-            log::warn!("Failed to append fact stream snapshot: {}", error);
-        }
+        let _screenshot_bytes = decode_screenshot_base64(&snapshot.screenshot_base64);
+        // NOTE: previously fact_sampler.process_capture(...) was invoked
+        // here. That sampler now lives in the standalone tokio runner
+        // (fact_stream::runner) so the information-acquisition layer runs
+        // unconditionally; this legacy popup path no longer writes to
+        // fact_stream to avoid double appends. WIRE-01.
 
         // Step 4: Check for window change (if detection enabled)
         if should_skip_unchanged_window(
