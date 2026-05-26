@@ -75,3 +75,10 @@ BP-*
 
 # Node at root
 node_modules/
+
+# Device-specific
+.local-device.toml
+
+# Temporary workspace files
+_tmp_*
+*.tmp
