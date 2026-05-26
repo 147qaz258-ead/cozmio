@@ -34,7 +34,7 @@ pub fn build_system_prompt() -> String {
 
 /// Build the system prompt for a single `send()` call. Substitutes
 /// `{{MAX_STEPS}}`, `{{NOW_RFC3339}}`, `{{NOW_UNIX_MS}}`, `{{NOW_TZ_OFFSET}}`,
-/// and `{{MEMORY_INDEX}}` (the latter read from `<curator_memory_root>/INDEX.md`).
+/// and `{{INDEX_MD_CONTENT}}` (the latter read from `<curator_memory_root>/INDEX.md`).
 ///
 /// Rebuilt every turn so a session living for tens of minutes still gets a
 /// fresh "now" anchor. Without this the model has no notion of "now" and
@@ -48,28 +48,13 @@ pub fn build_system_prompt_for_send(curator_memory_root: &Path) -> String {
     // Read INDEX.md for long-term memory overview.
     let index_path = curator_memory_root.join("INDEX.md");
     let index_content = std::fs::read_to_string(&index_path)
-        .unwrap_or_else(|_| "(no memory index yet — use grep_memory to discover)".to_string());
-
-    // Truncate to 200 lines to keep system prompt bounded.
-    let truncated = if index_content.lines().count() > 200 {
-        let head: String = index_content
-            .lines()
-            .take(200)
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!(
-            "{}\n\n... (truncated at 200 lines; use grep_memory for full search)",
-            head
-        )
-    } else {
-        index_content
-    };
+        .unwrap_or_else(|_| "（你还没积累过长期记忆。）".to_string());
 
     build_system_prompt()
         .replace("{{NOW_RFC3339}}", &rfc3339)
         .replace("{{NOW_UNIX_MS}}", &unix_ms)
         .replace("{{NOW_TZ_OFFSET}}", &tz_offset)
-        .replace("{{MEMORY_INDEX}}", &truncated)
+        .replace("{{INDEX_MD_CONTENT}}", &index_content)
 }
 
 pub struct RecallSession {
@@ -445,6 +430,25 @@ mod tests {
     }
 
     #[test]
+    fn system_prompt_does_not_contain_role_label() {
+        // anchor spec §5.5: "不写'你是 Recall Agent'这种 role label"
+        // Prompt must be existence式, not role-play.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        let first_line = s.lines().next().unwrap_or("");
+        assert!(
+            !first_line.contains("你是"),
+            "system prompt first line must not contain role label '你是', found: '{}'",
+            first_line
+        );
+        assert!(
+            !first_line.contains("Agent"),
+            "system prompt first line must not contain 'Agent' role label, found: '{}'",
+            first_line
+        );
+    }
+
+    #[test]
     fn max_history_turns_is_twenty() {
         assert_eq!(MAX_HISTORY_TURNS, 20);
     }
@@ -570,28 +574,27 @@ mod tests {
         );
     }
 
-    // ---- RP-V2-4: MEMORY_INDEX placeholder tests ----
+    // ---- INDEX_MD_CONTENT placeholder tests ----
 
     // 11
     #[test]
-    fn build_system_prompt_for_send_substitutes_memory_index() {
+    fn system_prompt_replaces_index_md_content() {
         let tmp = tempfile::tempdir().unwrap();
-        // Create an INDEX.md with known content.
         let index_dir = tmp.path();
         std::fs::create_dir_all(index_dir).unwrap();
         std::fs::write(
             index_dir.join("INDEX.md"),
-            "# Memory Index\n- [decisions/test.md] -- Test . 0d\n",
+            "## decisions\n  - [decisions/foo.md] -- decided X . 0d\n",
         )
         .unwrap();
 
         let s = build_system_prompt_for_send(index_dir);
         assert!(
-            !s.contains("{{MEMORY_INDEX}}"),
-            "MEMORY_INDEX placeholder must be substituted"
+            !s.contains("{{INDEX_MD_CONTENT}}"),
+            "INDEX_MD_CONTENT placeholder must be substituted"
         );
         assert!(
-            s.contains("decisions/test.md"),
+            s.contains("decisions/foo.md"),
             "INDEX.md content must appear in prompt:\n{}",
             &s[..s.len().min(2000)]
         );
@@ -599,10 +602,10 @@ mod tests {
 
     // 12
     #[test]
-    fn build_system_prompt_for_send_truncates_oversized_index() {
+    fn system_prompt_injects_full_index_no_truncation() {
         let tmp = tempfile::tempdir().unwrap();
         let index_dir = tmp.path();
-        // Create an INDEX.md with 250 lines (> 200 limit).
+        // Create an INDEX.md with 250 lines — must be injected in full.
         let mut content = String::from("# Memory Index\n");
         for i in 0..250 {
             content.push_str(&format!(
@@ -614,16 +617,13 @@ mod tests {
 
         let s = build_system_prompt_for_send(index_dir);
         assert!(
-            s.contains("truncated at 200 lines"),
-            "must include truncation notice:\n{}",
-            &s[s.len().saturating_sub(200)..]
+            !s.contains("truncated"),
+            "must NOT truncate INDEX.md"
         );
-        // The 201st entry must NOT appear.
         assert!(
-            !s.contains("fill_200.md"),
-            "entries beyond 200 lines must be truncated"
+            s.contains("fill_200.md"),
+            "entries beyond 200 lines must still appear"
         );
-        // The first entry must still be there.
         assert!(
             s.contains("fill_000.md"),
             "first entry must remain"
@@ -632,18 +632,18 @@ mod tests {
 
     // 13
     #[test]
-    fn build_system_prompt_for_send_handles_missing_index_gracefully() {
+    fn system_prompt_falls_back_when_index_missing() {
         let tmp = tempfile::tempdir().unwrap();
         // Don't create INDEX.md — the function must not panic.
         let s = build_system_prompt_for_send(tmp.path());
         assert!(
-            s.contains("no memory index yet"),
-            "must show fallback message when INDEX.md is missing:\n{}",
+            s.contains("你还没积累过长期记忆"),
+            "must show Chinese fallback when INDEX.md is missing:\n{}",
             &s[..s.len().min(2000)]
         );
         assert!(
-            !s.contains("{{MEMORY_INDEX}}"),
-            "placeholder must still be replaced even when INDEX.md is missing"
+            !s.contains("{{INDEX_MD_CONTENT}}"),
+            "placeholder must still be replaced when INDEX.md is missing"
         );
     }
 }

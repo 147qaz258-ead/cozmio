@@ -1175,7 +1175,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "grep_screen",
-                "description": "搜屏幕历史里出现过的字（OCR 文本）。返回命中位置（segment_id / frame_id / 时间 / 进程 / 窗口）和一行预览。\n\n它搜的是屏幕过去显示过的字，不是这次对话的上文，也不是长期记忆 md。对话历史已经在你能看到的对话里；长期记忆 md 用 grep_memory。\n\nquery 是 FTS5 关键词或短语（多个词空格分隔）。不支持 * 通配符 / 正则。\n\n命中为空时，说明屏幕上没出现过这件事——不是工具坏了。",
+                "description": "找屏幕上出现过 query 这个字的位置。返回地址，不返回完整内容。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1192,7 +1192,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "read_screen",
-                "description": "按地址打开屏幕历史的一帧或一段。frame_id 看一帧的全部 OCR + 当时的窗口元数据；segment_id 看一段时间内多帧 OCR + 窗口序列。with_image=true（仅 frame_id）一并返回截图。\n\nframe_id 和 segment_id 是 grep_screen 已返回过的，不是凭空编的。\n\n返回是 raw 文本（按 OCR 空间顺序拼接），不是摘要。",
+                "description": "按地址打开一帧或一段，看屏幕上当时显示了什么。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1207,7 +1207,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "grep_memory",
-                "description": "搜你的长期记忆 md（你过去做过的判断、偏好、决定、经验）。返回文件路径和一行预览。\n\ntype_filter 可选限定 6 类目录之一：decisions / lessons / preferences / procedures / facts / open_questions。\n\n它搜的是你之前记下来的事，不是屏幕上显示的字，也不是这次对话的上文。\n\nquery 是关键词或短语，不是正则，不支持 * 通配符。\n\n命中为空时，说明你过去没记下这件事。",
+                "description": "找长期记忆里写过 query 的文件。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1223,7 +1223,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "read_memory",
-                "description": "打开一份长期记忆 md 文件全文。\n\npath 必须以 6 类目录之一开头（decisions / lessons / preferences / procedures / facts / open_questions），且文件必须真存在（grep_memory 返回过的）。\n\n返回是 md 原文，不是摘要。",
+                "description": "打开一份长期记忆 md 看全文。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1292,12 +1292,10 @@ mod tests {
     }
 
     #[test]
-    fn recall_tool_specs_descriptions_satisfy_three_part_contract() {
-        // Anchor spec 2026-05-26-recall-agent-loop-tool-fault-anchor.md §2.3:
-        // every tool description must say (a) what it does + what it doesn't,
-        // (b) input syntax limits, (c) what an empty result means. Pinned here
-        // so a future revert that shrinks descriptions back to one-liners
-        // breaks the build, not just trace evidence.
+    fn tool_specs_descriptions_use_existential_voice() {
+        // Existential prompt rewrite plan §3.4: descriptions must be short
+        // (≤80 chars), use existential first-person voice, and contain no
+        // imperative role-play words.
         let specs = recall_tool_specs();
         let by_name: std::collections::HashMap<String, String> = specs
             .iter()
@@ -1309,68 +1307,31 @@ mod tests {
             })
             .collect();
 
-        // (a) boundary: each must say what space it covers and what it does NOT
-        let g_screen = &by_name["grep_screen"];
-        assert!(g_screen.contains("屏幕"), "grep_screen must mention 屏幕");
-        assert!(
-            g_screen.contains("不是"),
-            "grep_screen must say what it is NOT searching"
-        );
-        let g_mem = &by_name["grep_memory"];
-        assert!(
-            g_mem.contains("长期记忆") || g_mem.contains("md"),
-            "grep_memory must mention 长期记忆/md"
-        );
-        assert!(
-            g_mem.contains("不是"),
-            "grep_memory must say what it is NOT searching"
-        );
-
-        // (b) input syntax: query language for grep tools, path constraints
-        // for read tools.
-        assert!(
-            g_screen.contains("query") || g_screen.contains("关键词"),
-            "grep_screen must describe the query field"
-        );
-        assert!(
-            g_screen.contains("不支持") && g_screen.contains("通配符"),
-            "grep_screen must warn that * wildcards aren't supported"
-        );
-        let r_mem = &by_name["read_memory"];
-        assert!(
-            r_mem.contains("path") || r_mem.contains("路径"),
-            "read_memory must describe the path constraint"
-        );
-
-        // (c) empty-result behavior: at least the grep tools must say what
-        // an empty hit means.
-        assert!(
-            g_screen.contains("命中为空") || g_screen.contains("没出现"),
-            "grep_screen must describe empty-hit semantics"
-        );
-        assert!(
-            g_mem.contains("命中为空") || g_mem.contains("没记下"),
-            "grep_memory must describe empty-hit semantics"
-        );
-
-        // Ceiling + imperative-word ban (anchor §2.3 + §6 #15/#16).
         for (name, desc) in &by_name {
             let chars = desc.chars().count();
             assert!(
-                chars <= 250,
-                "{} description exceeds 250 chars (got {})",
+                chars <= 80,
+                "{} description exceeds 80 chars (got {}): {}",
                 name,
-                chars
+                chars,
+                desc
             );
-            for forbidden in ["你必须", "不允许", "禁止"] {
+            for forbidden in ["必须", "你是", "禁止"] {
                 assert!(
                     !desc.contains(forbidden),
-                    "{} description contains imperative word '{}'",
+                    "{} description contains forbidden word '{}'",
                     name,
                     forbidden
                 );
             }
         }
+
+        // Spot-check key terms present.
+        assert!(by_name["grep_screen"].contains("屏幕"));
+        assert!(by_name["grep_screen"].contains("query"));
+        assert!(by_name["grep_memory"].contains("长期记忆"));
+        assert!(by_name["read_screen"].contains("屏幕"));
+        assert!(by_name["read_memory"].contains("长期记忆"));
     }
 
     #[test]
