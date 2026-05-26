@@ -14,7 +14,7 @@ use crate::config::Config;
 use crate::recall_agent::paths::RecallAgentPaths;
 use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider, create_provider};
 use crate::recall_agent::reactor::{
-    run_react, NoopSink, ProgressSink, RecallProgressEvent, MAX_STEPS,
+    run_react, NoopSink, ProgressSink, ReactorResult, RecallProgressEvent, MAX_STEPS,
 };
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
@@ -179,8 +179,11 @@ impl RecallSession {
         self.app = Some(app);
     }
 
-    /// Send a user message, run ReAct, return final answer text.
-    pub async fn send(&mut self, user_text: &str) -> Result<String, String> {
+    /// Send a user message, run ReAct, return the full ReactorResult so
+    /// callers can distinguish abstained / no_evidence_warning / steps_used
+    /// outcomes (v1 RP-3). The Tauri command layer adapts this into a
+    /// `RecallChatReply` for the frontend; tests get the raw struct.
+    pub async fn send(&mut self, user_text: &str) -> Result<ReactorResult, String> {
         let _ = self.trace.append(&TraceEvent::UserMessage {
             ts_ms: TraceWriter::now_ms(),
             text: user_text,
@@ -244,7 +247,7 @@ impl RecallSession {
             self.history.drain(0..drain_count);
         }
 
-        Ok(result.text)
+        Ok(result)
     }
 
     /// Mark this session as ended in the trace.
@@ -743,8 +746,9 @@ mod integration_tests {
         let answer = sess
             .send("我刚才在哪看到 7B 量化？")
             .await
-            .expect("send must return Ok with model answer");
-        eprintln!("SESSION ANSWER: {}", answer);
+            .expect("send must return Ok with ReactorResult");
+        eprintln!("SESSION ANSWER: {}", answer.text);
+        eprintln!("SESSION ABSTAINED: {}", answer.abstained);
         eprintln!("SEARCH_OCR HITS: {}", hits.load(Ordering::SeqCst));
         eprintln!("HISTORY LEN: {}", sess.history_len());
 

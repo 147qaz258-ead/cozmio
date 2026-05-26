@@ -103,27 +103,102 @@ pub struct OllamaChatResponse {
     pub eval_count: u32,
 }
 
+/// Why the model stream ended. Computed by `compute_chat_status` at the
+/// end of `chat_with_chunks` and inspected by the reactor to decide
+/// whether the step represents real progress, a needs-tools turn, a
+/// length truncation, or an empty / interrupted completion.
+///
+/// Per spec `2026-05-26-recall-agent-loop-tool-fault-anchor.md` §3.2:
+/// "tool_calls=[] AND content=\"\" → EmptyCompletion" — independent of
+/// whether the model emitted thinking text. Thinking is preserved in
+/// `ChatResponse.thinking` and the trace, but is NOT a substitute for
+/// content. v2 RP-5 deliberately drops the old "thinking-only retry"
+/// path: code does not nudge the model to "give the final answer now".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatResponseStatus {
+    /// Model produced content (final answer text). The normal case.
+    Complete,
+    /// Model requested one or more tool calls. The reactor must execute
+    /// them and feed the results back on the next turn.
+    ToolCallsRequested,
+    /// `finish_reason == "length"`: the model was cut off by the
+    /// `num_predict` budget. Content may still be present (just
+    /// truncated) — reactor falls through to the normal final-answer
+    /// path after logging the warning.
+    LengthLimitReached,
+    /// `content == "" AND tool_calls.is_empty()` (regardless of
+    /// thinking / completion_tokens). Treated as an upstream anomaly:
+    /// stream interruption, model 0-token stop, proxy hiccup, etc.
+    /// Reactor must abstain (transparent error transport — never fake
+    /// a "completed" empty answer).
+    EmptyCompletion { details: String },
+}
+
 #[derive(Debug)]
 pub struct ChatResponse {
+    /// Why the stream ended; see [`ChatResponseStatus`]. Populated by
+    /// [`compute_chat_status`] before constructing the response.
+    pub status: ChatResponseStatus,
+    /// Raw model content text (post-stream aggregate). Per anchor spec
+    /// §5.1 + v2 RP-8: this is the unmodified `accumulated_content` from
+    /// the upstream stream — the provider does NOT fold thinking into
+    /// it. Thinking text travels in `thinking` and reaches the UI via
+    /// `model_chunk` progress events / the foldable panel; it never
+    /// disguises itself as a model answer.
     pub content: String,
     pub tool_calls: Vec<ToolCallRequest>,
     pub finish_reason: String,
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
-    /// Raw thinking text from reasoning-mode models (e.g. qwen3-vl).
-    /// Empty string when the model didn't emit thinking.
-    /// Reactor uses this for: (a) progress event payload (RP-A), and
-    /// (b) detecting thinking-only responses to retry (RP-B).
-    /// This is preserved separately from `combined_content` (which folds
-    /// thinking into a markdown blockquote when content was empty) so the
-    /// reactor / UI can decide independently how to surface it.
+    /// Raw thinking text from reasoning-mode models (e.g. qwen3-vl,
+    /// gemini-3-flash with reasoning enabled). Empty when the model
+    /// didn't emit thinking. Reactor mirrors it to the UI via
+    /// `model_chunk` progress events (kind=thinking) so the user can
+    /// inspect the reasoning trace in a foldable panel; the trace
+    /// JSONL also records it. Per v2 RP-5, thinking is NOT used to
+    /// fabricate content — empty `content` + empty `tool_calls` always
+    /// becomes `EmptyCompletion`, regardless of thinking length.
     pub thinking: String,
-    /// Raw `body.message.content` from ollama. Empty when the model only
-    /// emitted thinking. Used by reactor to decide whether to retry the
-    /// step with a "give the final answer now" follow-up prompt.
-    /// Note: this is the unmodified upstream content; `content` field above
-    /// may include thinking text via the combined_content fallback.
+    /// Mirror of `content` for backwards compatibility with callers
+    /// that distinguished "raw upstream content" from a synthesized
+    /// markdown blockquote. With v2 RP-8 the two are identical (the
+    /// blockquote fallback was removed); this field is kept to avoid
+    /// breaking the public struct shape and the existing trace fields.
     pub raw_content: String,
+}
+///
+/// Decision order (first match wins):
+/// 1. `tool_calls` non-empty → `ToolCallsRequested` (regardless of
+///    finish_reason; ollama sometimes emits `stop` alongside tool calls).
+/// 2. `finish_reason == "length"` → `LengthLimitReached`.
+/// 3. `content` empty (after trim) AND `tool_calls` empty →
+///    `EmptyCompletion`. Thinking is logged in `details` for debug but
+///    does NOT change the outcome (anchor spec §3.2 + v2 RP-5).
+/// 4. Otherwise → `Complete`.
+pub(crate) fn compute_chat_status(
+    tool_calls: &[ToolCallRequest],
+    finish_reason: &str,
+    completion_tokens: u32,
+    content: &str,
+    thinking: &str,
+) -> ChatResponseStatus {
+    if !tool_calls.is_empty() {
+        return ChatResponseStatus::ToolCallsRequested;
+    }
+    if finish_reason == "length" {
+        return ChatResponseStatus::LengthLimitReached;
+    }
+    if content.trim().is_empty() {
+        return ChatResponseStatus::EmptyCompletion {
+            details: format!(
+                "content empty + no tool_calls; thinking={}ch, completion_tokens={}, finish_reason={}",
+                thinking.chars().count(),
+                completion_tokens,
+                finish_reason,
+            ),
+        };
+    }
+    ChatResponseStatus::Complete
 }
 
 /// Streaming NDJSON chunk shape from ollama `/api/chat` with `stream=true`.
@@ -571,20 +646,11 @@ impl ChatProvider for OllamaChatProvider {
             }
         }
 
-        // Fold thinking into content for the legacy `combined_content` shape:
-        // thinking-only callers downstream still get something to render, even
-        // though RP-A's foldable progress panel + RP-B's thinking-only retry
-        // are the preferred paths.
-        let combined_content = if !accumulated_thinking.trim().is_empty() {
-            let quoted = accumulated_thinking.replace('\n', "\n> ");
-            if accumulated_content.trim().is_empty() {
-                format!("> **思考**:\n> {}", quoted)
-            } else {
-                format!("> **思考**:\n> {}\n\n{}", quoted, accumulated_content)
-            }
-        } else {
-            accumulated_content.clone()
-        };
+        // v2 RP-8: removed `combined_content` markdown blockquote fallback.
+        // Provider no longer disguises thinking text as model content. Empty
+        // content + empty tool_calls produces `EmptyCompletion` via
+        // `compute_chat_status`; thinking still travels in `ChatResponse.thinking`
+        // and reaches the UI through progress events.
 
         let elapsed = request_start.elapsed().as_secs_f64();
         log::debug!(
@@ -598,8 +664,17 @@ impl ChatProvider for OllamaChatProvider {
             final_tool_calls.len(),
         );
 
+        let status = compute_chat_status(
+            &final_tool_calls,
+            &finish_reason,
+            completion_tokens,
+            &accumulated_content,
+            &accumulated_thinking,
+        );
+
         Ok(ChatResponse {
-            content: combined_content,
+            status,
+            content: accumulated_content.clone(),
             tool_calls: final_tool_calls,
             finish_reason,
             prompt_tokens,
@@ -1047,17 +1122,8 @@ impl ChatProvider for OpenAICompatibleProvider {
             })
             .collect();
 
-        // Fold thinking into content for the legacy combined_content shape.
-        let combined_content = if !accumulated_thinking.trim().is_empty() {
-            let quoted = accumulated_thinking.replace('\n', "\n> ");
-            if accumulated_content.trim().is_empty() {
-                format!("> **思考**:\n> {}", quoted)
-            } else {
-                format!("> **思考**:\n> {}\n\n{}", quoted, accumulated_content)
-            }
-        } else {
-            accumulated_content.clone()
-        };
+        // v2 RP-8: removed combined_content markdown blockquote fallback;
+        // see ollama path comment above.
 
         let elapsed = request_start.elapsed().as_secs_f64();
         log::debug!(
@@ -1071,8 +1137,17 @@ impl ChatProvider for OpenAICompatibleProvider {
             final_tool_calls.len(),
         );
 
+        let status = compute_chat_status(
+            &final_tool_calls,
+            &finish_reason,
+            completion_tokens,
+            &accumulated_content,
+            &accumulated_thinking,
+        );
+
         Ok(ChatResponse {
-            content: combined_content,
+            status,
+            content: accumulated_content.clone(),
             tool_calls: final_tool_calls,
             finish_reason,
             prompt_tokens,
@@ -1100,7 +1175,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "grep_screen",
-                "description": "在屏幕历史里搜关键词，返回命中的位置（segment_id/frame_id/ts/进程/窗口/预览行）。只返回地址不返回完整内容。",
+                "description": "搜屏幕历史里出现过的字（OCR 文本）。返回命中位置（segment_id / frame_id / 时间 / 进程 / 窗口）和一行预览。\n\n它搜的是屏幕过去显示过的字，不是这次对话的上文，也不是长期记忆 md。对话历史已经在你能看到的对话里；长期记忆 md 用 grep_memory。\n\nquery 是 FTS5 关键词或短语（多个词空格分隔）。不支持 * 通配符 / 正则。\n\n命中为空时，说明屏幕上没出现过这件事——不是工具坏了。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1117,7 +1192,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "read_screen",
-                "description": "按地址取屏幕历史的全部内容。传 frame_id 拿一帧的全部 OCR + 窗口；传 segment_id 拿一段所有帧的 OCR。frame_id / segment_id 二选一。",
+                "description": "按地址打开屏幕历史的一帧或一段。frame_id 看一帧的全部 OCR + 当时的窗口元数据；segment_id 看一段时间内多帧 OCR + 窗口序列。with_image=true（仅 frame_id）一并返回截图。\n\nframe_id 和 segment_id 是 grep_screen 已返回过的，不是凭空编的。\n\n返回是 raw 文本（按 OCR 空间顺序拼接），不是摘要。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1132,7 +1207,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "grep_memory",
-                "description": "在长期记忆库里搜关键词。type_filter 可限定 decisions/lessons/preferences/procedures/facts/open_questions 之一。",
+                "description": "搜你的长期记忆 md（你过去做过的判断、偏好、决定、经验）。返回文件路径和一行预览。\n\ntype_filter 可选限定 6 类目录之一：decisions / lessons / preferences / procedures / facts / open_questions。\n\n它搜的是你之前记下来的事，不是屏幕上显示的字，也不是这次对话的上文。\n\nquery 是关键词或短语，不是正则，不支持 * 通配符。\n\n命中为空时，说明你过去没记下这件事。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1148,7 +1223,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "read_memory",
-                "description": "按路径取一份长期记忆 md 文件全文。path 必须以 6 类目录之一开头：decisions/lessons/preferences/procedures/facts/open_questions。",
+                "description": "打开一份长期记忆 md 文件全文。\n\npath 必须以 6 类目录之一开头（decisions / lessons / preferences / procedures / facts / open_questions），且文件必须真存在（grep_memory 返回过的）。\n\n返回是 md 原文，不是摘要。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1214,6 +1289,174 @@ mod tests {
             .map(|a| a.len())
             .unwrap_or(0);
         assert_eq!(required, 0);
+    }
+
+    #[test]
+    fn recall_tool_specs_descriptions_satisfy_three_part_contract() {
+        // Anchor spec 2026-05-26-recall-agent-loop-tool-fault-anchor.md §2.3:
+        // every tool description must say (a) what it does + what it doesn't,
+        // (b) input syntax limits, (c) what an empty result means. Pinned here
+        // so a future revert that shrinks descriptions back to one-liners
+        // breaks the build, not just trace evidence.
+        let specs = recall_tool_specs();
+        let by_name: std::collections::HashMap<String, String> = specs
+            .iter()
+            .map(|s| {
+                (
+                    s["function"]["name"].as_str().unwrap().to_string(),
+                    s["function"]["description"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+
+        // (a) boundary: each must say what space it covers and what it does NOT
+        let g_screen = &by_name["grep_screen"];
+        assert!(g_screen.contains("屏幕"), "grep_screen must mention 屏幕");
+        assert!(
+            g_screen.contains("不是"),
+            "grep_screen must say what it is NOT searching"
+        );
+        let g_mem = &by_name["grep_memory"];
+        assert!(
+            g_mem.contains("长期记忆") || g_mem.contains("md"),
+            "grep_memory must mention 长期记忆/md"
+        );
+        assert!(
+            g_mem.contains("不是"),
+            "grep_memory must say what it is NOT searching"
+        );
+
+        // (b) input syntax: query language for grep tools, path constraints
+        // for read tools.
+        assert!(
+            g_screen.contains("query") || g_screen.contains("关键词"),
+            "grep_screen must describe the query field"
+        );
+        assert!(
+            g_screen.contains("不支持") && g_screen.contains("通配符"),
+            "grep_screen must warn that * wildcards aren't supported"
+        );
+        let r_mem = &by_name["read_memory"];
+        assert!(
+            r_mem.contains("path") || r_mem.contains("路径"),
+            "read_memory must describe the path constraint"
+        );
+
+        // (c) empty-result behavior: at least the grep tools must say what
+        // an empty hit means.
+        assert!(
+            g_screen.contains("命中为空") || g_screen.contains("没出现"),
+            "grep_screen must describe empty-hit semantics"
+        );
+        assert!(
+            g_mem.contains("命中为空") || g_mem.contains("没记下"),
+            "grep_memory must describe empty-hit semantics"
+        );
+
+        // Ceiling + imperative-word ban (anchor §2.3 + §6 #15/#16).
+        for (name, desc) in &by_name {
+            let chars = desc.chars().count();
+            assert!(
+                chars <= 250,
+                "{} description exceeds 250 chars (got {})",
+                name,
+                chars
+            );
+            for forbidden in ["你必须", "不允许", "禁止"] {
+                assert!(
+                    !desc.contains(forbidden),
+                    "{} description contains imperative word '{}'",
+                    name,
+                    forbidden
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compute_chat_status_tool_calls_first() {
+        // tool_calls non-empty wins over any other signal — even when
+        // finish_reason is "stop" (some ollama versions emit `stop`
+        // alongside tool_calls).
+        let tcs = vec![ToolCallRequest {
+            function: ToolCallFunction {
+                name: "grep_screen".to_string(),
+                arguments: serde_json::json!({"query": "x"}),
+            },
+        }];
+        assert_eq!(
+            compute_chat_status(&tcs, "stop", 5, "", ""),
+            ChatResponseStatus::ToolCallsRequested
+        );
+    }
+
+    #[test]
+    fn compute_chat_status_length_truncation() {
+        assert_eq!(
+            compute_chat_status(&[], "length", 8192, "partial answer", ""),
+            ChatResponseStatus::LengthLimitReached
+        );
+    }
+
+    #[test]
+    fn compute_chat_status_empty_completion_when_content_and_tools_empty() {
+        // v2 RP-5: empty content + empty tool_calls → EmptyCompletion,
+        // regardless of thinking length or completion_tokens. The model
+        // gave us nothing consumable; thinking is preserved separately.
+        match compute_chat_status(&[], "stop", 0, "", "") {
+            ChatResponseStatus::EmptyCompletion { details } => {
+                assert!(details.contains("content empty"));
+                assert!(details.contains("thinking=0ch"));
+                assert!(details.contains("completion_tokens=0"));
+            }
+            other => panic!("expected EmptyCompletion, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn compute_chat_status_thinking_only_still_counts_as_empty() {
+        // v2 RP-5 critical regression test: even when thinking is huge
+        // and completion_tokens > 0, content="" + tool_calls=[] is
+        // EmptyCompletion. No more "let the user see the thinking as
+        // the answer" fallback.
+        match compute_chat_status(&[], "stop", 1500, "", "long reasoning trace...") {
+            ChatResponseStatus::EmptyCompletion { details } => {
+                assert!(details.contains("content empty"));
+                assert!(details.contains("thinking=23ch"));
+            }
+            other => panic!("expected EmptyCompletion, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn compute_chat_status_complete_when_content_nonempty() {
+        assert_eq!(
+            compute_chat_status(&[], "stop", 42, "the answer", ""),
+            ChatResponseStatus::Complete
+        );
+    }
+
+    #[test]
+    fn provider_does_not_inject_thinking_blockquote() {
+        // v2 RP-8 anti-revert: source-as-string scan. The combined_content
+        // fallback that disguised thinking text as model content has been
+        // removed; this test catches future reverts that bring it back.
+        // We forbid the binding name itself rather than the markdown marker
+        // because legitimate test assertions may still reference the marker.
+        let src = include_str!("provider.rs");
+        assert!(
+            !src.contains("let combined_content ="),
+            "provider.rs must not reintroduce combined_content thinking fold (v2 RP-8 anti-revert)"
+        );
+    }
+
+    #[test]
+    fn compute_chat_status_whitespace_only_content_is_empty() {
+        // Defense against whitespace masking: " \n " is not a real answer.
+        match compute_chat_status(&[], "stop", 3, "   \n  ", "") {
+            ChatResponseStatus::EmptyCompletion { .. } => {}
+            other => panic!("expected EmptyCompletion, got {:?}", other),
+        }
     }
 
     #[test]
@@ -1305,13 +1548,14 @@ mod tests {
 
     #[test]
     fn chat_response_carries_raw_thinking_field() {
-        // RP-A: ChatResponse must expose raw thinking text separately from
-        // `combined_content` so the reactor can both (a) emit it to the UI
-        // for the foldable progress panel, and (b) detect thinking-only
-        // responses for the retry loop in RP-B. This serialization test
-        // pins the upstream OllamaChatResponse shape so the chat() boundary
-        // can reliably populate `chat_result.thinking` non-empty exactly
-        // when ollama emitted thinking.
+        // ChatResponse must expose raw thinking text in its own field so the
+        // reactor can mirror it to the UI's foldable panel (kind=thinking
+        // model_chunk events). Per v2 RP-5/RP-8, thinking is NEVER folded
+        // into `content` — empty content + empty tool_calls always becomes
+        // EmptyCompletion regardless of thinking length. This serialization
+        // test pins the upstream OllamaChatResponse shape so the chat()
+        // boundary can reliably populate `chat_result.thinking` non-empty
+        // exactly when ollama emitted thinking.
         let json = r#"{
             "message": {
                 "role": "assistant",

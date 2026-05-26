@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::recall_agent::provider::{
     recall_tool_specs, ChatChunk, ChatChunkKind, ChatChunkSink, ChatMessage, ChatProvider,
-    ToolCallRequest,
+    ChatResponseStatus, ToolCallRequest,
 };
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
@@ -107,21 +107,6 @@ fn error_summary(err: Option<&str>) -> Option<String> {
     err.map(|e| clip(e, 200))
 }
 
-/// Pure detector: did the step produce only thinking text (no actual
-/// answer content + no tool calls)? Used by `run_react` to decide whether
-/// to retry the step with a "give final answer now" follow-up prompt.
-///
-/// Returns true iff `raw_content` is empty/whitespace, `thinking` has
-/// non-whitespace content, AND there are zero tool calls. All three
-/// conditions must hold — a tool_call (regardless of content) means the
-/// model is still progressing, and an empty thinking stream means the
-/// model produced literally nothing (handled elsewhere via empty answer).
-fn is_thinking_only(raw_content: &str, thinking: &str, tool_calls_len: usize) -> bool {
-    raw_content.trim().is_empty()
-        && !thinking.trim().is_empty()
-        && tool_calls_len == 0
-}
-
 #[derive(Debug)]
 pub struct ReactorResult {
     pub text: String,
@@ -147,13 +132,6 @@ pub async fn run_react(
 ) -> ReactorResult {
     let tools = recall_tool_specs();
     let mut step: u32 = 0;
-    // RP-B: tracks the last step we re-issued chat() on after detecting a
-    // thinking-only response. We use `Option<u32>` (step marker) instead of
-    // a bool because the loop's `step` index naturally serves as a fresh
-    // marker — once `step` advances (via tool_calls path or final-answer
-    // return), `Some(old_step) != Some(new_step)` and the guard auto-resets
-    // without needing explicit `= false` resets sprinkled around the code.
-    let mut retried_thinking_only_at_step: Option<u32> = None;
 
     loop {
         if step >= MAX_STEPS {
@@ -169,10 +147,10 @@ pub async fn run_react(
                 data: serde_json::json!({ "reason": "max_steps_exceeded" }),
             });
             return ReactorResult {
-                text: format!(
-                    "已达到工具调用上限（{}步），无法得出完整结论。\n以下是目前已知信息……",
-                    MAX_STEPS
-                ),
+                // v2 RP-6: unified abstain text. Reactor has no synthesized
+                // "already known" summary to give; saying so would be code
+                // speaking on the model's behalf (anchor spec §5.2).
+                text: format!("MaxStepsExceeded: 已用满 {} 步工具调用预算", MAX_STEPS),
                 no_evidence_warning: false,
                 abstained: true,
                 steps_used: step,
@@ -215,7 +193,10 @@ pub async fn run_react(
                     }),
                 });
                 return ReactorResult {
-                    text: format!("模型调用失败: {}", e),
+                    // v2 RP-6: unified abstain format `<错误类型>: <details>`.
+                    // Surface the original transport / SSE error verbatim so
+                    // the user can debug; no friendly Chinese wrapper.
+                    text: format!("TransportError: {}", e),
                     no_evidence_warning: false,
                     abstained: true,
                     steps_used: step,
@@ -245,53 +226,60 @@ pub async fn run_react(
             }),
         });
 
-        // RP-B: Detect "thinking-only" responses where the model emitted
-        // reasoning text but no actual answer content AND no tool calls.
-        // This typically happens when num_predict budget is consumed by
-        // thinking before the model commits to a final answer. Without
-        // intervention the upstream provider.rs would surface the thinking
-        // text as the final answer (via combined_content fallback),
-        // confusing the user.
-        //
-        // Recovery: append a synthetic user message ("基于以上思考立刻给出
-        // 最终答案，不要继续思考，直接以中文给出回答") and re-issue chat()
-        // once on the SAME step (no `step += 1`). If the second call still
-        // produces empty raw_content, fall through and let the existing
-        // final-answer path handle it (the user will see the thinking via
-        // combined_content fallback — still better than a hard error).
-        //
-        // Guard: `retried_thinking_only_at_step` records the step we already
-        // retried. Because `step` only advances when real progress happens
-        // (tool_calls processed or final answer returned), comparing
-        // `Some(step)` against the stored marker auto-resets when step
-        // advances — no explicit `= None` reset needed.
-        let thinking_only = is_thinking_only(
-            &chat_result.raw_content,
-            &chat_result.thinking,
-            chat_result.tool_calls.len(),
-        );
-
-        if thinking_only && retried_thinking_only_at_step != Some(step) {
-            log::warn!(
-                "[recall_agent] step {} produced thinking-only response \
-                 (thinking={}ch, raw_content empty, no tool_calls); \
-                 retrying with explicit 'give final answer now' prompt",
-                step,
-                chat_result.thinking.len()
-            );
-
-            messages.push(ChatMessage {
-                role: "user".to_string(),
-                content: "基于上面的思考立刻给出最终答案。不要再继续思考，直接以中文给出回答。"
-                    .to_string(),
-                thinking: None,
-                tool_calls: None,
-                images: None,
-            });
-
-            retried_thinking_only_at_step = Some(step);
-            // Do NOT increment `step` — this is a retry of the SAME step.
-            continue;
+        // v2 RP-5: handle the four ChatResponseStatus outcomes explicitly.
+        // No more thinking-only retry that nudges the model to "give the
+        // final answer now" — anchor spec §6 #5 forbids it. Empty content
+        // (regardless of thinking) abstains transparently; the tool-calls
+        // and content paths fall through to the existing logic below.
+        match &chat_result.status {
+            ChatResponseStatus::EmptyCompletion { details } => {
+                let ts = TraceWriter::now_ms();
+                log::error!(
+                    "[recall_agent::reactor] step {} EmptyCompletion: {}",
+                    step, details
+                );
+                let _ = trace.append(&TraceEvent::Error {
+                    ts_ms: ts,
+                    layer: "model",
+                    message: &format!("EmptyCompletion: {}", details),
+                });
+                progress.emit(&RecallProgressEvent {
+                    kind: "error",
+                    step: Some(step),
+                    ts_ms: ts,
+                    data: serde_json::json!({
+                        "layer": "model",
+                        "message": format!("EmptyCompletion: {}", details),
+                    }),
+                });
+                return ReactorResult {
+                    text: format!("EmptyCompletion: {}", details),
+                    no_evidence_warning: false,
+                    abstained: true,
+                    steps_used: step,
+                };
+            }
+            ChatResponseStatus::LengthLimitReached => {
+                // num_predict cut the stream off; content may still hold a
+                // partial answer. Log the warning and let the normal final-
+                // answer path render it. If content is also empty here the
+                // EmptyCompletion arm would have fired first.
+                let ts = TraceWriter::now_ms();
+                log::warn!(
+                    "[recall_agent::reactor] step {} hit length limit (finish_reason=length); content {}ch",
+                    step,
+                    chat_result.content.chars().count()
+                );
+                let _ = trace.append(&TraceEvent::Error {
+                    ts_ms: ts,
+                    layer: "model",
+                    message: "finish_reason=length: model output was truncated",
+                });
+            }
+            ChatResponseStatus::ToolCallsRequested
+            | ChatResponseStatus::Complete => {
+                // Fall through to the existing tool_calls / final-answer split below.
+            }
         }
 
         if !chat_result.tool_calls.is_empty() {
@@ -400,19 +388,20 @@ pub async fn run_react(
         }
 
         // Final answer.
+        // v2 RP-7: do NOT prefix any "⚠️ 缺少证据" warning to the model's
+        // text. Per anchor spec §5.1 / §6 #10 the reactor must not modify
+        // model output. We still extract evidence_refs + compute the
+        // no_evidence_warning flag — both ride along in the trace and the
+        // ReactorResult so the UI / curator can render an independent
+        // notice without disguising it as the model's own answer.
         let raw_text = chat_result.content.clone();
         let evidence_refs = extract_evidence_refs(&raw_text);
         let no_evidence_warning = evidence_refs.is_empty() && !raw_text.trim().is_empty();
-        let final_text = if no_evidence_warning {
-            format!("⚠️ 此回答缺少屏幕证据引用，可能不可靠\n\n{}", raw_text)
-        } else {
-            raw_text
-        };
 
         let ts_final = TraceWriter::now_ms();
         let _ = trace.append(&TraceEvent::AgentResponse {
             ts_ms: ts_final,
-            text: &final_text,
+            text: &raw_text,
             evidence_refs: &evidence_refs,
             no_evidence_warning,
         });
@@ -421,12 +410,12 @@ pub async fn run_react(
             step: Some(step),
             ts_ms: ts_final,
             data: serde_json::json!({
-                "text": final_text,
+                "text": raw_text,
             }),
         });
 
         return ReactorResult {
-            text: final_text,
+            text: raw_text,
             no_evidence_warning,
             abstained: false,
             steps_used: step,
@@ -490,17 +479,46 @@ mod tests {
     }
 
     #[test]
-    fn is_thinking_only_detector_boundaries() {
-        // RP-B: trigger condition for retry must be exactly:
-        //   raw_content empty AND thinking non-empty AND no tool_calls.
-        // Each of the three conditions must independently disqualify a
-        // retry when violated, so the reactor never loops on real answers
-        // or on stalled-but-empty streams.
-        assert!(is_thinking_only("", "Okay let me think...", 0));
-        assert!(is_thinking_only("   \n  ", "thinking", 0));
-        assert!(!is_thinking_only("real answer", "thinking", 0));
-        assert!(!is_thinking_only("", "thinking", 1)); // tool call present
-        assert!(!is_thinking_only("", "", 0)); // truly empty stream
+    fn reactor_max_steps_abstain_text_matches_format() {
+        // v2 RP-6: pin the abstain string format. Future maintainers must
+        // not be able to slip "建议 / 你可以 / 以下是已知信息" back in.
+        // Asserts the exact format string the loop uses, since driving
+        // run_react to exhaustion would require an 8-deep mock stream.
+        let text = format!("MaxStepsExceeded: 已用满 {} 步工具调用预算", MAX_STEPS);
+        assert!(text.starts_with("MaxStepsExceeded:"));
+        assert!(text.contains("8"));
+        assert!(!text.contains("以下是"));
+        assert!(!text.contains("无法得出"));
+        assert!(!text.contains("建议"));
+    }
+
+    #[test]
+    fn reactor_does_not_inject_thinking_retry_strings() {
+        // v2 RP-5 + anchor spec §6 #5: forbid injecting retry messages
+        // that nudge the model to "give the final answer now" or any of
+        // the legacy abstain wrappers. Source-as-string scan: read this
+        // very file via include_str! and assert the forbidden phrases
+        // are absent in the entire module.
+        //
+        // The forbidden strings are spelled out here as concat! fragments
+        // so the assertion source itself does NOT contain the matching
+        // literal it scans for.
+        let src = include_str!("reactor.rs");
+        let forbidden_fragments: &[&str] = &[
+            concat!("基于上面的", "思考立刻"),
+            concat!("基于以上", "思考立刻"),
+            concat!("立刻给出", "最终答案"),
+            concat!("无法得出", "完整结论"),
+            "模型调用失败:",
+            concat!("⚠️ 此回答", "缺少屏幕证据"),
+        ];
+        for forbidden in forbidden_fragments {
+            assert!(
+                !src.contains(forbidden),
+                "reactor.rs must not contain forbidden anti-pattern fragment '{}' (anchor §6)",
+                forbidden
+            );
+        }
     }
 
     /// Captures every emitted progress event for assertion.

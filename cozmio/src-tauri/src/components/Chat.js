@@ -88,15 +88,36 @@ function bindChatEvents(panel) {
 
         try {
             const sessionId = await ensureSession(panel);
-            // Tauri 2 auto-converts camelCase JS keys to snake_case Rust args
-            // (verified against existing invokes like `record_session_feedback`
-            // -> `{ sessionId, traceId }`).
-            const answer = await invoke('recall_send_message', {
+            // v1 RP-3: backend now returns a structured RecallChatReply instead
+            // of a bare string so the UI can distinguish abstain / no-evidence /
+            // empty bug paths instead of falling back to a hardcoded placeholder.
+            const reply = await invoke('recall_send_message', {
                 sessionId,
                 text: question
             });
-            finalizeProgressTurn(panel, 'success');
-            appendMessage(messages, 'assistant', 'Cozmio', answer || '(空回答)');
+            const abstained = !!(reply && reply.abstained);
+            finalizeProgressTurn(panel, abstained ? 'error' : 'success');
+
+            if (!reply || typeof reply !== 'object') {
+                appendMessage(messages, 'error', 'Cozmio',
+                    '[reactor 返回非结构化结果，这是上游 bug] ' + String(reply));
+            } else if (abstained) {
+                appendMessage(messages, 'error', 'Cozmio',
+                    reply.text || '[abstain 但 text 为空，这是上游 bug]');
+            } else if (!reply.text || !reply.text.trim()) {
+                appendMessage(messages, 'error', 'Cozmio',
+                    `[reactor 返回 abstained=false 但 text 为空，这是上游 bug] steps_used=${reply.steps_used}`);
+            } else {
+                // v2 RP-7: assistant bubble carries the raw model answer with
+                // no warning prefix injected by code. The optional
+                // no_evidence_warning rides as a separate, smaller bubble so
+                // the user sees the model's words verbatim.
+                appendMessage(messages, 'assistant', 'Cozmio', reply.text);
+                if (reply.no_evidence_warning) {
+                    appendMessage(messages, 'evidence-warning', 'Cozmio',
+                        '此回答没有引用屏幕证据帧 / 段。如需追溯，可以追问"哪些帧能证明"。');
+                }
+            }
             panel.__recall.sendFailures = 0;
         } catch (err) {
             finalizeProgressTurn(panel, 'error');
@@ -189,9 +210,10 @@ async function ensureSession(panel) {
 
             return sessionId;
         } catch (err) {
-            // Wrap the backend error with a hint about the most common cause
-            // (ollama not running) without hiding the original message.
-            throw new Error(`Recall Agent 启动失败：${String(err)}，请检查 ollama 服务`);
+            // v2 #11: drop the "Recall Agent 启动失败：" Chinese wrapper —
+            // anchor spec §5.2 says raw transport error reaches the user, no
+            // friendly recoating.
+            throw err;
         } finally {
             state.starting = null;
         }

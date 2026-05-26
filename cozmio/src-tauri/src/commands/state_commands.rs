@@ -817,7 +817,7 @@ fn compute_mini_state(update: &StateUpdate) -> String {
 #[tauri::command]
 pub async fn health_check_chat() -> Result<f64, String> {
     use crate::config::Config;
-    use crate::recall_agent::provider::{ChatMessage, OllamaChatProvider};
+    use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider};
 
     log::info!("[health_check_chat] starting");
     let start = std::time::Instant::now();

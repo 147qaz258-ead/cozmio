@@ -1,7 +1,26 @@
 //! Tauri commands exposing the Recall Agent to the frontend.
 
+use serde::Serialize;
+
 use crate::config::Config;
 use crate::recall_agent::session::{sessions, RecallSession};
+
+/// Structured reply returned to the chat panel.
+///
+/// v1 RP-3 + anchor spec §4.4: the frontend must be able to distinguish
+/// "the model answered" (`abstained=false` + non-empty `text`) from
+/// "the reactor abstained because of an upstream anomaly" (`abstained=true`,
+/// `text` carries the raw error description, never a friendly placeholder).
+/// The flag-bearing `no_evidence_warning` lets the UI surface a small
+/// independent notice next to the model's answer without modifying the
+/// answer itself (v2 RP-7).
+#[derive(Debug, Clone, Serialize)]
+pub struct RecallChatReply {
+    pub text: String,
+    pub abstained: bool,
+    pub no_evidence_warning: bool,
+    pub steps_used: u32,
+}
 
 /// Start a new Recall Agent session. Returns the session_id (ULID string).
 ///
@@ -22,11 +41,12 @@ pub async fn recall_start_session(app: tauri::AppHandle) -> Result<String, Strin
     Ok(session_id)
 }
 
-/// Send a message to an existing Recall Agent session. Returns agent's response text.
+/// Send a message to an existing Recall Agent session. Returns a
+/// structured [`RecallChatReply`].
 ///
 /// Progress events (step_start, tool_call, tool_result, model_step_end, etc.)
 /// are streamed back to the frontend on the `recall_progress:<session_id>`
-/// channel while this future is awaiting; the final answer is returned via
+/// channel while this future is awaiting; the final reply is returned via
 /// the normal Result path. The frontend should subscribe to the channel
 /// after `recall_start_session` returns and unsubscribe in `recall_close_session`.
 #[tauri::command]
@@ -34,10 +54,7 @@ pub async fn recall_send_message(
     app: tauri::AppHandle,
     session_id: String,
     text: String,
-) -> Result<String, String> {
-    // RP-W: log every recall_send_message at the Tauri command boundary so
-    // cozmio.log shows the full chat pipeline (entry / success / failure)
-    // without needing to grep the per-session trace JSONL.
+) -> Result<RecallChatReply, String> {
     log::info!(
         "[recall_agent::commands] recall_send_message session={} text_len={}",
         session_id,
@@ -52,22 +69,31 @@ pub async fn recall_send_message(
     // handle pointing at a destroyed webview.
     sess.set_app_handle(app);
     let result = sess.send(&text).await;
-    match &result {
-        Ok(answer) => {
+    match result {
+        Ok(rr) => {
             log::info!(
-                "[recall_agent::commands] recall_send_message session={} ok answer_len={}",
+                "[recall_agent::commands] recall_send_message session={} ok abstained={} no_evidence_warning={} text_len={} steps={}",
                 session_id,
-                answer.chars().count()
+                rr.abstained,
+                rr.no_evidence_warning,
+                rr.text.chars().count(),
+                rr.steps_used,
             );
+            Ok(RecallChatReply {
+                text: rr.text,
+                abstained: rr.abstained,
+                no_evidence_warning: rr.no_evidence_warning,
+                steps_used: rr.steps_used,
+            })
         }
         Err(e) => {
             log::warn!(
                 "[recall_agent::commands] recall_send_message session={} failed: {}",
                 session_id, e
             );
+            Err(e)
         }
     }
-    result
 }
 
 /// Close a Recall Agent session. Writes SessionEnd trace and removes from map.

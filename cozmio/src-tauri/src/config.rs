@@ -40,6 +40,25 @@ pub struct Config {
     pub last_check_at: Option<String>, // 新增: ISO8601 时间戳
     #[serde(default = "default_update_channel")]
     pub update_channel: String, // 新增: "stable" 或 "beta"
+    /// Which chat backend the recall agent + main_loop should use.
+    /// "ollama" (default, local 127.0.0.1:11434) or "openai_compatible"
+    /// (any reverse proxy speaking the OpenAI Chat Completions API).
+    /// The matching `cloud_*` fields below are required only when this is
+    /// set to "openai_compatible".
+    #[serde(default = "default_provider_type")]
+    pub provider_type: String,
+    /// Base URL for the cloud / proxy endpoint, no trailing slash.
+    /// Empty when `provider_type == "ollama"`.
+    #[serde(default)]
+    pub cloud_endpoint: String,
+    /// API key for the cloud provider. Empty when `provider_type == "ollama"`.
+    #[serde(default)]
+    pub cloud_api_key: String,
+    /// Cloud-side model name. When non-empty and `provider_type ==
+    /// "openai_compatible"`, the recall session reports this as `session.model`
+    /// instead of `model_name`.
+    #[serde(default)]
+    pub cloud_model: String,
 }
 
 fn default_true() -> bool {
@@ -52,6 +71,10 @@ fn default_memory_mode() -> String {
 
 fn default_update_channel() -> String {
     "stable".to_string()
+}
+
+fn default_provider_type() -> String {
+    "ollama".to_string()
 }
 
 fn default_screenpipe_base_url() -> String {
@@ -114,6 +137,10 @@ impl Default for Config {
             screenpipe_import_limit: 20,
             last_check_at: None,                  // 新增
             update_channel: "stable".to_string(), // 新增
+            provider_type: default_provider_type(),
+            cloud_endpoint: String::new(),
+            cloud_api_key: String::new(),
+            cloud_model: String::new(),
         }
     }
 }
@@ -308,6 +335,10 @@ mod tests {
             screenpipe_import_limit: 20,
             last_check_at: Some("2024-01-01T00:00:00Z".to_string()),
             update_channel: "beta".to_string(),
+            provider_type: "ollama".to_string(),
+            cloud_endpoint: String::new(),
+            cloud_api_key: String::new(),
+            cloud_model: String::new(),
         };
 
         // Save to temp path
