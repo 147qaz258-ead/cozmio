@@ -65,18 +65,52 @@ export function createSettings() {
                 <div class="config-section settings-section" data-settings-section="model" role="tabpanel" hidden>
                     <div class="section-title">模型</div>
                     <div class="form-group">
-                        <label class="form-label" for="ollama-url">Ollama 地址</label>
-                        <input type="text" id="ollama-url" class="form-input" placeholder="http://localhost:11434">
+                        <label class="form-label" for="provider-type">模型来源</label>
+                        <select id="provider-type" class="form-input">
+                            <option value="ollama">本地 Ollama</option>
+                            <option value="openai_compatible">云端 API</option>
+                        </select>
                     </div>
-                    <div class="form-group">
-                        <label class="form-label" for="model-name">模型名称</label>
-                        <div class="input-with-suffix" style="display: flex; gap: 8px;">
-                            <select id="model-name" class="form-input" style="flex: 1;">
-                                <option value="">选择模型</option>
-                            </select>
-                            <button class="btn btn-secondary" id="discover-models-btn" type="button">刷新</button>
+                    <div id="ollama-config-block">
+                        <div class="form-group">
+                            <label class="form-label" for="ollama-url">Ollama 地址</label>
+                            <input type="text" id="ollama-url" class="form-input" placeholder="http://localhost:11434">
                         </div>
-                        <div id="discover-status" style="font-size: 12px; color: #888; margin-top: 4px;"></div>
+                        <div class="form-group">
+                            <label class="form-label" for="model-name">模型名称</label>
+                            <div class="input-with-suffix" style="display: flex; gap: 8px;">
+                                <select id="model-name" class="form-input" style="flex: 1;">
+                                    <option value="">选择模型</option>
+                                </select>
+                                <button class="btn btn-secondary" id="discover-models-btn" type="button">刷新</button>
+                            </div>
+                            <div id="discover-status" style="font-size: 12px; color: #888; margin-top: 4px;"></div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="model-timeout-secs">超时（秒）</label>
+                            <input type="number" id="model-timeout-secs" class="form-input" min="10" max="1800" value="600">
+                        </div>
+                    </div>
+                    <div id="cloud-config-block" style="display:none;">
+                        <div class="form-group">
+                            <label class="form-label" for="cloud-endpoint">API 地址</label>
+                            <input type="text" id="cloud-endpoint" class="form-input" placeholder="https://api.openai.com">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="cloud-api-key">API Key</label>
+                            <div class="input-with-suffix" style="display: flex; gap: 8px;">
+                                <input type="password" id="cloud-api-key" class="form-input" style="flex: 1;" placeholder="sk-...">
+                                <button class="btn btn-secondary" id="toggle-api-key-btn" type="button">显示</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="cloud-model">模型名称</label>
+                            <input type="text" id="cloud-model" class="form-input" placeholder="gpt-4o">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="cloud-timeout-secs">超时（秒）</label>
+                            <input type="number" id="cloud-timeout-secs" class="form-input" min="10" max="600" value="60">
+                        </div>
                     </div>
                 </div>
 
@@ -236,6 +270,24 @@ export function createSettings() {
         discoverModels(panel);
     });
 
+    // Bind provider type selector
+    const providerTypeSelect = panel.querySelector('#provider-type');
+    if (providerTypeSelect) {
+        providerTypeSelect.addEventListener('change', () => toggleProviderBlock(panel));
+    }
+
+    // Bind API key visibility toggle
+    const toggleApiKeyBtn = panel.querySelector('#toggle-api-key-btn');
+    if (toggleApiKeyBtn) {
+        toggleApiKeyBtn.addEventListener('click', () => {
+            const input = panel.querySelector('#cloud-api-key');
+            if (input) {
+                input.type = input.type === 'password' ? 'text' : 'password';
+                toggleApiKeyBtn.textContent = input.type === 'password' ? '显示' : '隐藏';
+            }
+        });
+    }
+
     const checkUpdateBtn = panel.querySelector('#check-update-btn');
     if (checkUpdateBtn) {
         checkUpdateBtn.addEventListener('click', async () => {
@@ -316,10 +368,41 @@ function switchSettingsSection(panel, sectionName) {
 }
 
 /**
- * Discover available models from Ollama
+ * Toggle visibility of Ollama/Cloud config blocks based on provider type
+ */
+function toggleProviderBlock(panel) {
+    const providerType = panel.querySelector('#provider-type')?.value || 'ollama';
+    const ollamaBlock = panel.querySelector('#ollama-config-block');
+    const cloudBlock = panel.querySelector('#cloud-config-block');
+    if (ollamaBlock) ollamaBlock.style.display = providerType === 'ollama' ? '' : 'none';
+    if (cloudBlock) cloudBlock.style.display = providerType === 'openai_compatible' ? '' : 'none';
+}
+
+/**
+ * Discover available models from Ollama or Cloud API
  */
 async function discoverModels(panel) {
     const statusDiv = panel.querySelector('#discover-status');
+    const providerType = panel.querySelector('#provider-type')?.value || 'ollama';
+
+    if (providerType === 'openai_compatible') {
+        // Cloud mode: fetch models from cloud API
+        statusDiv.textContent = '正在获取云端模型列表...';
+        try {
+            const models = await invoke('list_cloud_models');
+            if (models && models.length > 0) {
+                statusDiv.textContent = `找到 ${models.length} 个模型`;
+            } else {
+                statusDiv.textContent = '未找到模型';
+            }
+        } catch (err) {
+            console.error('Failed to list cloud models:', err);
+            statusDiv.textContent = '获取失败：' + err;
+        }
+        return;
+    }
+
+    // Ollama mode: original logic
     const select = panel.querySelector('#model-name');
     const ollamaUrl = panel.querySelector('#ollama-url')?.value || 'http://localhost:11434';
 
@@ -377,7 +460,13 @@ export async function loadSettings(panel, reset = false) {
                 memory_maintenance_mode: 'local',
                 consolidation_model_name: null,
                 last_check_at: null,
-                update_channel: 'stable'
+                update_channel: 'stable',
+                provider_type: 'ollama',
+                cloud_endpoint: '',
+                cloud_api_key: '',
+                cloud_model: '',
+                model_timeout_secs: 600,
+                text_model_timeout_secs: 60
             };
         } else {
             // Load from config file
@@ -417,6 +506,29 @@ export async function loadSettings(panel, reset = false) {
             }
             modelNameInput.value = savedModel;
         }
+
+        // Populate provider type and cloud config fields
+        const providerTypeSelect = panel.querySelector('#provider-type');
+        if (providerTypeSelect) providerTypeSelect.value = config.provider_type || 'ollama';
+
+        const cloudEndpointInput = panel.querySelector('#cloud-endpoint');
+        if (cloudEndpointInput) cloudEndpointInput.value = config.cloud_endpoint || '';
+
+        const cloudApiKeyInput = panel.querySelector('#cloud-api-key');
+        if (cloudApiKeyInput) cloudApiKeyInput.value = config.cloud_api_key || '';
+
+        const cloudModelInput = panel.querySelector('#cloud-model');
+        if (cloudModelInput) cloudModelInput.value = config.cloud_model || '';
+
+        const modelTimeoutInput = panel.querySelector('#model-timeout-secs');
+        if (modelTimeoutInput) modelTimeoutInput.value = config.model_timeout_secs || 600;
+
+        const cloudTimeoutInput = panel.querySelector('#cloud-timeout-secs');
+        if (cloudTimeoutInput) cloudTimeoutInput.value = config.text_model_timeout_secs || 60;
+
+        // Toggle visibility of Ollama/Cloud blocks
+        toggleProviderBlock(panel);
+
         if (pollIntervalInput) pollIntervalInput.value = config.poll_interval_secs || 3;
         if (windowChangeCheckbox) windowChangeCheckbox.checked = config.window_change_detection !== false;
         if (executeAutoCheckbox) executeAutoCheckbox.checked = config.execute_auto === true;
@@ -441,6 +553,22 @@ export async function loadSettings(panel, reset = false) {
  */
 async function saveSettings(panel) {
     try {
+        const providerType = panel.querySelector('#provider-type')?.value || 'ollama';
+
+        // Validate cloud config if provider is openai_compatible
+        if (providerType === 'openai_compatible') {
+            const endpoint = panel.querySelector('#cloud-endpoint')?.value?.trim();
+            const apiKey = panel.querySelector('#cloud-api-key')?.value?.trim();
+            if (!endpoint) {
+                alert('云端 API 地址不能为空');
+                return;
+            }
+            if (!apiKey) {
+                alert('API Key 不能为空');
+                return;
+            }
+        }
+
         const currentConfig = await invoke('get_config');
         const config = {
             ...currentConfig,
@@ -457,7 +585,13 @@ async function saveSettings(panel) {
             memory_maintenance_mode: currentConfig.memory_maintenance_mode || 'local',
             consolidation_model_name: currentConfig.consolidation_model_name || null,
             last_check_at: currentConfig.last_check_at || null,
-            update_channel: panel.querySelector('#update-channel')?.value || currentConfig.update_channel || 'stable'
+            update_channel: panel.querySelector('#update-channel')?.value || currentConfig.update_channel || 'stable',
+            provider_type: providerType,
+            cloud_endpoint: panel.querySelector('#cloud-endpoint')?.value || '',
+            cloud_api_key: panel.querySelector('#cloud-api-key')?.value || '',
+            cloud_model: panel.querySelector('#cloud-model')?.value || '',
+            model_timeout_secs: parseInt(panel.querySelector('#model-timeout-secs')?.value, 10) || 600,
+            text_model_timeout_secs: parseInt(panel.querySelector('#cloud-timeout-secs')?.value, 10) || 60
         };
 
         await invoke('save_config', { config });
