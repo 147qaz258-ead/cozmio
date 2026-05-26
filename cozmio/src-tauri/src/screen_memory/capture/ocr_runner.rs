@@ -34,8 +34,19 @@ use crate::screen_memory::storage::writer::WriteRequest;
 use crate::screen_memory::types::{FrameFact, OcrHitFact};
 
 /// How long to wait for the daemon to print `READY` after spawn.
-/// First-run model download / load can take a while; keep generous.
-const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(60);
+///
+/// First-run cold start is the worst case: paddleocr import + model load
+/// + DLL search path + venv I/O on Windows can stack to ~120 s on slow disks.
+/// We pick 180 s as the upper bound observed in field logs (audit
+/// 2026-05-26: cozmio.log shows the 60 s ceiling tripping every minute on
+/// the test machine, with no recovery). 180 s is a hardware-headroom
+/// constant, not a semantic threshold — see WIRE-09 / mainline-wiring-fixes
+/// design §3.6.
+const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// While waiting for `READY`, emit a heartbeat at this cadence so the log
+/// captures whether the daemon is still alive but slow vs. silently stuck.
+const DAEMON_READY_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How long to wait for the daemon to respond to a single OCR request.
 /// Caps tail latency so a stuck daemon never blocks the capture loop.
@@ -1114,6 +1125,12 @@ impl OcrWorkerCore {
             .as_ref()
             .ok_or_else(|| "paddle_ocr_daemon.py not found".to_string())?;
 
+        log::info!(
+            "[ocr_daemon] spawning python={} script={}",
+            python.display(),
+            script.display()
+        );
+
         let mut child = Command::new(python)
             .arg("-u") // unbuffered stdio so READY appears promptly
             .arg(script)
@@ -1123,6 +1140,13 @@ impl OcrWorkerCore {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("failed to spawn paddle_ocr_daemon: {e}"))?;
+
+        let spawn_at = Instant::now();
+        log::info!(
+            "[ocr_daemon] spawned pid={}, waiting for READY (timeout={}s)",
+            child.id(),
+            DAEMON_READY_TIMEOUT.as_secs()
+        );
 
         let stdin = match child.stdin.take() {
             Some(stdin) => stdin,
@@ -1153,12 +1177,15 @@ impl OcrWorkerCore {
 
         let (tx, rx) = mpsc::channel::<String>();
 
-        // Background thread: forward stdout lines into the channel.
+        // Background thread: forward stdout lines into the channel + log
+        // each line at INFO so cold-start diagnostics survive the default
+        // RUST_LOG=info filter.
         std::thread::spawn(move || {
             let reader = BufReader::new(stdout);
             for line in reader.lines() {
                 match line {
                     Ok(l) => {
+                        log::info!("[ocr_daemon stdout] {}", l.trim_end());
                         if tx.send(l).is_err() {
                             break;
                         }
@@ -1169,42 +1196,65 @@ impl OcrWorkerCore {
         });
 
         // Background thread: drain stderr to log so it never fills the
-        // pipe buffer and blocks the daemon.
+        // pipe buffer and blocks the daemon. Promoted to INFO so DLL /
+        // import errors are visible in production cozmio.log.
         std::thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines() {
                 if let Ok(l) = line {
-                    log::debug!("[paddle_ocr_daemon] {l}");
+                    log::info!("[ocr_daemon stderr] {}", l.trim_end());
                 }
             }
         });
 
-        // Wait for "READY" on stdout.
-        match rx.recv_timeout(DAEMON_READY_TIMEOUT) {
-            Ok(line) if line.trim() == "READY" => {
-                self.daemon = Some(DaemonHandle { child, stdin, rx });
-                Ok(())
-            }
-            Ok(other) => {
-                let reason = format!("expected READY from daemon, got: {}", other.trim());
-                drop(stdin);
-                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
-                Err(reason)
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+        // Wait for "READY" on stdout. Use a heartbeat loop so the log shows
+        // whether the daemon is still alive but slow, vs. silently stuck.
+        loop {
+            let elapsed = spawn_at.elapsed();
+            if elapsed >= DAEMON_READY_TIMEOUT {
                 let reason = format!(
                     "daemon did not become READY within {}s",
                     DAEMON_READY_TIMEOUT.as_secs()
                 );
+                log::error!("[ocr_daemon] {} — falling through to availability=false", reason);
                 drop(stdin);
                 let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
-                Err(reason)
+                return Err(reason);
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let reason = "daemon stdout closed before READY".to_string();
-                drop(stdin);
-                let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
-                Err(reason)
+
+            let remaining = DAEMON_READY_TIMEOUT.saturating_sub(elapsed);
+            let wait = remaining.min(DAEMON_READY_HEARTBEAT_INTERVAL);
+
+            match rx.recv_timeout(wait) {
+                Ok(line) if line.trim() == "READY" => {
+                    log::info!(
+                        "[ocr_daemon] READY after {:.1}s",
+                        spawn_at.elapsed().as_secs_f32()
+                    );
+                    self.daemon = Some(DaemonHandle { child, stdin, rx });
+                    return Ok(());
+                }
+                Ok(other) => {
+                    let reason = format!("expected READY from daemon, got: {}", other.trim());
+                    log::error!("[ocr_daemon] {}", reason);
+                    drop(stdin);
+                    let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
+                    return Err(reason);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    log::info!(
+                        "[ocr_daemon] still waiting, elapsed={}s",
+                        spawn_at.elapsed().as_secs()
+                    );
+                    // continue heartbeat loop
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let reason = "daemon stdout closed before READY".to_string();
+                    log::error!("[ocr_daemon] {}", reason);
+                    drop(stdin);
+                    let _ = wait_for_child_or_kill(&mut child, DAEMON_ERROR_STOP_GRACE, &reason);
+                    return Err(reason);
+                }
             }
         }
     }
