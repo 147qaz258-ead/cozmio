@@ -195,6 +195,62 @@ fn main() {
     cozmio::run()
 }
 
+/// Phase 1 diagnostic: log screen_memory db size, WAL size, and key
+/// table row counts at startup. Called from the screen_memory init
+/// thread after `ensure_schema` + `run_migrations` so any first-time
+/// schema work is already applied. Read-only open; never panics —
+/// any failure logs a warn and returns.
+///
+/// Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md RP-3
+fn log_screen_memory_startup_stats(db_path: &std::path::Path) {
+    use std::fs;
+
+    let db_size = fs::metadata(db_path).map(|m| m.len() as i64).unwrap_or(-1);
+    let wal_path = db_path.with_extension("db-wal");
+    let wal_size = fs::metadata(&wal_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(-1);
+
+    let conn = match rusqlite::Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!(
+                "[Startup] db_size={} wal_size={} (read-only open failed: {})",
+                db_size,
+                wal_size,
+                e
+            );
+            return;
+        }
+    };
+
+    let frames_n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM frames", [], |r| r.get(0))
+        .unwrap_or(-1);
+    let ocr_text_n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM ocr_text", [], |r| r.get(0))
+        .unwrap_or(-1);
+    let ocr_done_n: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM frames WHERE ocr_status='done'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(-1);
+
+    log::info!(
+        "[Startup] db_size={} wal_size={} frames={} ocr_text={} ocr_done={}",
+        db_size,
+        wal_size,
+        frames_n,
+        ocr_text_n,
+        ocr_done_n
+    );
+}
+
 use crate::config::Config;
 use crate::logging::ActionLogger;
 use crate::tray::TrayManager;
@@ -588,6 +644,13 @@ mod cozmio {
                     // come up so write-time `lookup_window_event_id_at` can
                     // assume the schema invariant is consistent.
                     crate::screen_memory::storage::migrations::run_migrations(&sm_paths.db_path);
+
+                    // Phase 1 diagnostic: surface db / WAL size + key table
+                    // row counts at startup so the user's reboot-and-test
+                    // cycle produces a baseline for Phase 2 root-cause
+                    // analysis on §2 (99.66% Frame segments lacking OCR).
+                    log_screen_memory_startup_stats(&sm_paths.db_path);
+
                     let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
 
                     // Spawn writer flush loop in a dedicated thread

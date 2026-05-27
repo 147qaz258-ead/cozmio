@@ -53,7 +53,15 @@ impl ScreenMemoryWriter {
         }
 
         let tx = self.conn.transaction()?;
-        let mut count = 0usize;
+
+        // Per-table counters for Phase 1 diagnostics (specs/§2 OCR-chain
+        // visibility). External return type stays `usize` total count so
+        // call-sites are unaffected.
+        let mut frames_n = 0usize;
+        let mut ocr_hits_n = 0usize;
+        let mut window_events_n = 0usize;
+        let mut segments_n = 0usize;
+        let mut url_visits_n = 0usize;
 
         for req in requests {
             match req {
@@ -64,7 +72,7 @@ impl ScreenMemoryWriter {
                             rusqlite::params![f.frame_id, f.timestamp_ms, f.video_path, f.offset_ms, f.segment_id, f.window_event_id, f.ocr_status, f.storage_kind],
                         )?;
                     }
-                    count += frames.len();
+                    frames_n += frames.len();
                 }
                 WriteRequest::AppendOcrHits(hits) => {
                     for h in &hits {
@@ -73,7 +81,7 @@ impl ScreenMemoryWriter {
                             rusqlite::params![h.text, h.frame_id, h.bbox_x1, h.bbox_y1, h.bbox_x2, h.bbox_y2, h.confidence],
                         )?;
                     }
-                    count += hits.len();
+                    ocr_hits_n += hits.len();
                 }
                 WriteRequest::AppendWindowEvents(events) => {
                     for e in &events {
@@ -82,14 +90,14 @@ impl ScreenMemoryWriter {
                             rusqlite::params![e.event_id, e.timestamp_ms, e.trigger_reason, e.window_title, e.process_name, e.pid, e.cwd, e.nearest_frame_id],
                         )?;
                     }
-                    count += events.len();
+                    window_events_n += events.len();
                 }
                 WriteRequest::UpsertSegment(seg) => {
                     tx.execute(
                         "INSERT OR REPLACE INTO segments (segment_id, started_at_ms, ended_at_ms, main_process_name, window_titles_json, frame_count) VALUES (?1,?2,?3,?4,?5,?6)",
                         rusqlite::params![seg.segment_id, seg.started_at_ms, seg.ended_at_ms, seg.main_process_name, seg.window_titles_json, seg.frame_count],
                     )?;
-                    count += 1;
+                    segments_n += 1;
                 }
                 WriteRequest::AppendUrlVisits(visits) => {
                     // NOT WIRED IN v1 — see types::UrlVisitFact doc comment.
@@ -102,13 +110,23 @@ impl ScreenMemoryWriter {
                             rusqlite::params![v.visit_id, v.timestamp_ms, v.url, v.nearest_frame_id],
                         )?;
                     }
-                    count += visits.len();
+                    url_visits_n += visits.len();
                 }
             }
         }
 
         tx.commit()?;
-        Ok(count)
+
+        let total = frames_n + ocr_hits_n + window_events_n + segments_n + url_visits_n;
+        log::info!(
+            "[ScreenMemoryWriter] flushed frames={} ocr_hits={} window_events={} segments={} url_visits={}",
+            frames_n,
+            ocr_hits_n,
+            window_events_n,
+            segments_n,
+            url_visits_n
+        );
+        Ok(total)
     }
 }
 

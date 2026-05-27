@@ -1541,13 +1541,38 @@ fn run_worker_loop(
                 // Update hash only on successful OCR so a failed frame
                 // doesn't poison the "last good" reference.
                 core.prev_frame_hash = current_hash;
+                let frame_id_for_log = frame.frame_id.clone();
+                let hits_count = hits.len();
                 let mut done_frame = frame;
                 done_frame.ocr_status = "done".to_string();
-                let _ = core
+                if let Err(e) = core
                     .writer_tx
-                    .send(WriteRequest::AppendFrames(vec![done_frame]));
-                if !hits.is_empty() {
-                    let _ = core.writer_tx.send(WriteRequest::AppendOcrHits(hits));
+                    .send(WriteRequest::AppendFrames(vec![done_frame]))
+                {
+                    log::warn!(
+                        "[OcrRunner] AppendFrames(done) send failed for {}: {}",
+                        frame_id_for_log,
+                        e
+                    );
+                }
+                if hits_count == 0 {
+                    log::info!(
+                        "[OcrRunner] hits empty for frame {} (OCR returned 0 boxes)",
+                        frame_id_for_log
+                    );
+                } else if let Err(e) = core.writer_tx.send(WriteRequest::AppendOcrHits(hits)) {
+                    log::warn!(
+                        "[OcrRunner] AppendOcrHits send failed for frame {} ({} hits dropped): {}",
+                        frame_id_for_log,
+                        hits_count,
+                        e
+                    );
+                } else {
+                    log::debug!(
+                        "[OcrRunner] AppendOcrHits sent for frame {} ({} hits)",
+                        frame_id_for_log,
+                        hits_count
+                    );
                 }
                 if let Ok(mut s) = status.lock() {
                     s.completed += 1;
