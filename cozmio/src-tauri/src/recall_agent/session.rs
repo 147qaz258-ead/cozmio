@@ -747,7 +747,8 @@ mod integration_tests {
             .send("我刚才在哪看到 7B 量化？")
             .await
             .expect("send must return Ok with ReactorResult");
-        eprintln!("SESSION ANSWER: {}", answer.text);
+        let answer_text = crate::recall_agent::reactor::content_text(&answer.chunks);
+        eprintln!("SESSION ANSWER: {}", answer_text);
         eprintln!("SESSION ABSTAINED: {}", answer.abstained);
         eprintln!("SEARCH_OCR HITS: {}", hits.load(Ordering::SeqCst));
         eprintln!("HISTORY LEN: {}", sess.history_len());

@@ -1,10 +1,21 @@
 /**
- * Chat - Recall Agent chat panel
+ * Chat - Recall Agent chat panel (v3 raw-passthrough)
  *
  * Drives a session-scoped multi-turn conversation against the Recall Agent
  * (`recall_start_session` / `recall_send_message` / `recall_close_session`).
- * The panel itself is pure UI; all semantic work (question routing, evidence
- * synthesis, refusal logic) lives in the Rust Recall Agent.
+ * The panel itself is pure UI.
+ *
+ * Anchor: docs/superpowers/specs/2026-05-27-no-code-synthesized-language-anchor.md
+ *
+ * Every byte that ends up on screen is one of:
+ *   1. Verbatim model / tool / HTTP output, carried through a `RawChunk` from
+ *      the backend (anchor §2.1).
+ *   2. Static UI chrome (panel labels, glyphs ※/●/⎿, CSS) — anchor §2.2 #2.
+ *   3. The user's own input echoed in their bubble — anchor §2.2 #3.
+ *
+ * No code-synthesized phrases like "调用失败", "思考完成 (step N, Mtok)",
+ * "model 出错: ...", "EmptyCompletion: ..." are allowed in this file.
+ * The CI scan `verification/scan_no_synthesized_language.ps1` rejects them.
  */
 
 const tauriCore = window.__TAURI__ && window.__TAURI__.core;
@@ -16,36 +27,38 @@ const invoke = tauriCore && tauriCore.invoke ? tauriCore.invoke : async () => nu
 // network/model glitch recoverable without trapping the user in a dead session.
 const MAX_CONSECUTIVE_SEND_FAILURES = 3;
 
+// Static UI chrome (anchor §2.2 #2). These strings introduce the panel
+// itself; they are not synthesized agent voice.
 const EMPTY_STATE_TEXT = '问我你刚才在屏幕上看过什么。每个回答都会带证据帧引用。';
 const INPUT_PLACEHOLDER = '我刚才在哪里看到 ... ？';
+const PANEL_TITLE = '聊天';
+const SEND_BUTTON_TEXT = '发送';
+const USER_LABEL = '你';
+const AGENT_LABEL = 'Cozmio';
 
 export function createChat() {
     const panel = document.createElement('div');
     panel.id = 'panel-chat';
     panel.className = 'content-panel chat-panel';
     panel.innerHTML = `
-        <div class="panel-title">聊天</div>
+        <div class="panel-title">${escapeHtml(PANEL_TITLE)}</div>
         <div class="chat-container">
             <div class="chat-messages" id="chat-messages">
                 <div class="empty-state">${escapeHtml(EMPTY_STATE_TEXT)}</div>
             </div>
             <div class="chat-input-area">
                 <input type="text" class="chat-input" id="chat-input" placeholder="${escapeHtml(INPUT_PLACEHOLDER)}" />
-                <button class="btn btn-primary btn-small" id="chat-send-btn">发送</button>
+                <button class="btn btn-primary btn-small" id="chat-send-btn">${escapeHtml(SEND_BUTTON_TEXT)}</button>
             </div>
         </div>
     `;
 
-    // Per-panel session state. We attach to the DOM node so multiple panels
-    // (or future re-mounts) don't collide on a module-level singleton.
     panel.__recall = {
         sessionId: null,
-        starting: null, // in-flight start_session promise, if any
+        starting: null,
         sendFailures: 0,
         wasActive: false,
-        unlistenProgress: null, // disposes the recall_progress:<sid> listener
-        // Currently active progress turn. We keep completed turns in the DOM
-        // so the user can revisit the full timeline after the request ends.
+        unlistenProgress: null,
         activeTurn: null
     };
 
@@ -66,21 +79,14 @@ function bindChatEvents(panel) {
         const emptyState = messages.querySelector('.empty-state');
         if (emptyState) emptyState.remove();
 
-        // Render user bubble.
-        appendMessage(messages, 'user', '你', question);
+        // User bubble — verbatim user input (anchor §2.2 #3).
+        appendUserMessage(messages, question);
 
-        // Render a persistent progress turn. Streaming progress events flow
-        // into a <div class="chat-progress-stream"> inside this bubble and
-        // the completed turn stays in the transcript after the request ends.
-        const loading = appendMessage(messages, 'assistant', 'Cozmio', '');
-        loading.classList.add('chat-msg-loading', 'chat-progress-turn');
-        const loadingText = loading.querySelector('.chat-msg-text');
-        loadingText.innerHTML = `
-            <div class="chat-progress-status">思考中...</div>
-            <div class="chat-progress-stream"></div>
-        `;
-        panel.__recall.activeTurn = loading;
-        messages.scrollTop = messages.scrollHeight;
+        // Open a fresh assistant turn; chunks streamed via
+        // `recall_progress:<sid>` events flow into `.chat-progress-stream`.
+        const turn = createAssistantTurn(messages);
+        panel.__recall.activeTurn = turn;
+        scrollToBottom(panel);
 
         input.value = '';
         input.disabled = true;
@@ -88,56 +94,45 @@ function bindChatEvents(panel) {
 
         try {
             const sessionId = await ensureSession(panel);
-            // v1 RP-3: backend now returns a structured RecallChatReply instead
-            // of a bare string so the UI can distinguish abstain / no-evidence /
-            // empty bug paths instead of falling back to a hardcoded placeholder.
             const reply = await invoke('recall_send_message', {
                 sessionId,
                 text: question
             });
-            const abstained = !!(reply && reply.abstained);
-            finalizeProgressTurn(panel, abstained ? 'error' : 'success');
 
-            if (!reply || typeof reply !== 'object') {
-                appendMessage(messages, 'error', 'Cozmio',
-                    '[reactor 返回非结构化结果，这是上游 bug] ' + String(reply));
-            } else if (abstained) {
-                appendMessage(messages, 'error', 'Cozmio',
-                    reply.text || '[abstain 但 text 为空，这是上游 bug]');
-            } else if (!reply.text || !reply.text.trim()) {
-                appendMessage(messages, 'error', 'Cozmio',
-                    `[reactor 返回 abstained=false 但 text 为空，这是上游 bug] steps_used=${reply.steps_used}`);
-            } else {
-                // v2 RP-7: assistant bubble carries the raw model answer with
-                // no warning prefix injected by code. The optional
-                // no_evidence_warning rides as a separate, smaller bubble so
-                // the user sees the model's words verbatim.
-                appendMessage(messages, 'assistant', 'Cozmio', reply.text);
-                if (reply.no_evidence_warning) {
-                    appendMessage(messages, 'evidence-warning', 'Cozmio',
-                        '此回答没有引用屏幕证据帧 / 段。如需追溯，可以追问"哪些帧能证明"。');
+            if (reply && Array.isArray(reply.chunks)) {
+                // Late chunks: progress events stream in real time, but
+                // a race could land the final reply before the last
+                // event. Re-render the full chunk list deterministically
+                // so the transcript matches `reply.chunks` exactly.
+                const stream = turn.querySelector('.chat-progress-stream');
+                stream.innerHTML = '';
+                turn.__rcState = { thinkingByStep: new Map(), contentByStep: new Map() };
+                for (const chunk of reply.chunks) {
+                    renderChunk(stream, chunk, turn);
                 }
             }
+
+            finalizeAssistantTurn(turn, reply && reply.abstained ? 'error' : 'success');
             panel.__recall.sendFailures = 0;
         } catch (err) {
-            finalizeProgressTurn(panel, 'error');
-            const errText = String(err);
-            appendMessage(messages, 'error', '错误', errText);
+            finalizeAssistantTurn(turn, 'error');
+            // Backend errors travel verbatim — no synthesized "调用失败"
+            // prefix. The error string is whatever Rust threw (anchor
+            // §2.1 #4).
+            const stream = turn.querySelector('.chat-progress-stream');
+            renderChunk(stream, {
+                kind: 'error',
+                error_kind: 'unknown',
+                raw: String(err && err.message ? err.message : err)
+            }, turn);
+            scrollToBottom(panel);
 
-            // If the failure happened during start_session, the session is
-            // already null and we just surface the backend error verbatim.
             if (panel.__recall.sessionId) {
                 panel.__recall.sendFailures += 1;
                 if (panel.__recall.sendFailures >= MAX_CONSECUTIVE_SEND_FAILURES) {
-                    // Drop the session; next sendMessage will try to start a
-                    // fresh one. We close best-effort but ignore any error
-                    // because the session may already be unhealthy.
                     const staleId = panel.__recall.sessionId;
                     panel.__recall.sessionId = null;
                     panel.__recall.sendFailures = 0;
-                    // Tear down any active progress listener for the stale
-                    // session before invoking close — no point in receiving
-                    // events for a session we already gave up on.
                     if (panel.__recall.unlistenProgress) {
                         try { panel.__recall.unlistenProgress(); } catch (_) {}
                         panel.__recall.unlistenProgress = null;
@@ -153,7 +148,7 @@ function bindChatEvents(panel) {
         input.disabled = false;
         sendBtn.disabled = false;
         input.focus();
-        messages.scrollTop = messages.scrollHeight;
+        scrollToBottom(panel);
     }
 
     sendBtn.addEventListener('click', sendMessage);
@@ -165,13 +160,6 @@ function bindChatEvents(panel) {
     });
 }
 
-/**
- * Ensure a Recall Agent session exists for this panel. Surfaces backend
- * errors verbatim (e.g. ollama-not-running messages) by re-throwing.
- *
- * Concurrent callers share the same in-flight start promise so we never
- * issue two `recall_start_session` calls for one panel.
- */
 async function ensureSession(panel) {
     const state = panel.__recall;
     if (state.sessionId) return state.sessionId;
@@ -181,21 +169,12 @@ async function ensureSession(panel) {
         try {
             const sessionId = await invoke('recall_start_session');
             if (!sessionId) {
-                throw new Error('recall_start_session 返回空 session_id');
+                // Plain Error — no synthesized prefix.
+                throw new Error('empty session_id');
             }
             state.sessionId = sessionId;
             state.sendFailures = 0;
 
-            // Subscribe to per-session progress events so the chat UI can
-            // stream "thinking" / tool_call / tool_result / abstain / error
-            // updates while `recall_send_message` is awaiting. The channel
-            // name MUST match the Rust side's
-            // `format!("recall_progress:{}", session_id)`.
-            //
-            // Best-effort: if `tauriEvent` is missing (e.g. running in a
-            // browser harness) we just skip the listener. The await on
-            // `recall_send_message` still produces the final answer; the
-            // user will simply see the static "思考中..." until it resolves.
             if (tauriEvent && tauriEvent.listen) {
                 try {
                     const unlisten = await tauriEvent.listen(
@@ -210,9 +189,7 @@ async function ensureSession(panel) {
 
             return sessionId;
         } catch (err) {
-            // v2 #11: drop the legacy Chinese wrapper that disguised
-            // anchor spec §5.2 says raw transport error reaches the user, no
-            // friendly recoating.
+            // Backend transport / health_check errors travel verbatim.
             throw err;
         } finally {
             state.starting = null;
@@ -222,11 +199,6 @@ async function ensureSession(panel) {
     return state.starting;
 }
 
-/**
- * Detect when the chat panel becomes active vs inactive (sidebar nav) and
- * when the window is being closed. Start the session on first activation;
- * close it on deactivation or app exit.
- */
 function bindLifecycleEvents(panel) {
     const observer = new MutationObserver(() => {
         const isActive = panel.classList.contains('active');
@@ -234,16 +206,23 @@ function bindLifecycleEvents(panel) {
         panel.__recall.wasActive = isActive;
 
         if (isActive && !wasActive) {
-            // Best-effort: kick off start so the first message has lower
-            // latency and surface the start error early. Errors are also
-            // surfaced (and re-attempted) inside ensureSession on send.
             ensureSession(panel).catch((err) => {
                 const messages = panel.querySelector('#chat-messages');
                 if (!messages) return;
                 const emptyState = messages.querySelector('.empty-state');
                 if (emptyState) emptyState.remove();
-                appendMessage(messages, 'error', '错误', String(err.message || err));
-                messages.scrollTop = messages.scrollHeight;
+                // Surface raw error inside a one-shot assistant turn so
+                // the transcript shows it as a Cozmio-side event, not
+                // a synthesized "错误" bubble.
+                const turn = createAssistantTurn(messages);
+                const stream = turn.querySelector('.chat-progress-stream');
+                renderChunk(stream, {
+                    kind: 'error',
+                    error_kind: 'unknown',
+                    raw: String(err && err.message ? err.message : err)
+                }, turn);
+                finalizeAssistantTurn(turn, 'error');
+                scrollToBottom(panel);
             });
         } else if (!isActive && wasActive) {
             closeSession(panel, 'panel_switch');
@@ -251,8 +230,6 @@ function bindLifecycleEvents(panel) {
     });
     observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
 
-    // App-exit / window-hide cleanup. `beforeunload` fires for full reloads;
-    // for Tauri "hide on close" we additionally listen to `pagehide`.
     const exitHandler = () => closeSession(panel, 'app_close');
     window.addEventListener('beforeunload', exitHandler);
     window.addEventListener('pagehide', exitHandler);
@@ -262,135 +239,167 @@ function closeSession(panel, reason) {
     const state = panel.__recall;
     const sessionId = state.sessionId;
     if (!sessionId) return;
-    // Dispose the per-session progress listener BEFORE clearing the
-    // sessionId so a stray event arriving on the channel can't try to
-    // touch a half-torn-down panel.
     if (state.unlistenProgress) {
         try { state.unlistenProgress(); } catch (_) {}
         state.unlistenProgress = null;
     }
     state.sessionId = null;
     state.sendFailures = 0;
-    // Fire-and-forget: we don't block UI on close, and any error here is not
-    // actionable from the user's perspective.
     invoke('recall_close_session', { sessionId, reason }).catch(() => {});
 }
 
 /**
- * Render a single progress event into the loading bubble.
+ * Receive a progress event from the backend.
  *
- * Streaming events are factual mirrors of the Rust trace: step_start,
- * tool_call, tool_result, model_step_end, error, abstain. The final answer
- * itself is rendered by the existing `recall_send_message` await path —
- * we deliberately ignore `final_answer` here to avoid double-rendering.
- *
- * Per AGENTS.md `语义边界原则`: this function only displays facts the
- * backend already emitted (tool name, ok flag, duration, error summary).
- * It does NOT compute its own labels like "stuck" / "fast" / "important".
+ * Two event shapes are supported (Rust side may emit either):
+ *   - `kind: "raw_chunks"`, `data.chunks: RawChunk[]` (the canonical
+ *     post-RP-7 shape; one event may batch several chunks).
+ *   - Legacy kinds (`step_start`, `tool_call`, `tool_result`,
+ *     `model_step_end`, `error`, `abstain`, `model_chunk`) — these are
+ *     ignored here. The reactor still emits them for trace audit but
+ *     the canonical UI render comes from the matching `raw_chunks` event
+ *     emitted next to each one. Ignoring legacy events avoids
+ *     double-render and ensures the screen content stays a 1:1 mirror
+ *     of `RawChunk` values.
  */
 function handleProgress(panel, payload) {
     if (!payload || typeof payload !== 'object') return;
-    const loading = panel.__recall?.activeTurn;
-    if (!loading || !loading.isConnected) return; // No active turn — drop the event.
-    const stream = loading.querySelector('.chat-progress-stream');
-    const status = loading.querySelector('.chat-progress-status');
+    const turn = panel.__recall && panel.__recall.activeTurn;
+    if (!turn || !turn.isConnected) return;
+    const stream = turn.querySelector('.chat-progress-stream');
     if (!stream) return;
 
     const kind = String(payload.kind || '');
+    if (kind !== 'raw_chunks') {
+        // Drop legacy events; the matching RawChunk arrives separately.
+        return;
+    }
     const data = payload.data || {};
-    const step = typeof payload.step === 'number' ? payload.step : null;
-
-    // `final_answer` is rendered by the existing await path — ignore it
-    // here so the user doesn't see the answer twice.
-    if (kind === 'final_answer') return;
-    // `session_end` shouldn't fire during an active send; if it does we
-    // also don't have anything to show — drop it.
-    if (kind === 'session_end') return;
-
-    let line = null;
-
-    if (kind === 'step_start') {
-        if (status) {
-            status.textContent = step != null
-                ? `[step ${step}] 思考中...`
-                : '思考中...';
-        }
-        return; // status updated in-place, nothing to append
+    const chunks = Array.isArray(data.chunks) ? data.chunks : [];
+    for (const chunk of chunks) {
+        renderChunk(stream, chunk, turn);
     }
-
-    if (kind === 'model_step_end') {
-        const tok = typeof data.completion_tokens === 'number'
-            ? data.completion_tokens : '?';
-        const thinking = typeof data.thinking === 'string' ? data.thinking : '';
-
-        if (thinking.trim().length === 0) {
-            // No thinking text (non-reasoning model or empty stream): keep
-            // the single-line summary so the timeline isn't cluttered.
-            line = `<span class="chat-progress-model">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok)</span>`;
-        } else {
-            // Reasoning model emitted thinking text. Show a foldable
-            // <details> panel so the timeline stays compact by default but
-            // the user can open it to inspect the reasoning trace
-            // (Claude-Code style). Browser-native — no JS toggle needed.
-            line = `<details class="chat-progress-thinking"><summary class="chat-progress-model">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok) · 点击查看思考</summary><pre class="chat-progress-thinking-body">${escapeHtml(thinking)}</pre></details>`;
-        }
-    } else if (kind === 'tool_call') {
-        const toolName = String(data.tool_name || 'unknown');
-        let argsStr = '';
-        try { argsStr = JSON.stringify(data.arguments ?? {}); }
-        catch (_) { argsStr = String(data.arguments); }
-        if (argsStr.length > 200) argsStr = argsStr.slice(0, 200) + '…';
-        line = `<span class="chat-progress-tool">🔧 调用工具：${escapeHtml(toolName)} 参数：${escapeHtml(argsStr)}</span>`;
-    } else if (kind === 'tool_result') {
-        const toolName = String(data.tool_name || 'unknown');
-        const ok = !!data.ok;
-        const ms = typeof data.duration_ms === 'number' ? data.duration_ms : 0;
-        let s = `<span class="chat-progress-tool-result">↳ ${escapeHtml(toolName)} ok=${ok ? 'true' : 'false'} 耗时${escapeHtml(String(ms))}ms</span>`;
-        if (data.error_summary) {
-            s += `<br><span class="chat-progress-error">  错误：${escapeHtml(String(data.error_summary))}</span>`;
-        }
-        line = s;
-    } else if (kind === 'error') {
-        const msg = String(data.message || '');
-        const layer = String(data.layer || '');
-        line = `<span class="chat-progress-error">✗ ${escapeHtml(layer)} 出错：${escapeHtml(msg)}</span>`;
-    } else if (kind === 'abstain') {
-        const reason = String(data.reason || '');
-        line = `<span class="chat-progress-abstain">⚠️ 弃答：${escapeHtml(reason)}</span>`;
-    } else if (kind === 'model_chunk') {
-        // Streaming token chunks — appended to a single <span> per step so
-        // they grow inline rather than producing one line per chunk.
-        // Reactor emits `delta` (text) + `chunk_kind` ("thinking"|"content").
-        // We render thinking and content into separate spans so the user
-        // can distinguish "model is reasoning" from "model is answering".
-        const delta = String(data.delta || '');
-        const chunkKind = data.chunk_kind === 'thinking' ? 'thinking' : 'content';
-        if (!delta) return;
-        const sel = `.chat-progress-chunk[data-step="${step}"][data-chunk-kind="${chunkKind}"]`;
-        let chunkSpan = stream.querySelector(sel);
-        if (!chunkSpan) {
-            chunkSpan = document.createElement('span');
-            chunkSpan.className = `chat-progress-chunk chat-progress-chunk-${chunkKind}`;
-            chunkSpan.setAttribute('data-step', String(step));
-            chunkSpan.setAttribute('data-chunk-kind', chunkKind);
-            const wrap = document.createElement('div');
-            wrap.appendChild(chunkSpan);
-            stream.appendChild(wrap);
-        }
-        chunkSpan.textContent += delta;
-        scrollToBottom(panel);
-        return;
-    } else {
-        // Unknown kind — drop silently rather than rendering arbitrary
-        // payloads from a future Rust version.
-        return;
-    }
-
-    const div = document.createElement('div');
-    div.className = 'chat-progress-line';
-    div.innerHTML = line;
-    stream.appendChild(div);
     scrollToBottom(panel);
+}
+
+/**
+ * Append one RawChunk to the stream. The chunk's only synthesized chrome
+ * is glyph characters (`※`, `●`, `⎿`) which are anchor §2.2 #2 static UI
+ * chrome — they have no semantic meaning, only visual structure.
+ */
+function renderChunk(stream, chunk, turn) {
+    if (!chunk || typeof chunk !== 'object') return;
+    if (!turn.__rcState) {
+        turn.__rcState = { thinkingByStep: new Map(), contentByStep: new Map() };
+    }
+    const state = turn.__rcState;
+    const k = String(chunk.kind || '');
+
+    if (k === 'thinking_delta') {
+        appendDelta(stream, state.thinkingByStep, 'thinking', String(chunk.raw || ''));
+        return;
+    }
+    if (k === 'content_delta') {
+        appendDelta(stream, state.contentByStep, 'content', String(chunk.raw || ''));
+        return;
+    }
+    if (k === 'tool_call_started') {
+        const node = document.createElement('div');
+        node.className = 'rc-tool-call';
+        // `name(args_json)` — both fields verbatim from the model.
+        node.innerHTML =
+            `<span class="rc-glyph">●</span> ` +
+            `<span class="rc-tool-name">${escapeHtml(String(chunk.name || ''))}</span>` +
+            `<span class="rc-paren">(</span>` +
+            `<span class="rc-args">${escapeHtml(String(chunk.args_json || ''))}</span>` +
+            `<span class="rc-paren">)</span>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'tool_call_returned') {
+        const node = document.createElement('details');
+        node.className = 'rc-tool-result';
+        const body = String(chunk.response_json || '');
+        node.open = body.length < 400; // short responses default open
+        node.innerHTML =
+            `<summary><span class="rc-glyph-indent">⎿</span> <span class="rc-tool-name">${escapeHtml(String(chunk.name || ''))}</span></summary>` +
+            `<pre class="rc-raw">${escapeHtml(body)}</pre>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'provider_raw_line') {
+        const node = document.createElement('details');
+        node.className = 'rc-provider-raw';
+        node.innerHTML =
+            `<summary><span class="rc-glyph-dim">▸</span> raw</summary>` +
+            `<pre class="rc-raw rc-dim">${escapeHtml(String(chunk.raw || ''))}</pre>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'provider_ended') {
+        // Mechanical fact, kept folded by default — useful for audits but
+        // not a primary UI element.
+        const node = document.createElement('details');
+        node.className = 'rc-provider-ended';
+        const fr = String(chunk.finish_reason || '');
+        const pt = chunk.prompt_tokens != null ? String(chunk.prompt_tokens) : '';
+        const ct = chunk.completion_tokens != null ? String(chunk.completion_tokens) : '';
+        node.innerHTML =
+            `<summary><span class="rc-glyph-dim">▸</span> provider_ended</summary>` +
+            `<pre class="rc-raw rc-dim">finish_reason=${escapeHtml(fr)}\nprompt_tokens=${escapeHtml(pt)}\ncompletion_tokens=${escapeHtml(ct)}</pre>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'error') {
+        const node = document.createElement('details');
+        node.className = 'rc-error';
+        node.open = true;
+        const ek = String(chunk.error_kind || 'unknown');
+        node.innerHTML =
+            `<summary><span class="rc-glyph-error">●</span> <span class="rc-error-kind">${escapeHtml(ek)}</span></summary>` +
+            `<pre class="rc-raw">${escapeHtml(String(chunk.raw || ''))}</pre>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'retry') {
+        const attempt = chunk.attempt || '?';
+        const max = chunk.max_retries || '?';
+        const wait = chunk.wait_secs || '?';
+        const node = document.createElement('div');
+        node.className = 'rc-retry';
+        node.innerHTML =
+            `<span class="rc-retry-glyph">⟳</span> ` +
+            `<span class="rc-retry-text">retry ${attempt}/${max}</span>` +
+            `<span class="rc-retry-wait"> ${wait}s</span>`;
+        stream.appendChild(node);
+        return;
+    }
+    // Unknown kind — drop silently.
+}
+
+function appendDelta(stream, byStep, cssKind, delta) {
+    if (!delta) return;
+    // Group deltas of the same kind into one paragraph; new node when no
+    // current span exists. We use a simple "current run" pattern keyed by
+    // `cssKind` rather than `step` because the new RawChunk shape doesn't
+    // carry step on each chunk — the reactor emits them in order and the UI
+    // simply concatenates contiguous deltas of the same kind.
+    let span = stream.lastElementChild;
+    if (!span || !span.classList || !span.classList.contains(`rc-${cssKind}`)) {
+        const wrap = document.createElement('div');
+        wrap.className = `rc-${cssKind}`;
+        if (cssKind === 'thinking') {
+            wrap.innerHTML = `<span class="rc-thinking-prefix">※ Thinking…</span><span class="rc-thinking-body"></span>`;
+        } else {
+            wrap.innerHTML = `<span class="rc-content-body"></span>`;
+        }
+        stream.appendChild(wrap);
+        span = wrap;
+    }
+    const body = cssKind === 'thinking'
+        ? span.querySelector('.rc-thinking-body')
+        : span.querySelector('.rc-content-body');
+    if (body) body.textContent += delta;
 }
 
 function scrollToBottom(panel) {
@@ -398,31 +407,33 @@ function scrollToBottom(panel) {
     if (messages) messages.scrollTop = messages.scrollHeight;
 }
 
-function appendMessage(messagesEl, kind, label, text) {
+function appendUserMessage(messagesEl, text) {
     const node = document.createElement('div');
-    node.className = `chat-msg chat-msg-${kind}`;
-    node.innerHTML = `
-        <div class="chat-msg-label">${escapeHtml(label)}</div>
-        <div class="chat-msg-text">${escapeHtml(text)}</div>
-    `;
+    node.className = 'chat-msg chat-msg-user';
+    node.innerHTML =
+        `<div class="chat-msg-label">${escapeHtml(USER_LABEL)}</div>` +
+        `<div class="chat-msg-text">${escapeHtml(text)}</div>`;
     messagesEl.appendChild(node);
     return node;
 }
 
-function finalizeProgressTurn(panel, outcome) {
-    const turn = panel.__recall?.activeTurn;
-    if (!turn || !turn.isConnected) {
-        panel.__recall.activeTurn = null;
-        return;
-    }
+function createAssistantTurn(messagesEl) {
+    const node = document.createElement('div');
+    node.className = 'chat-msg chat-msg-assistant chat-progress-turn chat-msg-loading';
+    node.innerHTML =
+        `<div class="chat-msg-label">${escapeHtml(AGENT_LABEL)}</div>` +
+        `<div class="chat-progress-stream"></div>`;
+    node.__rcState = { thinkingByStep: new Map(), contentByStep: new Map() };
+    messagesEl.appendChild(node);
+    return node;
+}
 
-    const status = turn.querySelector('.chat-progress-status');
-    if (status) {
-        status.textContent = outcome === 'success' ? '已完成' : '调用失败';
-    }
+function finalizeAssistantTurn(turn, outcome) {
+    if (!turn || !turn.isConnected) return;
     turn.classList.remove('chat-msg-loading');
+    // CSS reflects state via class; no synthesized "已完成" / "调用失败"
+    // text is written into the DOM.
     turn.classList.add(outcome === 'success' ? 'chat-progress-complete' : 'chat-progress-failed');
-    panel.__recall.activeTurn = null;
 }
 
 function escapeHtml(text) {

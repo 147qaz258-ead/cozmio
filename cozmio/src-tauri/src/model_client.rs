@@ -4,7 +4,7 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::model_call_coordinator::{classify_request_source, model_call_coordinator};
+use crate::model_call_coordinator::{classify_request_source, model_call_coordinator, ModelCallPermit};
 use crate::window_monitor::WindowSnapshot;
 
 /// Legacy parsed model output modes, retained only for tests.
@@ -134,6 +134,51 @@ struct OllamaRequest {
 #[derive(Deserialize)]
 struct OllamaResponse {
     response: String,
+}
+
+// --- OpenAI Chat Completions request/response types ---
+
+#[derive(Serialize)]
+struct OpenAIMessage {
+    role: String,
+    content: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct OpenAIImageDetail {
+    url: String,
+}
+
+#[derive(Serialize)]
+struct OpenAIContentPart {
+    r#type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_url: Option<OpenAIImageDetail>,
+}
+
+#[derive(Serialize)]
+struct OpenAIChatRequest {
+    model: String,
+    messages: Vec<OpenAIMessage>,
+    max_tokens: u64,
+    stream: bool,
+}
+
+#[derive(Deserialize)]
+struct OpenAIChatResponse {
+    choices: Vec<OpenAIChoice>,
+}
+
+#[derive(Deserialize)]
+struct OpenAIChoice {
+    message: OpenAIChoiceMessage,
+}
+
+#[derive(Deserialize)]
+struct OpenAIChoiceMessage {
+    content: Option<String>,
 }
 
 impl ModelClient {
@@ -331,9 +376,17 @@ observer_runtime_surface:
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
         log::info!(
-            "[MODEL_CLIENT] send_request_timed_from source={} (retry-enabled-v2)",
-            request_source
+            "[MODEL_CLIENT] send_request_timed_from source={} provider={} (retry-enabled-v2)",
+            request_source,
+            self.config.provider_type
         );
+
+        // Cloud provider: route to OpenAI-compatible API
+        if self.config.provider_type == "openai_compatible" {
+            return self.send_openai_request(prompt, Some(image_base64), request_source);
+        }
+
+        // Local Ollama path
         let _permit =
             model_call_coordinator().acquire(classify_request_source(request_source, true))?;
         let max_retries = 3;
@@ -442,6 +495,12 @@ observer_runtime_surface:
         model_name: &str,
         request_source: &str,
     ) -> Result<(String, String, u64), String> {
+        // Cloud provider: route to OpenAI-compatible API
+        if self.config.provider_type == "openai_compatible" {
+            return self.send_openai_request(prompt, None, request_source);
+        }
+
+        // Local Ollama path
         let _permit =
             model_call_coordinator().acquire(classify_request_source(request_source, false))?;
         let client = Self::build_http_client(self.config.text_model_timeout_secs);
@@ -511,6 +570,136 @@ observer_runtime_surface:
             model_name.to_string(),
             call_duration_ms,
         ))
+    }
+
+    /// Send request to OpenAI-compatible API (cloud provider).
+    /// Uses Chat Completions format with optional image support.
+    fn send_openai_request(
+        &self,
+        prompt: &str,
+        image_base64: Option<&str>,
+        request_source: &str,
+    ) -> Result<(String, String, u64), String> {
+        let has_image = image_base64.is_some();
+        let _permit = ModelCallPermit::noop();
+        let max_retries = 3;
+        let endpoint = self.config.cloud_endpoint.trim_end_matches('/');
+        let url = format!("{}/v1/chat/completions", endpoint);
+        let api_key = &self.config.cloud_api_key;
+        let model = if !self.config.cloud_model.is_empty() {
+            &self.config.cloud_model
+        } else {
+            &self.config.model_name
+        };
+
+        let content = if let Some(img) = image_base64 {
+            // Multi-modal: text + image
+            serde_json::json!([
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", img)}}
+            ])
+        } else {
+            // Text only
+            serde_json::json!(prompt)
+        };
+
+        let request = OpenAIChatRequest {
+            model: model.to_string(),
+            messages: vec![OpenAIMessage {
+                role: "user".to_string(),
+                content,
+            }],
+            max_tokens: 2048,
+            stream: false,
+        };
+
+        let timeout = if has_image {
+            self.config.model_timeout_secs
+        } else {
+            self.config.text_model_timeout_secs
+        };
+        let start = std::time::Instant::now();
+        let mut last_err = String::new();
+
+        for attempt in 0..=max_retries {
+            if attempt > 0 {
+                let backoff = std::time::Duration::from_secs(2u64.pow(attempt as u32));
+                log::warn!(
+                    "[MODEL_CLIENT] OpenAI retry {}/{} after {}s backoff",
+                    attempt,
+                    max_retries,
+                    backoff.as_secs()
+                );
+                std::thread::sleep(backoff);
+            }
+
+            let client = Self::build_http_client(timeout);
+            match client
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", api_key))
+                .header("Content-Type", "application/json")
+                .json(&request)
+                .send()
+            {
+                Ok(response) => {
+                    let call_duration_ms = start.elapsed().as_millis() as u64;
+                    let status_code = response.status().as_u16();
+
+                    // 401/402/429: don't retry, return immediately
+                    if status_code == 401 || status_code == 402 || status_code == 429 {
+                        let err_msg = format!("云端 API 错误 {}: {}", status_code, response.status());
+                        log_model_call_diagnostics(
+                            request_source, model, has_image, call_duration_ms,
+                            Some(status_code), None,
+                        );
+                        return Err(err_msg);
+                    }
+
+                    if !response.status().is_success() {
+                        let err_msg = format!("云端 API 错误 {}: {}", status_code, response.status());
+                        log_model_call_diagnostics(
+                            request_source, model, has_image, call_duration_ms,
+                            Some(status_code), None,
+                        );
+                        return Err(err_msg);
+                    }
+
+                    let openai_resp: OpenAIChatResponse = match response.json() {
+                        Ok(r) => r,
+                        Err(e) => {
+                            last_err = format!("解析云端响应失败: {}", e);
+                            continue;
+                        }
+                    };
+
+                    let content = openai_resp
+                        .choices
+                        .into_iter()
+                        .next()
+                        .and_then(|c| c.message.content)
+                        .unwrap_or_default();
+
+                    log_model_call_diagnostics(
+                        request_source, model, has_image, call_duration_ms, None, None,
+                    );
+                    return Ok((content, model.to_string(), call_duration_ms));
+                }
+                Err(e) => {
+                    last_err = format!("HTTP request failed: {}", e);
+                    log::warn!(
+                        "[MODEL_CLIENT] OpenAI attempt {} failed: {}",
+                        attempt + 1,
+                        last_err
+                    );
+                }
+            }
+        }
+
+        log_model_call_diagnostics(
+            request_source, model, has_image, start.elapsed().as_millis() as u64,
+            None, Some(&last_err),
+        );
+        Err(last_err)
     }
 
     /// Call consolidation model with text-only prompt, returning raw text response

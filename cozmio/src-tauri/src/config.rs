@@ -59,6 +59,10 @@ pub struct Config {
     /// instead of `model_name`.
     #[serde(default)]
     pub cloud_model: String,
+    /// Local hour (0-23) at which Curator nightly schedule fires.
+    /// None = use DEFAULT_NIGHTLY_HOUR (3 = 03:00 local).
+    #[serde(default)]
+    pub curator_nightly_hour: Option<u32>,
 }
 
 fn default_true() -> bool {
@@ -141,6 +145,7 @@ impl Default for Config {
             cloud_endpoint: String::new(),
             cloud_api_key: String::new(),
             cloud_model: String::new(),
+            curator_nightly_hour: None,
         }
     }
 }
@@ -339,6 +344,7 @@ mod tests {
             cloud_endpoint: String::new(),
             cloud_api_key: String::new(),
             cloud_model: String::new(),
+            curator_nightly_hour: None,
         };
 
         // Save to temp path

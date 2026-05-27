@@ -2111,7 +2111,7 @@ body {
 
 .chat-msg-label {
     font-size: 11px;
-    opacity: 0.6;
+    color: #8a7a65;
     margin-bottom: 4px;
 }
 
@@ -2135,7 +2135,7 @@ body {
 
 .chat-msg-loading {
     align-self: flex-start;
-    opacity: 0.5;
+    opacity: 0.75;
 }
 
 .chat-progress-turn {
@@ -2323,7 +2323,7 @@ body {
 
 .chat-progress-status {
     font-size: 12px;
-    color: #888;
+    color: #6a6a6a;
     margin-bottom: 4px;
 }
 
@@ -2391,4 +2391,189 @@ body {
     max-height: 320px;
     overflow-y: auto;
     color: #5e564a;
+}
+
+
+/* ── Recall Agent v3 raw-passthrough chunks ──
+ *
+ * Anchor: docs/superpowers/specs/2026-05-27-no-code-synthesized-language-anchor.md
+ *
+ * Every visual element here is static UI chrome (anchor §2.2 #2). No
+ * synthesized "调用失败" / "思考完成" / "model 出错" labels appear in
+ * markup — those classes (.chat-progress-status, .chat-progress-tool,
+ * etc.) above are kept only for legacy progress events that existing
+ * trace consumers may still surface.
+ */
+
+.chat-progress-stream {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #2a2a2a;
+    display: block;
+}
+
+.rc-thinking {
+    margin: 6px 0;
+    color: #6a6a63;
+    font-style: italic;
+}
+.rc-thinking-prefix {
+    color: #8a8a83;
+    font-style: italic;
+    margin-right: 6px;
+}
+.rc-thinking-body {
+    white-space: pre-wrap;
+}
+
+.rc-content {
+    margin: 6px 0;
+    color: #2a2a2a;
+}
+.rc-content-body {
+    white-space: pre-wrap;
+}
+
+.rc-tool-call {
+    margin: 8px 0 2px 0;
+}
+.rc-glyph {
+    color: #c89c3f;
+    margin-right: 4px;
+}
+.rc-tool-name {
+    font-weight: 600;
+    color: #c89c3f;
+}
+.rc-paren {
+    color: #5a5a55;
+}
+.rc-args {
+    color: #2a2a2a;
+}
+
+.rc-tool-result {
+    margin: 0 0 8px 14px;
+}
+.rc-glyph-indent {
+    color: #9a9a93;
+    margin-right: 6px;
+}
+.rc-tool-result summary {
+    cursor: pointer;
+    list-style: none;
+    color: #6a6a65;
+}
+.rc-tool-result summary::-webkit-details-marker { display: none; }
+.rc-tool-result pre.rc-raw {
+    margin: 4px 0 0 18px;
+    padding: 8px 10px;
+    background: #fafafa;
+    border: 1px solid #eee;
+    border-radius: 4px;
+    max-height: 240px;
+    overflow: auto;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    color: #444;
+}
+
+.rc-provider-raw,
+.rc-provider-ended {
+    margin: 2px 0 2px 14px;
+}
+.rc-glyph-dim {
+    color: #c4c4be;
+    margin-right: 6px;
+}
+.rc-provider-raw summary,
+.rc-provider-ended summary {
+    cursor: pointer;
+    list-style: none;
+    color: #8a8a83;
+    font-size: 12px;
+}
+.rc-provider-raw summary::-webkit-details-marker,
+.rc-provider-ended summary::-webkit-details-marker { display: none; }
+.rc-provider-raw pre.rc-raw,
+.rc-provider-ended pre.rc-raw {
+    margin: 4px 0 0 18px;
+    padding: 6px 8px;
+    background: #fbfbfa;
+    border: 1px dashed #e5e5e5;
+    border-radius: 4px;
+    max-height: 200px;
+    overflow: auto;
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+.rc-dim {
+    color: #6a6a6a;
+}
+
+.rc-error {
+    margin: 6px 0;
+}
+.rc-glyph-error {
+    color: #a32020;
+    margin-right: 4px;
+}
+.rc-error-kind {
+    font-family: ui-monospace, monospace;
+    color: #a32020;
+    font-weight: 600;
+}
+.rc-error summary {
+    cursor: pointer;
+    list-style: none;
+}
+.rc-error summary::-webkit-details-marker { display: none; }
+.rc-error pre.rc-raw {
+    margin: 4px 0 0 18px;
+    padding: 8px 10px;
+    background: #fff7f7;
+    border: 1px solid #f4caca;
+    border-radius: 4px;
+    max-height: 240px;
+    overflow: auto;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    color: #5a2020;
+}
+
+.rc-retry {
+    margin: 4px 0;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: #fff8e1;
+    border: 1px solid #ffe0b2;
+}
+.rc-retry-glyph {
+    color: #e6a000;
+    animation: rc-retry-spin 1.2s linear infinite;
+    display: inline-block;
+}
+.rc-retry-text {
+    color: #946200;
+    font-weight: 600;
+}
+.rc-retry-wait {
+    color: #b08a3a;
+}
+
+@keyframes rc-retry-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.chat-progress-failed {
+    /* Class is set on the assistant turn when the reactor abstained or
+     * the request errored. CSS-only — no synthesized "调用失败" text is
+     * written into the DOM. The visual cue lives entirely here.
+     */
+    border-left-color: #f3b8b3;
 }

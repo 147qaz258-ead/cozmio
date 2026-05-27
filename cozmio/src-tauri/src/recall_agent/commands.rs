@@ -3,20 +3,22 @@
 use serde::Serialize;
 
 use crate::config::Config;
+use crate::recall_agent::raw_chunk::RawChunk;
 use crate::recall_agent::session::{sessions, RecallSession};
 
 /// Structured reply returned to the chat panel.
 ///
-/// v1 RP-3 + anchor spec §4.4: the frontend must be able to distinguish
-/// "the model answered" (`abstained=false` + non-empty `text`) from
-/// "the reactor abstained because of an upstream anomaly" (`abstained=true`,
-/// `text` carries the raw error description, never a friendly placeholder).
-/// The flag-bearing `no_evidence_warning` lets the UI surface a small
-/// independent notice next to the model's answer without modifying the
-/// answer itself (v2 RP-7).
+/// Anchor `2026-05-27-no-code-synthesized-language-anchor.md` §5 修复
+/// 契约 #3: the message-bearing field is `chunks: Vec<RawChunk>` —
+/// every byte rendered by the UI was either modelled / tooled /
+/// HTTP'd verbatim, or it is static UI chrome (§2.2 #2). There is
+/// no `text: String` field that could disguise a code-synthesized
+/// sentence as the agent's voice. The flag-bearing
+/// `no_evidence_warning` and `abstained` are mechanical booleans
+/// (§2.2 #1).
 #[derive(Debug, Clone, Serialize)]
 pub struct RecallChatReply {
-    pub text: String,
+    pub chunks: Vec<RawChunk>,
     pub abstained: bool,
     pub no_evidence_warning: bool,
     pub steps_used: u32,
@@ -72,15 +74,15 @@ pub async fn recall_send_message(
     match result {
         Ok(rr) => {
             log::info!(
-                "[recall_agent::commands] recall_send_message session={} ok abstained={} no_evidence_warning={} text_len={} steps={}",
+                "[recall_agent::commands] recall_send_message session={} ok abstained={} no_evidence_warning={} chunks_len={} steps={}",
                 session_id,
                 rr.abstained,
                 rr.no_evidence_warning,
-                rr.text.chars().count(),
+                rr.chunks.len(),
                 rr.steps_used,
             );
             Ok(RecallChatReply {
-                text: rr.text,
+                chunks: rr.chunks,
                 abstained: rr.abstained,
                 no_evidence_warning: rr.no_evidence_warning,
                 steps_used: rr.steps_used,

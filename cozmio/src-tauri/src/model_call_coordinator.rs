@@ -162,7 +162,7 @@ impl ModelCallCoordinator {
                     started_at_unix: chrono::Utc::now().timestamp(),
                 });
                 return Ok(ModelCallPermit {
-                    coordinator: self,
+                    coordinator: Some(self),
                     ticket_id,
                 });
             }
@@ -203,13 +203,25 @@ fn insert_queued_call(queue: &mut VecDeque<QueuedModelCall>, call: QueuedModelCa
 }
 
 pub struct ModelCallPermit {
-    coordinator: &'static ModelCallCoordinator,
+    coordinator: Option<&'static ModelCallCoordinator>,
     ticket_id: u64,
+}
+
+impl ModelCallPermit {
+    /// Create a no-op permit for cloud provider calls that don't need GPU serialization.
+    pub fn noop() -> Self {
+        Self {
+            coordinator: None,
+            ticket_id: 0,
+        }
+    }
 }
 
 impl Drop for ModelCallPermit {
     fn drop(&mut self) {
-        self.coordinator.release(self.ticket_id);
+        if let Some(coord) = self.coordinator {
+            coord.release(self.ticket_id);
+        }
     }
 }
 

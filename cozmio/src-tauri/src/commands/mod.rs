@@ -1091,6 +1091,50 @@ pub fn list_models() -> Result<Vec<String>, String> {
     Ok(tags.models.into_iter().map(|m| m.name).collect())
 }
 
+/// List available models from cloud API (OpenAI-compatible endpoint)
+#[tauri::command]
+pub fn list_cloud_models() -> Result<Vec<String>, String> {
+    let config = Config::load().map_err(|e| e.to_string())?;
+    if config.provider_type != "openai_compatible" {
+        return Err("当前模型来源不是云端 API".to_string());
+    }
+    let endpoint = config.cloud_endpoint.trim().to_string();
+    let api_key = config.cloud_api_key.trim().to_string();
+    if endpoint.is_empty() || api_key.is_empty() {
+        return Err("云端 API 地址或密钥为空".to_string());
+    }
+    let url = format!("{}/v1/models", endpoint.trim_end_matches('/'));
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let response = client
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", api_key))
+        .send()
+        .map_err(|e| format!("连接 {} 失败: {}", url, e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("API 返回错误: {}", response.status()));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ModelsResponse {
+        data: Vec<ModelItem>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ModelItem {
+        id: String,
+    }
+
+    let models: ModelsResponse = response
+        .json()
+        .map_err(|e| format!("解析响应失败: {}", e))?;
+
+    Ok(models.data.into_iter().map(|m| m.id).collect())
+}
+
 /// Send a verification toast with action buttons (for technical verification only)
 #[tauri::command]
 pub fn mini_action(app: tauri::AppHandle, action: String) -> Result<(), String> {

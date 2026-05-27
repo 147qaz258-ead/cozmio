@@ -1,0 +1,362 @@
+{
+  "scan_at": "2026-05-27",
+  "anchor": "docs/superpowers/specs/2026-05-27-no-code-synthesized-language-anchor.md",
+  "design": "docs/superpowers/specs/2026-05-27-no-code-synthesized-language-fix-design.md",
+  "summary": {
+    "frontend_chat_js": 14,
+    "backend_reactor": 15,
+    "backend_provider": 17,
+    "scattered": 16,
+    "total": 62
+  },
+  "violations": {
+    "LANG-F-01": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [329, 335],
+      "snippet": "line = `<span class=\"chat-progress-model\">✓ 思考完成 (step ${step ?? '?'}, ${escapeHtml(String(tok))}tok)</span>`;",
+      "reason": "代码合成的进度短语 \"思考完成 (step N, Mtok)\""
+    },
+    "LANG-F-02": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [342, 343],
+      "snippet": "if (argsStr.length > 200) argsStr = argsStr.slice(0, 200) + '…';\nline = `<span class=\"chat-progress-tool\">🔧 调用工具：${escapeHtml(toolName)} 参数：${escapeHtml(argsStr)}</span>`;",
+      "reason": "代码截断 + 中文 label \"调用工具/参数\""
+    },
+    "LANG-F-03": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [348, 349, 350, 351, 352],
+      "snippet": "let s = `<span class=\"chat-progress-tool-result\">↳ ${escapeHtml(toolName)} ok=${ok ? 'true' : 'false'} 耗时${escapeHtml(String(ms))}ms</span>`;\nif (data.error_summary) {\n    s += `<br><span class=\"chat-progress-error\">  错误：${escapeHtml(String(data.error_summary))}</span>`;\n}",
+      "reason": "ok=true/false 翻译 + \"耗时\"/\"错误：\" 中文 label + 工具 raw JSON 不可见"
+    },
+    "LANG-F-04": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [355, 356, 357],
+      "snippet": "const msg = String(data.message || '');\nconst layer = String(data.layer || '');\nline = `<span class=\"chat-progress-error\">✗ ${escapeHtml(layer)} 出错：${escapeHtml(msg)}</span>`;",
+      "reason": "\"出错：\" 中文 label + msg 来自 reactor.rs:244 合成串"
+    },
+    "LANG-F-05": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [104, 105, 106, 107, 108, 109],
+      "snippet": "} else if (abstained) {\n    appendMessage(messages, 'error', 'Cozmio',\n        reply.text || '[abstain 但 text 为空，这是上游 bug]');\n} else if (!reply.text || !reply.text.trim()) {\n    appendMessage(messages, 'error', 'Cozmio',\n        `[reactor 返回 abstained=false 但 text 为空，这是上游 bug] steps_used=${reply.steps_used}`);",
+      "reason": "abstain 路径 reply.text 是合成串（EmptyCompletion: ... / TransportError: ... / MaxStepsExceeded: ...），被当 final answer 渲染"
+    },
+    "LANG-F-06": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [419, 420, 421],
+      "snippet": "const status = turn.querySelector('.chat-progress-status');\nif (status) {\n    status.textContent = outcome === 'success' ? '已完成' : '调用失败';\n}",
+      "reason": "顶级 banner \"调用失败\" / \"已完成\" 是代码合成"
+    },
+    "LANG-F-07": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [312, 313, 314, 315, 316, 317, 318, 329],
+      "snippet": "if (kind === 'step_start') {\n    if (status) {\n        status.textContent = step != null\n            ? `[step ${step}] 思考中...`\n            : '思考中...';\n    }\n}",
+      "reason": "thinking 原文被 \"思考中...\" 占位 + \"✓ 思考完成\" 摘要替代"
+    },
+    "LANG-F-08-evidence-warning": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [117, 118, 119],
+      "snippet": "if (reply.no_evidence_warning) {\n    appendMessage(messages, 'evidence-warning', 'Cozmio',\n        '此回答没有引用屏幕证据帧 / 段。如需追溯，可以追问\"哪些帧能证明\"。');\n}",
+      "reason": "代码完整合成中文 evidence-warning 当 \"Cozmio\" 气泡渲染"
+    },
+    "LANG-F-08-bug-tags": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [103, 106, 109],
+      "snippet": "'[reactor 返回非结构化结果，这是上游 bug] ' + String(reply)\n'[abstain 但 text 为空，这是上游 bug]'\n`[reactor 返回 abstained=false 但 text 为空，这是上游 bug] steps_used=${reply.steps_used}`",
+      "reason": "代码合成中文 \"上游 bug\" 短语进 error 气泡"
+    },
+    "LANG-F-08-throw-prefix": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [184],
+      "snippet": "throw new Error('recall_start_session 返回空 session_id');",
+      "reason": "中文错误描述前缀"
+    },
+    "LANG-F-08-abstain-line": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [359],
+      "snippet": "line = `<span class=\"chat-progress-abstain\">⚠️ 弃答：${escapeHtml(reason)}</span>`;",
+      "reason": "\"弃答\" 中文合成 label"
+    },
+    "LANG-B-01": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [244, 252, 256],
+      "snippet": "message: &format!(\"EmptyCompletion: {}\", details),\nformat!(\"EmptyCompletion: {}\", details),\ntext: format!(\"EmptyCompletion: {}\", details),",
+      "reason": "同一合成串同时进 trace + progress event + RecallChatReply.text"
+    },
+    "LANG-B-02": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [153],
+      "snippet": "text: format!(\"MaxStepsExceeded: 已用满 {} 步工具调用预算\", MAX_STEPS),",
+      "reason": "中文短语 \"已用满 N 步工具调用预算\""
+    },
+    "LANG-B-02-test": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493],
+      "snippet": "fn reactor_max_steps_abstain_text_matches_format() {\n    // assert! 把违规钉死\n}",
+      "reason": "测试用 assert 把 LANG-B-02 中文短语反向钉死，需要一并改"
+    },
+    "LANG-B-03": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [204],
+      "snippet": "text: format!(\"TransportError: {}\", e),",
+      "reason": "TransportError 前缀代码合成"
+    },
+    "LANG-B-04-revived": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [117, 118, 119],
+      "snippet": "(见 LANG-F-08-evidence-warning)",
+      "reason": "reactor.rs 已删 evidence-warning 前缀，但 Chat.js 把整段中文复活成独立气泡"
+    },
+    "LANG-B-05": {
+      "file": "cozmio/src-tauri/src/recall_agent/commands.rs",
+      "lines": [18, 19, 20, 21, 22, 23],
+      "snippet": "pub struct RecallChatReply {\n    pub text: String,\n    pub abstained: bool,\n    pub no_evidence_warning: bool,\n    pub steps_used: u32,\n}",
+      "reason": "text: String 是合成单串字段，应改为 Vec<RawChunk>"
+    },
+    "LANG-B-06": {
+      "file": "cozmio/src-tauri/src/components/Chat.js",
+      "lines": [359],
+      "snippet": "line = `<span class=\"chat-progress-abstain\">⚠️ 弃答：${escapeHtml(reason)}</span>`;",
+      "reason": "abstain reason ASCII enum 在前端被翻成 \"⚠️ 弃答：...\" 中文"
+    },
+    "LANG-B-07-format-trigger": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [611, 612, 613, 614, 615, 616, 617, 618, 619, 620, 621, 622, 623, 624, 625],
+      "snippet": "fn format_trigger_reason(reason: &TriggerReason) -> String {\n    match reason {\n        TriggerReason::TraceAccumulated { tokens } => format!(\"trace 累计达到 {} tokens\", tokens),\n        TriggerReason::HighPriorityFeedback { count } => format!(\"收到 {} 条高优先级负反馈\", count),\n        TriggerReason::MemoryFileOversized { path, tokens } => format!(\"memory 文件 {} 超大（约 {} tokens）\", path, tokens),\n        TriggerReason::TraceAccumulatedAfterIdle { tokens, idle_secs } => format!(\"trace 累计达到 {} tokens，空闲 {} 秒\", tokens, idle_secs),\n        TriggerReason::TraceHardLimit { tokens } => format!(\"trace 累计达到硬上限 {} tokens\", tokens),\n        TriggerReason::Manual => \"用户手动触发\".to_string(),\n    }\n}",
+      "reason": "Curator USER_TRIGGER 中文人话进 trace.jsonl + consumption.jsonl，污染 Recall grep_memory"
+    },
+    "LANG-B-07-trigger-prefix": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [529],
+      "snippet": "out.push_str(\"你被触发了，原因：\");",
+      "reason": "USER_TRIGGER 包头中文"
+    },
+    "LANG-B-07-traces-list": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [566, 567, 568, 569, 570, 571, 572, 573, 574, 575],
+      "snippet": "out.push_str(\"本次需要消费的 trace events（请使用 read_trace 工具按 session_id 拉取）:\\n\");\n... format!(\"  - session_id: {}, 待消费起始 event_idx: {}, 估计待消费 tokens: {}\\n\", ...)\n... format!(\"  (另有 {} 条 session 未列出，下次再处理)\\n\", ...)",
+      "reason": "中文 list 头 + 中文条目"
+    },
+    "LANG-B-07-memory-dir": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [586],
+      "snippet": "out.push_str(\"\\n当前 memory 文件目录（请使用 grep_memory 查具体内容）:\\n\");",
+      "reason": "中文 list 头"
+    },
+    "LANG-B-07-flywheel-prompt": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [594, 595, 596],
+      "snippet": "\"\\n请用飞轮 5 步演化记忆：1) 拉取 trace；2) 观察事实；3) 比对现有记忆（grep_memory / read_memory）；4) write_memory 或 supersede_memory；5) 总结本次操作。如果本次 trace 不值得 curate，可直接 abstain。\\n\"",
+      "reason": "5 步飞轮中文 prompt（属 §2.2 #2 边界但需明确白名单）"
+    },
+    "LANG-B-07-tool-error": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [316, 317, 318, 319],
+      "snippet": "\"error\": format!(\"tool '{}' is not in the curator allowed list\", tool_name),",
+      "reason": "工具白名单 ad-hoc 报错合成英文进 trace"
+    },
+    "LANG-B-07-commit-msg": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [174, 175, 176, 177, 178, 179, 180, 181, 182],
+      "snippet": "let commit_msg = format!(\"curator run {}: {} actions{}\",\n    run_id, state.actions.len(),\n    state.abstain.as_ref().map(|a| format!(\" [abstain: {}]\", a.reason)).unwrap_or_default()\n);",
+      "reason": "git commit message 拼装（边缘合规，§2.2 #2 chrome）"
+    },
+    "LANG-P-01-1": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [336],
+      "snippet": "other => Err(format!(\"unknown provider_type: {}\", other)),",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-2": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [420],
+      "snippet": ".map_err(|e| format!(\"Ollama not reachable: {}\", e))?;",
+      "reason": "代码合成英文前缀，原始 reqwest::Error 被掩盖"
+    },
+    "LANG-P-01-3": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [423],
+      "snippet": "return Err(format!(\"Ollama health check returned {}\", status));",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-4": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [457],
+      "snippet": ".map_err(|e| format!(\"model coordinator join failed: {}\", e))??;",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-5": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [512],
+      "snippet": "format!(\"ollama chat request failed: {}\", e)",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-6": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [523],
+      "snippet": "return Err(format!(\"ollama /api/chat error {}: {}\", status, txt));",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-7": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [557, 558, 559, 560, 561],
+      "snippet": "return Err(format!(\"ollama chat stream stalled: no chunk for {}s\", HEARTBEAT_TIMEOUT.as_secs()));",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-01-8": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [568],
+      "snippet": "return Err(format!(\"ollama chat stream read failed: {}\", e));",
+      "reason": "代码合成英文前缀"
+    },
+    "LANG-P-02-1": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [882],
+      "snippet": ".map_err(|e| format!(\"OpenAI-compatible endpoint not reachable: {}\", e))?;",
+      "reason": "OpenAI 兼容路径英文前缀"
+    },
+    "LANG-P-02-2": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [885, 886, 887, 888, 889],
+      "snippet": "return Err(format!(\"OpenAI-compatible health check returned {}: {}\", status, resp.text().await.unwrap_or_default()));",
+      "reason": "英文前缀 + status code"
+    },
+    "LANG-P-02-3": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [939],
+      "snippet": "format!(\"openai_compatible chat request failed: {}\", e)",
+      "reason": "英文前缀"
+    },
+    "LANG-P-02-4": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [950, 951, 952, 953],
+      "snippet": "return Err(format!(\"openai_compatible /v1/chat/completions error {}: {}\", status, txt));",
+      "reason": "英文前缀"
+    },
+    "LANG-P-02-5": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [979, 980, 981, 982],
+      "snippet": "return Err(format!(\"openai_compatible chat stream stalled: no chunk for {}s\", HEARTBEAT_TIMEOUT.as_secs()));",
+      "reason": "英文前缀"
+    },
+    "LANG-P-02-6": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [990],
+      "snippet": "return Err(format!(\"openai_compatible chat stream read failed: {}\", e));",
+      "reason": "英文前缀"
+    },
+    "LANG-P-03": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [192, 193, 194, 195, 196, 197, 198, 199, 200],
+      "snippet": "if content.trim().is_empty() {\n    return ChatResponseStatus::EmptyCompletion {\n        details: format!(\n            \"content empty + no tool_calls; thinking={}ch, completion_tokens={}, finish_reason={}\",\n            thinking.chars().count(),\n            completion_tokens,\n            finish_reason,\n        ),\n    };\n}",
+      "reason": "EmptyCompletion::details: String 字段值是代码合成英文人话句"
+    },
+    "LANG-P-04-no-raw-log": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [490, 491, 492, 493, 494, 495, 496, 497, 498, 582, 583, 584, 585, 586, 587, 588, 589, 590, 591, 592],
+      "snippet": "log::debug! \"chat request: model=...\" 只一行元数据，无 raw payload\nlog::warn! 只在 utf8 / parse 失败时 200 字符截断",
+      "reason": "成功的 NDJSON / SSE chunk 0 行 cozmio.log 覆盖；事实层不可见"
+    },
+    "LANG-P-05-contract": {
+      "file": "cozmio/src-tauri/src/recall_agent/provider.rs",
+      "lines": [108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126],
+      "snippet": "pub enum ChatResponseStatus {\n    Complete,\n    ToolCallsRequested,\n    LengthLimitReached,\n    EmptyCompletion { details: String },\n}\n\npub struct ChatResponse {\n    pub status: ChatResponseStatus,\n    pub content: String,\n    pub tool_calls: Vec<ToolCallRequest>,\n    pub finish_reason: String,\n    pub prompt_tokens: u32,\n    pub completion_tokens: u32,\n    pub thinking: String,\n    pub raw_content: String,\n}",
+      "reason": "ChatResponse 是 String 字段堆，所有消息字段是合成单串；应改为 RawChunk"
+    },
+    "LANG-X-01-tool_client-1": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [62],
+      "snippet": ".map_err(|e| format!(\"api_endpoint not readable: {}\", e))?;",
+      "reason": "英文前缀"
+    },
+    "LANG-X-01-tool_client-2": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [65],
+      "snippet": ".map_err(|e| format!(\"api_token not readable: {}\", e))?",
+      "reason": "英文前缀"
+    },
+    "LANG-X-01-tool_client-3": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [83],
+      "snippet": "error: Some(format!(\"tool_not_in_whitelist: {}\", tool_name)),",
+      "reason": "英文前缀"
+    },
+    "LANG-X-01-tool_client-4": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [170, 171, 172, 173],
+      "snippet": "let err_msg = format!(\"parse_failed: {}: body={}\", clip_str(&e.to_string(), 200), excerpt);",
+      "reason": "parse_failed 合成 + 200 字符截断"
+    },
+    "LANG-X-01-tool_client-5": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [190, 191, 192, 193, 194, 195, 196, 197, 198],
+      "snippet": "let mut msg = format!(\"http_{}\", status_code);\nif !server_err.is_empty() { msg.push_str(\": \"); msg.push_str(server_err); }\nif !server_detail.is_empty() { msg.push_str(\": \"); msg.push_str(server_detail); }",
+      "reason": "http_NNN 是机械标签 OK，但 \": \" 拼接是合成"
+    },
+    "LANG-X-01-tool_client-6": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [204, 205, 206, 207],
+      "snippet": "let msg = if excerpt.is_empty() { format!(\"http_{}\", status_code) } else { format!(\"http_{}: {}\", status_code, excerpt) };",
+      "reason": "拼接合成"
+    },
+    "LANG-X-01-tool_client-7": {
+      "file": "cozmio/src-tauri/src/recall_agent/tool_client.rs",
+      "lines": [210, 211],
+      "snippet": "serde_json::json!({\n    \"error\": format!(\"http_{}\", status_code),\n    \"raw_body\": excerpt,\n}),",
+      "reason": "JSON body 字段拼接"
+    },
+    "LANG-X-02-warmup-1": {
+      "file": "cozmio/src-tauri/src/recall_agent/session.rs",
+      "lines": [275],
+      "snippet": "log::info!(\"[recall_agent::warmup] skipping warmup for provider_type={}\", config.provider_type);",
+      "reason": "仅入 cozmio.log，未进 ChatResponse，按 §2.2 #2 边缘合规，需白名单"
+    },
+    "LANG-X-02-warmup-2": {
+      "file": "cozmio/src-tauri/src/recall_agent/session.rs",
+      "lines": [278],
+      "snippet": "log::info!(\"[recall_agent::warmup] starting ollama warmup: model={} url={}\", ...);",
+      "reason": "白名单"
+    },
+    "LANG-X-02-warmup-3": {
+      "file": "cozmio/src-tauri/src/recall_agent/session.rs",
+      "lines": [291],
+      "snippet": "log::warn!(\"[recall_agent::warmup] ollama health_check failed, skipping warmup: {}\", e);",
+      "reason": "白名单"
+    },
+    "LANG-X-02-warmup-4": {
+      "file": "cozmio/src-tauri/src/recall_agent/session.rs",
+      "lines": [308],
+      "snippet": "log::info!(\"[recall_agent::warmup] ollama warmup ok: ...\");",
+      "reason": "白名单"
+    },
+    "LANG-X-02-warmup-5": {
+      "file": "cozmio/src-tauri/src/recall_agent/session.rs",
+      "lines": [322],
+      "snippet": "log::warn!(\"[recall_agent::warmup] ollama warmup chat failed (user's first message will pay reload cost): {}\", e);",
+      "reason": "白名单"
+    },
+    "LANG-X-03-trace-message-1": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [185],
+      "snippet": "message: &e,",
+      "reason": "e 来自 provider.rs format!，最终落 trace JSONL"
+    },
+    "LANG-X-03-trace-message-2": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [244, 245],
+      "snippet": "message: &format!(\"EmptyCompletion: {}\", details),",
+      "reason": "trace 字段存合成串"
+    },
+    "LANG-X-03-trace-message-3": {
+      "file": "cozmio/src-tauri/src/recall_agent/reactor.rs",
+      "lines": [276],
+      "snippet": "message: \"finish_reason=length: model output was truncated\",",
+      "reason": "英文人话进 trace"
+    },
+    "LANG-X-03-curator-detail": {
+      "file": "cozmio/src-tauri/src/memory_curator/reactor.rs",
+      "lines": [270],
+      "snippet": "detail: Some(format!(\"step budget: {}\", CURATOR_MAX_STEPS))",
+      "reason": "英文合成"
+    }
+  }
+}
