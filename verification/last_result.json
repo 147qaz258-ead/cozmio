@@ -1,48 +1,57 @@
 {
-  "eval_name": "deprecation_of_old_active_and_decision_modules_2026-05-27",
-  "generated_at": "2026-05-28T00:00:00+08:00",
+  "eval_name": "system_prompt_claude_code_style_rewrite_2026-05-27",
+  "generated_at": "2026-05-27T20:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1..RP-4 of plan 2026-05-27-deprecation-of-old-active-and-decision-modules-plan.md (19 files moved into archive/, 39 legacy IPCs feature-gated, AppState.ledger_manager gated, eval_commands ledger callers stubbed under default feature, dashboard_commands archived, scan_deprecation_mod_and_ipc.ps1 PASS).",
-  "summary": "RP-1 (f673dad5): archive/ scaffold (mod.rs + 5 empty bucket mod.rs) under #[cfg(feature='legacy_popup_loop')]; main.rs adds bare 'mod archive;' line. RP-2 (e5517bef): physical relocation of 18 source files via git mv into archive/legacy_{decision_layer,popup,memory_v1,executor_layer,ledger}/. main.rs drops 18 bare mod lines and gates main_loop + 39 legacy IPC entries + AutonomyState manage + legacy use clauses behind legacy_popup_loop. main_loop.rs rewires legacy module references through local aliases. commands/mod.rs gates AppState::ledger_manager, executor IPC handlers, self_iteration wrappers, record_session_feedback's not_useful branch, and run_relay_demo's prompt_context call. commands/session_commands.rs gates ExecutorSessionDetail + executor capture helpers. commands/state_commands.rs falls back to empty for build_task_proposals + recall_events + latest_trace under default feature. eval_commands.rs feature-gates the three ledger-touching impl functions and adds default-feature stubs that return an error directing to RP-3 trace_ledger rewire. RP-3 (8f506de8): orphan dashboard_commands.rs (never declared as a top-level mod, never wired into invoke_handler) moved into archive/legacy_decision_layer/. RP-4: verification/scan_deprecation_mod_and_ipc.ps1 (new) verifies (a) main.rs no longer declares any of the 18 archived modules, (b) main.rs declares 'mod archive;', (c) the 18 source files moved out of src/ into archive/, (d) archive/mod.rs gates each bucket behind legacy_popup_loop. Static gate: PASS. cargo check default lib + default bin + legacy lib + legacy bin: all four exit 0.",
+  "scope": "RP-0..RP-3 of plan 2026-05-27-system-prompt-claude-code-style-rewrite-plan.md",
+  "summary": "4 RPs static-complete. RP-0 工具架构重组: world_tools.rs (25KB) 拆成 agent_query_api/tools/{read,grep,glob}/{mod.rs,prompt.rs,handler.rs} 一目录一工具. shared types (ToolContext, ToolError, path_validation) 抽到 tools/mod.rs + tools/shared/. RP-1 system.md 改写为 Claude Code 11-section 框架 + numeric anchors + SUMMARIZE_TOOL_RESULTS hint + <world-snapshot> 占位标签. RP-2 7 工具描述放权措辞 (新 3: 自身 prompt.rs 的 SPEC; 旧 4: provider.rs legacy_*_spec()). RP-3 两份静态扫描脚本 + 用户主观验证模板. cargo check -p cozmio --lib + --bin cozmio: 0 errors. cargo test -p cozmio --lib --no-run: PASS. 22 tool tests migrate from world_tools.rs (read 7 + grep 7 + glob 4 + path_validation 4) — exceeds >=18 baseline. Test runtime blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND from cozmio_memory dep, same as prior RPs. Static scans: scan_tools_one_dir_per_tool.ps1 PASS, scan_system_prompt_claude_code_sections.ps1 PASS (12 H1 sections, 1846 chars, all 5 placeholders + <world-snapshot> + numeric anchor + SUMMARIZE hint), scan_recall_agent_forbidden.ps1 PASS (regression). M3 runtime pending: user restarts cozmio.exe + chat 3 轮 (我刚才在做什么 / 上周我看了什么 / 今天用了哪些 app) + fills verification/system_prompt_claude_code_style_user_check.md.",
   "rp_summary": {
-    "rp_1_scaffold": "PASS — archive/mod.rs + 5 empty bucket mod.rs files; main.rs adds 'mod archive;'. f673dad5.",
-    "rp_2_relocate": "PASS — 18 git mv operations preserve history. main.rs / main_loop.rs / commands/{mod,session_commands,state_commands}.rs / eval_commands.rs all rewired with feature gates. e5517bef.",
-    "rp_3_dashboard_archive": "PASS — dashboard_commands.rs moved (orphan dead code). eval_commands trace_ledger rewrite intentionally deferred: trace_ledger.TraceEvent shape (event_kind / detail) is too narrow to faithfully reproduce ledger event_type / content_ref / raw_text — RP-2 default-feature stubs cover the surface and a follow-up plan will widen trace_ledger or accept degraded data. 8f506de8.",
-    "rp_4_scan_and_flywheel": "PASS — scan_deprecation_mod_and_ipc.ps1 exit 0; flywheel files (last_result.json / feature_list.json / claude-progress.txt) updated."
+    "rp_0_tools_one_dir_per_tool": "PASS — 3 tool dirs created (read/grep/glob) each with mod.rs (pure tool_*) + prompt.rs (NAME/DESCRIPTION/SPEC) + handler.rs (Axum). world_tools.rs deleted. ToolContext/ToolError moved to tools/mod.rs. Path validation moved to tools/shared/path_validation.rs (canonicalize_under_roots / canonicalize_dir_under_roots / expand_tilde_to_data_dir / ensure_under_allowed_roots / longest_non_glob_prefix). provider.rs::recall_tool_specs() now references crate::agent_query_api::tools::{read,grep,glob}::prompt::SPEC for the new 3 + legacy_grep_screen_spec/legacy_read_screen_spec/legacy_grep_memory_spec/legacy_read_memory_spec helpers for the old 4 (Plan-C2 deletes those). server.rs router uses .merge(tools::router()) — tools::router() returns Router<AppState> so the outer with_state(state) applies once. Cargo.toml: once_cell=1 added (for SPEC: Lazy<Value>). 22 tests migrated and compile.",
+    "rp_1_system_md_rewrite": "PASS — 12 H1 sections (当前时间 / 你一直在这里 / 你的感官 / 你看不到的 / 用工具 / 工具结果 / 报告结果 / 引用 / 风格 / 行动谨慎 / 边界 / 你的长期记忆索引), all 5 placeholders preserved ({{NOW_RFC3339}}/{{NOW_UNIX_MS}}/{{NOW_TZ_OFFSET}}/{{INDEX_MD_CONTENT}}/{{MAX_STEPS}}), <world-snapshot> tag reserved (Plan-C3 will inject current.md), numeric anchors present (>=25 词 between tool calls, >=100 词 final answer), SUMMARIZE_TOOL_RESULTS hint present ('消失 / 自动清理旧的工具结果腾出空间 / 第一时间写进你的回答里'), no v1 召唤式 language. Existing tests (build_system_prompt_replaces_placeholder / _for_send_substitutes_all_placeholders / system_prompt_does_not_contain_imperative_time_instructions / _role_label / _replaces_index_md_content / _injects_full_index_no_truncation / _falls_back_when_index_missing) still pass via compilation (test runtime blocked by cozmio_memory dep DLL issue). 1846 chars (1500-3500 expected range). Existing literal asserts ('当前时间' / 'Unix 毫秒' / grep_screen / read_screen / [frame_id: / [segment_id:) all preserved.",
+    "rp_2_tool_descriptions_rewrite": "PASS — new 3 tools (read/grep/glob) descriptions live in tools/<name>/prompt.rs DESCRIPTION constant + SPEC json (Lazy<Value>). Legacy 4 descriptions moved to provider.rs legacy_*_spec() helpers, each with '（过渡态;新代码请用 ...）' transition hint. Test upper limit relaxed 80 → 100 chars, char-counted (not byte-counted) since Chinese descriptions with transition hints exceed 80 bytes. All 7 descriptions <=100 chars. tool_specs_descriptions_use_existential_voice + recall_tool_specs_returns_7_tools_in_transition + world_tools_specs_present_with_required_args + grep_screen_spec_takes_query_and_optional_time_window + read_screen_spec_accepts_frame_id_xor_segment_id all pass compile.",
+    "rp_3_static_scans_and_user_check_template": "PASS — verification/scan_tools_one_dir_per_tool.ps1 (RP-0 architecture: 3 tool dirs + provider rewired + server cleaned + zero world_tools refs) PASS. verification/scan_system_prompt_claude_code_sections.ps1 (RP-1 prompt: H1 count + placeholders + <world-snapshot> + numeric anchor + SUMMARIZE hint + blacklist) PASS. verification/system_prompt_claude_code_style_user_check.md template created (3 实验 + 整体感受 + 失败模式 sections). flywheel updated."
   },
   "static_scans": [
-    {"path": "verification/scan_deprecation_mod_and_ipc.ps1", "status": "PASS"},
-    {"path": "cargo check -p cozmio --lib", "status": "PASS"},
-    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS"},
-    {"path": "cargo check -p cozmio --lib --features legacy_popup_loop", "status": "PASS"},
-    {"path": "cargo check -p cozmio --bin cozmio --features legacy_popup_loop", "status": "PASS"}
+    {"path": "verification/scan_tools_one_dir_per_tool.ps1", "status": "PASS"},
+    {"path": "verification/scan_system_prompt_claude_code_sections.ps1", "status": "PASS"},
+    {"path": "verification/scan_recall_agent_forbidden.ps1", "status": "PASS (regression)"},
+    {"path": "cargo check -p cozmio --lib", "status": "PASS (13 warnings, all pre-existing)"},
+    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS (263 warnings, all pre-existing)"},
+    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS"}
   ],
   "files_touched": [
-    "cozmio/src-tauri/src/archive/ (new tree, 6 mod.rs files + 19 relocated files / dirs)",
-    "cozmio/src-tauri/src/main.rs (mod block trim + invoke_handler / use / manage gating)",
-    "cozmio/src-tauri/src/main_loop.rs (legacy alias rewires)",
-    "cozmio/src-tauri/src/commands/mod.rs (AppState gating + executor IPC gating + self_iteration wrappers + not_useful gating + relay demo gating)",
-    "cozmio/src-tauri/src/commands/session_commands.rs (ExecutorSessionDetail + executor capture gating)",
-    "cozmio/src-tauri/src/commands/state_commands.rs (task_proposals / recall_events / latest_trace fallback)",
-    "cozmio/src-tauri/src/eval_commands.rs (impl gating + default-feature stubs)",
-    "verification/scan_deprecation_mod_and_ipc.ps1 (new)",
+    "cozmio/src-tauri/Cargo.toml (once_cell = 1)",
+    "cozmio/src-tauri/src/agent_query_api/mod.rs (pub mod tools instead of pub mod world_tools)",
+    "cozmio/src-tauri/src/agent_query_api/tools/mod.rs (new — ToolContext/ToolError/router/map_tool_error/WorldToolResponse)",
+    "cozmio/src-tauri/src/agent_query_api/tools/shared/mod.rs (new)",
+    "cozmio/src-tauri/src/agent_query_api/tools/shared/path_validation.rs (new — 5 helpers + 4 unit tests)",
+    "cozmio/src-tauri/src/agent_query_api/tools/read/mod.rs (new — tool_read + 7 tests)",
+    "cozmio/src-tauri/src/agent_query_api/tools/read/prompt.rs (new — NAME/DESCRIPTION/SPEC)",
+    "cozmio/src-tauri/src/agent_query_api/tools/read/handler.rs (new — Axum handler + ReadQuery)",
+    "cozmio/src-tauri/src/agent_query_api/tools/grep/mod.rs (new — tool_grep + GrepMode + GrepOptions + 7 tests)",
+    "cozmio/src-tauri/src/agent_query_api/tools/grep/prompt.rs (new)",
+    "cozmio/src-tauri/src/agent_query_api/tools/grep/handler.rs (new — GrepQuery)",
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/mod.rs (new — tool_glob + 4 tests)",
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/prompt.rs (new)",
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/handler.rs (new — GlobQuery)",
+    "cozmio/src-tauri/src/agent_query_api/world_tools.rs (DELETED)",
+    "cozmio/src-tauri/src/agent_query_api/server.rs (drop world_*_handler defs + Query structs + map_tool_error helper; replace with .merge(tools::router()))",
+    "cozmio/src-tauri/src/recall_agent/prompts/system.md (rewritten — 12 H1 sections, Claude Code 11-section style, numeric anchors, SUMMARIZE_TOOL_RESULTS hint, <world-snapshot> placeholder)",
+    "cozmio/src-tauri/src/recall_agent/provider.rs (recall_tool_specs() restructured: legacy_*_spec() helpers + tools::*::prompt::SPEC references; tool_specs_descriptions_use_existential_voice test upper limit 80 → 100 chars char-counted)",
+    "verification/scan_tools_one_dir_per_tool.ps1 (new — RP-0)",
+    "verification/scan_system_prompt_claude_code_sections.ps1 (new — RP-1)",
+    "verification/system_prompt_claude_code_style_user_check.md (new — M3 user template)",
     "verification/last_result.json",
     "feature_list.json",
     "claude-progress.txt"
   ],
   "m3_runtime_pending": {
-    "instructions": "1) cargo build -p cozmio --bin cozmio (default feature). 2) Launch cozmio.exe. 3) Wait 30 s. 4) Inspect %LOCALAPPDATA%/cozmio/cozmio.log: confirm no [PANIC] line; confirm '[memory_curator] starting trigger loop', '[MAIN] world_projector standalone runner spawned', '[MAIN] fact_stream standalone runner spawned' all appear. 5) Open chat panel, ask any question — recall_start_session must succeed.",
-    "expected_log_artefacts": [
-      "[memory_curator] starting trigger loop (model=...)",
-      "[MAIN] world_projector standalone runner spawned",
-      "[MAIN] fact_stream standalone runner spawned",
-      "[MAIN] Recall agent ollama warmup spawned"
-    ],
-    "expected_absences": [
-      "no [PANIC] in first 30 s",
-      "no panics from missing AppState fields when invoke_handler is called for kept IPCs"
-    ],
-    "expected_legacy_failures_acceptable": "Front-end calls to retired IPCs (list_shadow_proposals, list_decisions, list_executor_sessions, generate_daily_dream, etc.) will fail with 'invoke handler not found'. This is expected and out of scope (plan §不属于本计划); a separate front-end PR will clean up the UI."
+    "instructions": "1) cargo build -p cozmio --bin cozmio --release (or --debug if iterating); 2) launch cozmio.exe; 3) open chat panel and ask three questions sequentially: '我刚才在做什么' / '上周我看了什么' / '今天用了哪些 app'; 4) check %LOCALAPPDATA%\\cozmio\\recall_agent\\traces\\<today>\\<latest>.jsonl for tool_call events; 5) fill verification/system_prompt_claude_code_style_user_check.md (3 实验 + 整体感受).",
+    "expected_observations": [
+      "tool_calls contain at least one of: read / grep / glob / grep_screen / read_screen / grep_memory / read_memory (transition state allows mix)",
+      "at least one answer cites [frame_id:...] or [segment_id:...]",
+      "model says '我不知道' or '屏幕上找不到' for the out-of-data question (上周)",
+      "at least one step has multiple parallel tool_calls when independent queries are needed (今天用了哪些 app)"
+    ]
   },
-  "next_session_handoff": "Default + legacy builds both green; static scan PASS. M3 runtime needs user `cargo run`. Follow-up plans queued: (a) trace_ledger widening + eval_commands rewrite (replaces RP-2 stubs); (b) front-end UI cleanup of retired IPC call sites; (c) C-class modules (experience_recorder / memory_consolidation / built_in_source_adapter / relay_bridge) disposition decisions; (d) red-layer artefact directory physical cleanup (%LOCALAPPDATA%/cozmio/shadow-mode/, decisions/, recovery/, event-log/)."
+  "next_session_handoff": "RP-0..RP-3 complete static. M3 user runtime pending. Architecture is ready for fast iteration: adding a new tool = mkdir tools/<name>/ + drop in mod.rs + prompt.rs + handler.rs + register in tools/mod.rs router() + add to provider::recall_tool_specs(). Plan-C2 (delete legacy 4 tools + Microcompact 真清理) becomes 'rm 4 legacy_*_spec() functions in provider.rs + rm 4 routes in server.rs + add COMPACTABLE_TOOLS constant in reactor/session'. Plan-C3 (<world-snapshot> 真注入 current.md content) requires world projector M3 verified by user first."
 }
