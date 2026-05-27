@@ -1382,125 +1382,100 @@ impl ChatProvider for OpenAICompatibleProvider {
 ///   - memory: `grep_memory` + `read_memory` are unchanged
 pub fn recall_tool_specs() -> Vec<serde_json::Value> {
     vec![
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "grep_screen",
-                "description": "找屏幕上出现过 query 这个字的位置。返回地址，不返回完整内容。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string"},
-                        "from_ts": {"type": "integer", "description": "毫秒"},
-                        "to_ts": {"type": "integer", "description": "毫秒"},
-                        "limit": {"type": "integer", "description": "默认20，最大100"}
-                    },
-                    "required": ["query"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "read_screen",
-                "description": "按地址打开一帧或一段，看屏幕上当时显示了什么。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "frame_id": {"type": "string"},
-                        "segment_id": {"type": "string"},
-                        "with_image": {"type": "boolean", "description": "仅 frame_id 模式：是否一并返回截图"}
-                    }
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "grep_memory",
-                "description": "找长期记忆里写过 query 的文件。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string"},
-                        "type_filter": {"type": "string"},
-                        "limit": {"type": "integer"}
-                    },
-                    "required": ["query"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "read_memory",
-                "description": "打开一份长期记忆 md 看全文。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"}
-                    },
-                    "required": ["path"]
-                }
-            }
-        }),
-        // Claude-Code-style放权 tools — let the model freely traverse the
-        // materialized world tree (`~/.cozmio/world/`) and the curator
-        // memory tree (`~/.cozmio/memory/`). The above 4 stay registered
-        // during the transition so the model can keep using them while
-        // we validate the new surface (plan RP-2 §过渡态).
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "read",
-                "description": "读 ~/.cozmio/{world,memory}/ 下任意文件。整文件读最稳。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"},
-                        "offset": {"type": "integer", "description": "1-indexed 行号"},
-                        "limit": {"type": "integer", "description": "默认2000，上限2000"}
-                    },
-                    "required": ["path"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "grep",
-                "description": "在 ~/.cozmio/{world,memory}/ 下用正则搜索。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "pattern": {"type": "string"},
-                        "path": {"type": "string", "description": "默认 ~/.cozmio/world/"},
-                        "glob": {"type": "string", "description": "文件名 glob 过滤"},
-                        "output_mode": {
-                            "type": "string",
-                            "description": "content | files_with_matches | count（默认 files_with_matches）"
-                        },
-                        "max_results": {"type": "integer", "description": "默认 100，上限 500"}
-                    },
-                    "required": ["pattern"]
-                }
-            }
-        }),
-        serde_json::json!({
-            "type": "function",
-            "function": {
-                "name": "glob",
-                "description": "按 glob 模式列文件，按 mtime 倒序。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "pattern": {"type": "string"}
-                    },
-                    "required": ["pattern"]
-                }
-            }
-        }),
+        // Legacy 4 tools — kept registered during the transition (spec v2
+        // §4 + plan RP-2 §过渡态). Plan-C2 deletes these once the model
+        // is confirmed to drive the放权 surface.
+        legacy_grep_screen_spec(),
+        legacy_read_screen_spec(),
+        legacy_grep_memory_spec(),
+        legacy_read_memory_spec(),
+        // New 3放权 tools — sourced from each tool's own prompt.rs so
+        // schema + description stay co-located with the implementation
+        // (Claude Code 风格 一目录一工具 layout, RP-0).
+        crate::agent_query_api::tools::read::prompt::SPEC.clone(),
+        crate::agent_query_api::tools::grep::prompt::SPEC.clone(),
+        crate::agent_query_api::tools::glob::prompt::SPEC.clone(),
     ]
+}
+
+// ---- legacy 4 tool specs (Plan-C2 deletes these) ----
+//
+// Descriptions are short (≤100 chars) and add a "(过渡态:推荐 read/grep)"
+// hint to nudge the model toward the new surface without removing the
+// old one. Schemas are unchanged so callers don't break.
+
+fn legacy_grep_screen_spec() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "grep_screen",
+            "description": "找屏幕上出现 query 的位置（过渡态；新代码请用 grep 搜 ~/.cozmio/world/）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "from_ts": {"type": "integer", "description": "毫秒"},
+                    "to_ts": {"type": "integer", "description": "毫秒"},
+                    "limit": {"type": "integer", "description": "默认20，最大100"}
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+fn legacy_read_screen_spec() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "read_screen",
+            "description": "按地址打开屏幕的一帧或一段（过渡态；新代码请用 read 读 ~/.cozmio/world/）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "frame_id": {"type": "string"},
+                    "segment_id": {"type": "string"},
+                    "with_image": {"type": "boolean", "description": "仅 frame_id 模式：是否一并返回截图"}
+                }
+            }
+        }
+    })
+}
+
+fn legacy_grep_memory_spec() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "grep_memory",
+            "description": "找长期记忆里写过 query 的文件（过渡态；新代码请用 grep 搜 ~/.cozmio/memory/）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "type_filter": {"type": "string"},
+                    "limit": {"type": "integer"}
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+fn legacy_read_memory_spec() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "read_memory",
+            "description": "打开一份长期记忆 md 看全文（过渡态；新代码请用 read 读 ~/.cozmio/memory/）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"}
+                },
+                "required": ["path"]
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1603,9 +1578,11 @@ mod tests {
 
     #[test]
     fn tool_specs_descriptions_use_existential_voice() {
-        // Existential prompt rewrite plan §3.4: descriptions must be short
-        // (≤80 chars), use existential first-person voice, and contain no
-        // imperative role-play words.
+        // RP-2 (2026-05-27): descriptions must be short (≤100 chars,
+        // char-counted not byte-counted), use existential voice, and
+        // contain no imperative role-play words. Limit relaxed from 80
+        // → 100 to fit the "(过渡态;...)" hints on the legacy 4 tools.
+        const MAX_DESC_CHARS: usize = 100;
         let specs = recall_tool_specs();
         let by_name: std::collections::HashMap<String, String> = specs
             .iter()
@@ -1620,9 +1597,10 @@ mod tests {
         for (name, desc) in &by_name {
             let chars = desc.chars().count();
             assert!(
-                chars <= 80,
-                "{} description exceeds 80 chars (got {}): {}",
+                chars <= MAX_DESC_CHARS,
+                "{} description exceeds {} chars (got {}): {}",
                 name,
+                MAX_DESC_CHARS,
                 chars,
                 desc
             );

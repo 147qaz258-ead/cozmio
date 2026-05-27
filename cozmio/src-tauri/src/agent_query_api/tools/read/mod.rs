@@ -1,0 +1,188 @@
+//! `read(path, offset?, limit?)`: cat-`-n` style file reader scoped
+//! to `~/.cozmio/{world,memory}/`. Default limit is 2000 lines, max
+//! 2000 — same shape as Claude Code's FileReadTool.
+
+use std::fs;
+
+use super::shared::path_validation::canonicalize_under_roots;
+use super::{ToolContext, ToolError};
+
+pub mod handler;
+pub mod prompt;
+
+const READ_LIMIT_DEFAULT: usize = 2000;
+const READ_LIMIT_MAX: usize = 2000;
+
+/// Pure function: read file bytes, return cat-`-n` formatted output
+/// with header noting total lines + served range.
+pub fn tool_read(
+    ctx: &ToolContext,
+    path: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<String, ToolError> {
+    let canonical = canonicalize_under_roots(ctx, path)?;
+
+    let metadata = fs::metadata(&canonical)
+        .map_err(|e| ToolError::new("file_not_found", format!("metadata: {}", e)))?;
+    if metadata.is_dir() {
+        return Err(ToolError::new(
+            "is_a_directory",
+            format!("{} is a directory; use glob/grep", canonical.display()),
+        ));
+    }
+
+    let content = fs::read_to_string(&canonical).map_err(|e| {
+        let kind = match e.kind() {
+            std::io::ErrorKind::NotFound => "file_not_found",
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            _ => "read_failed",
+        };
+        ToolError::new(kind, e.to_string())
+    })?;
+
+    let lines: Vec<&str> = content.split('\n').collect();
+    let total_lines = lines.len();
+
+    let offset_1based = offset.unwrap_or(1).max(1);
+    let limit_clamped = limit.unwrap_or(READ_LIMIT_DEFAULT).min(READ_LIMIT_MAX);
+
+    if offset_1based > total_lines {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "<file path=\"{}\" total_lines=\"{}\" served=\"none\" reason=\"offset past end\" />\n",
+            canonical.display(),
+            total_lines,
+        ));
+        return Ok(out);
+    }
+
+    let start = offset_1based - 1;
+    let end = (start + limit_clamped).min(total_lines);
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "<file path=\"{}\" total_lines=\"{}\" served=\"{}-{}\" />\n",
+        canonical.display(),
+        total_lines,
+        offset_1based,
+        end,
+    ));
+    for (i, line) in lines[start..end].iter().enumerate() {
+        let line_no = offset_1based + i;
+        out.push_str(&format!("{:>6}\t{}\n", line_no, line));
+    }
+    if end < total_lines {
+        out.push_str(&format!(
+            "<truncated remaining=\"{}\" hint=\"call read with offset={} to continue\" />\n",
+            total_lines - end,
+            end + 1,
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn make_ctx() -> (tempfile::TempDir, ToolContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_path_buf();
+        std::fs::create_dir_all(data_dir.join("world").join("days")).unwrap();
+        std::fs::create_dir_all(data_dir.join("memory").join("rules")).unwrap();
+        let ctx = ToolContext::new(data_dir);
+        (tmp, ctx)
+    }
+
+    fn write(p: &Path, body: &str) {
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(p, body).unwrap();
+    }
+
+    #[test]
+    fn read_returns_content_with_line_numbers() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("current.md");
+        write(&path, "alpha\nbeta\ngamma\n");
+        let out = tool_read(&ctx, &path.display().to_string(), None, None).unwrap();
+        assert!(out.contains("     1\talpha"));
+        assert!(out.contains("     2\tbeta"));
+        assert!(out.contains("     3\tgamma"));
+    }
+
+    #[test]
+    fn read_respects_offset_and_limit() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("a.md");
+        let body: String = (1..=10).map(|i| format!("line{}\n", i)).collect();
+        write(&path, &body);
+        let out = tool_read(&ctx, &path.display().to_string(), Some(3), Some(2)).unwrap();
+        assert!(out.contains("     3\tline3"));
+        assert!(out.contains("     4\tline4"));
+        assert!(!out.contains("line5"));
+    }
+
+    #[test]
+    fn read_clamps_limit_to_max() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("a.md");
+        let body: String = (1..=3000).map(|i| format!("L{}\n", i)).collect();
+        write(&path, &body);
+        let out = tool_read(&ctx, &path.display().to_string(), None, Some(9999)).unwrap();
+        assert!(out.contains("     1\tL1"));
+        assert!(out.contains("  2000\tL2000"));
+        assert!(!out.contains("  2001\tL2001"));
+        assert!(out.contains("<truncated remaining=\"1001\""));
+    }
+
+    #[test]
+    fn read_rejects_path_outside_allowed_roots() {
+        let (_tmp, ctx) = make_ctx();
+        let outside = ctx.data_dir.join("forbidden.txt");
+        write(&outside, "secret");
+        let err = tool_read(&ctx, &outside.display().to_string(), None, None).unwrap_err();
+        assert_eq!(err.error_kind, "path_out_of_allowed_roots");
+    }
+
+    #[test]
+    fn read_rejects_dotdot_traversal() {
+        let (_tmp, ctx) = make_ctx();
+        let p = ctx.data_dir.join("world").join("a.md");
+        write(&p, "hi");
+        let attack = format!(
+            "{}/..{}/..{}/forbidden.txt",
+            ctx.data_dir.join("world").display(),
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR
+        );
+        let err = tool_read(&ctx, &attack, None, None).unwrap_err();
+        assert!(
+            err.error_kind == "path_out_of_allowed_roots"
+                || err.error_kind == "file_not_found"
+                || err.error_kind == "read_failed",
+            "got {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn read_returns_error_for_missing_file() {
+        let (_tmp, ctx) = make_ctx();
+        let missing = ctx.data_dir.join("world").join("nope.md");
+        let err = tool_read(&ctx, &missing.display().to_string(), None, None).unwrap_err();
+        assert_eq!(err.error_kind, "file_not_found");
+    }
+
+    #[test]
+    fn read_expands_tilde_to_data_dir() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("current.md");
+        write(&path, "x\ny\n");
+        let out = tool_read(&ctx, "~/.cozmio/world/current.md", None, None).unwrap();
+        assert!(out.contains("     1\tx"));
+    }
+}
