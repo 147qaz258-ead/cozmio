@@ -1,73 +1,54 @@
 {
-  "eval_name": "mainline_wiring_fixes_2026-05-26",
-  "generated_at": "2026-05-27T12:00:00+08:00",
+  "eval_name": "projection_bootstrap_current_and_day_2026-05-27",
+  "generated_at": "2026-05-27T15:30:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "6 in-scope WIREs of 7 (WIRE-01/02/03/05/06/09 step A/10) — design 2026-05-26-mainline-wiring-fixes-design.md, plan 2026-05-26-mainline-wiring-fixes-plan.md",
-  "summary": "M1 + M2 + static scans全过. M3 runtime 待用户跑 cozmio.exe ≥10min 取真实产物. RP-7 (WIRE-09 step B) blocked by RP-1 诊断 log — 不允许猜路径.",
-  "commits": [
-    {"sha": "84a2ee8b", "rp": "RP-1", "wire": "WIRE-09 step A", "title": "ocr_runner: startup diagnostics + 60s→180s ready timeout"},
-    {"sha": "2b2987a1", "rp": "RP-2", "wire": "WIRE-03",       "title": "ocr: remove hamming threshold; strict equality dedup"},
-    {"sha": "f41ac865", "rp": "RP-3", "wire": "WIRE-01 + WIRE-10", "title": "fact_stream: standalone runner spawn + remove false log line"},
-    {"sha": "08ada7e8", "rp": "RP-4", "wire": "WIRE-02",       "title": "memory_curator: provider trait dispatch (Arc<dyn ChatProvider>)"},
-    {"sha": "eda1fa84", "rp": "RP-5", "wire": "WIRE-05",       "title": "screen_memory: backfill frames.window_event_id at write + one-shot migration"},
-    {"sha": "c4424d6f", "rp": "RP-6", "wire": "WIRE-06",       "title": "screen_memory: document url_visits as not wired in v1"}
-  ],
-  "files_touched": [
-    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs",
-    "cozmio/src-tauri/src/fact_stream/runner.rs",
-    "cozmio/src-tauri/src/fact_stream/mod.rs",
-    "cozmio/src-tauri/src/main.rs",
-    "cozmio/src-tauri/src/main_loop.rs",
-    "cozmio/src-tauri/src/recall_agent/provider.rs",
-    "cozmio/src-tauri/src/memory_curator/reactor.rs",
-    "cozmio/src-tauri/src/memory_curator/trigger_monitor.rs",
-    "cozmio/src-tauri/src/screen_memory/capture/supervisor.rs",
-    "cozmio/src-tauri/src/screen_memory/storage/mod.rs",
-    "cozmio/src-tauri/src/screen_memory/storage/migrations.rs",
-    "cozmio/src-tauri/src/screen_memory/types.rs",
-    "cozmio/src-tauri/src/screen_memory/storage/writer.rs",
-    "verification/scan_no_hamming_threshold.ps1",
-    "verification/scan_curator_provider_trait.ps1",
-    "docs/superpowers/specs/2026-05-26-mainline-wiring-anchor.md",
-    "feature_list.json",
-    "verification/last_result.json"
-  ],
+  "scope": "RP-1..RP-3 of plan 2026-05-27-projection-bootstrap-now-md-plan.md (v2 修订: current.md + days/today.md + read/grep/glob 放权 tools)",
+  "summary": "3 RPs implemented. cargo check -p cozmio --lib + --bin cozmio 0 errors. cargo test -p cozmio --lib --no-run pass (compile-only; runtime blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND in cozmio_memory dep, unchanged). Static scan PASS. Pre-existing reactor.rs test compile error from master fixed in passing (RecallStreamSink missing last_raw_line field in test). Tool surface 4→7 (transition: keeps grep_screen/read_screen/grep_memory/read_memory + adds read/grep/glob). M3 runtime pending: requires cargo run + 30s wait + verification/m3_world_projector.ps1.",
   "rp_summary": {
-    "rp_1_ocr_diagnostics": "PASS — DAEMON_READY_TIMEOUT 60s→180s; spawn_daemon 加 INFO 级 stdout/stderr drainer + 5s heartbeat loop + READY/timeout 决策日志. cargo check 0 errors.",
-    "rp_2_no_hamming_threshold": "PASS — 删除 CHANGE_DETECT_MAX_HAMMING; is_duplicate 改为 strict equality (cur == prev). dHash 派生保留 (Bronze §2 派生事实). scan_no_hamming_threshold.ps1 PASS.",
-    "rp_3_fact_stream_standalone": "PASS — 新建 fact_stream/runner.rs (tokio task + capture_all + 1Hz tick); main.rs 无条件 spawn_sampler_loop; main_loop.rs 删 Sampler 双写; main.rs 假 log 改成事实陈述. cargo check lib + bin 0 errors.",
-    "rp_4_curator_trait_dispatch": "PASS — recall_agent/provider.rs 新增 create_provider_with_source(config, request_source); curator/{trigger_monitor,reactor}.rs Arc<OllamaChatProvider>→Arc<dyn ChatProvider>; reactor 内 provider.chat() → provider.chat_with_chunks(.., NoopChatChunkSink); main.rs spawn 路径用 factory + log+skip 失败. scan_curator_provider_trait.ps1 PASS.",
-    "rp_5_window_event_id_join": "PASS — supervisor::tick 写 frame 前 lookup_window_event_id_at(db, ts); 新建 storage/migrations.rs 一次性回填 (idempotent via import_state); main.rs ensure_schema 后调 run_migrations. 单元测试编译通过 (运行被 pre-existing STATUS_ENTRYPOINT_NOT_FOUND 阻塞，与本 RP 无关).",
-    "rp_6_url_visits_doc": "PASS — types.rs UrlVisitFact + writer.rs AppendUrlVisits arm 加 NOT WIRED IN v1 文档说明. 路径保留 (未来接入用).",
-    "rp_7_ocr_step_b": "BLOCKED — 必须先用户跑 cozmio.exe ≥10min, cozmio.log 收 [ocr_daemon] 诊断后才能决策 B1/B2/B3/B4. plan 明列禁止猜诊断结果.",
-    "rp_8_flywheel": "PASS — anchor §3 → §5 迁移; feature_list.json + last_result.json + claude-progress.txt 更新; AGENTS.md 不需改 (改动局限于接线层)."
+    "rp_1_module_and_pure_fns": "PASS — 4 new files under cozmio/src-tauri/src/world_projector/ (mod.rs, paths.rs, project.rs, runner.rs). project_current_md + project_day_md are pure (now_utc injected; same input → byte-identical output). screen_memory::storage::reader::ScreenMemoryReader::read_frames_in_range added. 11 new unit tests in project.rs (no_events, with_events_no_ocr, with_window_and_ocr, is_pure, no_forbidden_fields, handles_yaml_unsafe_ocr, project_day_md_basic, projector_does_not_panic_on_corrupt_db, merge_events_orders_by_ts_ms, event_log_hash_is_deterministic, frontmatter_field_order_is_locked) + 3 in runner.rs + 3 in paths.rs. sha2 0.10 + glob 0.3 added to Cargo.toml. lib.rs export added.",
+    "rp_2_three_new_tools": "PASS — cozmio/src-tauri/src/agent_query_api/world_tools.rs (new): tool_read (cat-n style, offset/limit, MAX 2000), tool_grep (3 modes: content/files_with_matches/count, max 500), tool_glob (mtime-desc, glob crate). 18 unit tests covering whitelist enforcement, dotdot traversal, max_results truncation, glob outside-roots, etc. server.rs adds /tools/read /tools/grep /tools/glob routes via Bearer-auth middleware. provider.rs::recall_tool_specs() now returns 7 specs (4 legacy + 3 new). tool_client.rs ALLOWED_TOOLS extended. Existing tests adapted (lookup-by-name).",
+    "rp_3_wiring_cli_and_verify": "PASS — main.rs setup spawn (no feature gate, matches fact_stream pattern; logs '[MAIN] world_projector standalone runner spawned'). main.rs CLI: 'cozmio world current' subcommand prints world/current.md to stdout (exit 0/1/2). verification/scan_world_projector_current_and_day.ps1 PASS. verification/m3_world_projector.ps1 created (runtime-pending). flywheel files updated."
   },
   "static_scans": [
-    {"path": "verification/scan_no_hamming_threshold.ps1", "status": "PASS"},
-    {"path": "verification/scan_curator_provider_trait.ps1", "status": "PASS"},
-    {"path": "verification/scan_recall_agent_forbidden.ps1", "status": "PASS (ran prior, untouched by these RPs)"}
+    {"path": "verification/scan_world_projector_current_and_day.ps1", "status": "PASS"},
+    {"path": "cargo check -p cozmio --lib", "status": "PASS (13 warnings, all pre-existing)"},
+    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS (~396 pre-existing warnings)"},
+    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS"}
   ],
-  "build_verification": [
-    {"command": "cargo check -p cozmio --lib --message-format=short", "status": "pass", "summary": "Finished dev profile in ~10-90s (with build-cache lock waits). 5 unrelated warnings, 0 errors."},
-    {"command": "cargo check -p cozmio --bin cozmio --message-format=short", "status": "pass", "summary": "Finished dev profile in ~19s. 3 unrelated warnings, 0 errors."},
-    {"command": "cargo check -p cozmio --features legacy_popup_loop", "status": "pre_existing_failures", "summary": "bench.rs:258 + cozmio_eval.rs:276 报 String/ReactorResult 类型不匹配。验证为 pre-existing — git stash round-trip 显示这两条错误在 RP-3 改动之前已存在 (来自 f77c9eb1 series 的外部并行 commit)。不影响 cozmio.exe 主程序。"}
+  "files_touched": [
+    "cozmio/src-tauri/Cargo.toml (sha2 + glob)",
+    "cozmio/src-tauri/src/lib.rs (pub mod world_projector)",
+    "cozmio/src-tauri/src/main.rs (mod + spawn + CLI subcommand)",
+    "cozmio/src-tauri/src/world_projector/mod.rs (new)",
+    "cozmio/src-tauri/src/world_projector/paths.rs (new)",
+    "cozmio/src-tauri/src/world_projector/project.rs (new)",
+    "cozmio/src-tauri/src/world_projector/runner.rs (new)",
+    "cozmio/src-tauri/src/screen_memory/storage/reader.rs (read_frames_in_range)",
+    "cozmio/src-tauri/src/agent_query_api/mod.rs (pub mod world_tools)",
+    "cozmio/src-tauri/src/agent_query_api/world_tools.rs (new)",
+    "cozmio/src-tauri/src/agent_query_api/server.rs (3 new routes + handlers + ToolError mapping)",
+    "cozmio/src-tauri/src/recall_agent/provider.rs (recall_tool_specs 4→7 + tests adapted)",
+    "cozmio/src-tauri/src/recall_agent/tool_client.rs (ALLOWED_TOOLS extended)",
+    "cozmio/src-tauri/src/recall_agent/reactor.rs (fix pre-existing test compile error: RecallStreamSink missing last_raw_line)",
+    "verification/scan_world_projector_current_and_day.ps1 (new)",
+    "verification/m3_world_projector.ps1 (new)",
+    "verification/last_result.json",
+    "feature_list.json",
+    "claude-progress.txt"
   ],
   "m3_runtime_pending": {
-    "instructions": "Build: cargo build -p cozmio --bin cozmio --release. Run cozmio.exe ≥10min. Expected log artefacts:",
-    "expected_artefacts": [
-      "[fact_stream::runner] standalone sampler loop started",
-      "[ocr_daemon] spawning python=... script=...",
-      "[ocr_daemon] spawned pid=N, waiting for READY (timeout=180s)",
-      "[ocr_daemon] still waiting, elapsed=Ns (every 5s until READY or timeout)",
-      "[ocr_daemon] READY after N.Ns | OR | [ocr_daemon] not READY after 180s",
-      "[migrations] backfill_frame_window_event_id: updated N rows in M.MMs (first run only)",
-      "[MAIN] fact_stream standalone runner spawned"
+    "instructions": "1) cargo build -p cozmio --bin cozmio; 2) launch the binary or `cargo run -p cozmio --bin cozmio`; 3) wait 30 seconds; 4) run pwsh verification/m3_world_projector.ps1; 5) verify exit 0; 6) (optional) chat panel: ask '我刚才在做什么', then check %LOCALAPPDATA%/cozmio/recall_traces/<latest>.json for read/grep/glob (or any tool) calls",
+    "expected_log_artefacts": [
+      "[MAIN] world_projector standalone runner spawned",
+      "[world_projector] started, world_root=...",
+      "[world_projector] wrote current.md, event_count=N",
+      "[world_projector] wrote days/<YYYY-MM-DD>.md, event_count=N"
     ],
-    "expected_db_state": [
-      "frames.ocr_status='done' / 'failed' ratio ≥ 5:1 (after RP-7 step B based on diagnostics)",
-      "frames.window_event_id IS NULL count < 100 (post-migration)",
-      "snapshots.jsonl row count grows ≥ 30 in 10 min"
+    "expected_file_artefacts": [
+      "%LOCALAPPDATA%/cozmio/world/current.md exists with frontmatter window_kind: sliding_30min, mtime within last 5 minutes",
+      "%LOCALAPPDATA%/cozmio/world/days/<today>.md exists with window_kind: day:<today>",
+      "cozmio world current exits 0 and prints the same bytes as the file"
     ]
   },
-  "next_session_handoff": "RP-7 (OCR step B) 等用户跑后看 [ocr_daemon] 诊断 log。决策树 (互斥): B1 维持 180s + INFO log; B2 daemon 端 boot heartbeat (改 paddle_ocr_daemon.py); B3 预 import paddle (减 cold start); B4 fallback Tesseract / Windows OCR。Commit message 必须引用 cozmio.log 行号作决策依据。所有其他 fix 6 个 commit 已 pass static + lib/bin compile，等真跑收 M3 产物证据闭环 anchor §5。"
+  "next_session_handoff": "RP-1..RP-3 complete static. M3 runtime needs user `cargo run`. Next plan: full CLI surface (cozmio world today / day <date> / glob / grep / cozmio memory grep) + recall_agent system.md rewrite teaching the model to use only read/grep/glob + remove the legacy 4 tools. Watermark + days/<date>.md backfill stay deferred. FORBIDDEN_FIELDS aho-corasick CI scan stays deferred until view count grows."
 }

@@ -1,5 +1,5 @@
 {
-  "current_task_id": "MAINLINE-WIRING-FIXES-2026-05-26",
+  "current_task_id": "PROJECTION-BOOTSTRAP-CURRENT-AND-DAY-2026-05-27",
   "completed_task": {
     "id": "RP8-RECALL-EVAL-DATASET",
     "title": "Recall Eval Dataset And 98% Gate",
@@ -14,6 +14,32 @@
     "notes": "Eval runner blocks pass_98_gate when runtime_labeled_case_count < 50. pass_fixture_gate means quality thresholds are met on synthetic fixtures."
   },
   "features": [
+    {
+      "id": "PROJECTION-BOOTSTRAP-CURRENT-AND-DAY-2026-05-27",
+      "title": "World projector current.md + days/today.md MVP + read/grep/glob 放权 tools (Claude Code 路线)",
+      "type": "traditional_software + wiring + tool_surface",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "pwsh verification/scan_world_projector_current_and_day.ps1; cargo check -p cozmio --lib; cargo test -p cozmio --lib --no-run; pwsh verification/m3_world_projector.ps1 (after cargo run + 30s)",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-27",
+        "summary": "3 RPs complete. RP-1: world_projector module (paths.rs, project.rs, runner.rs, mod.rs) + screen_memory reader::read_frames_in_range + 17 unit tests (project_current_md/_day_md pure, no FORBIDDEN_FIELDS, no v1 names, yaml-unsafe OCR fenced, atomic write). RP-2: agent_query_api/world_tools.rs (read/grep/glob, 18 tests, path_out_of_allowed_roots enforcement, max_results clamp) + 3 HTTP routes + recall_tool_specs 4→7 + ALLOWED_TOOLS extended. RP-3: main.rs spawn (no feature gate) + 'cozmio world current' CLI + scan_world_projector_current_and_day.ps1 PASS + m3_world_projector.ps1 (runtime pending). cargo check 0 errors, tests compile. Fixed pre-existing reactor.rs test compile error in passing."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-27-projection-bootstrap-now-md-plan.md (v2). Spec: docs/superpowers/specs/2026-05-27-event-projection-and-curated-notes-spec.md (v2). Anchor: docs/superpowers/specs/2026-05-27-world-anchor.md. 7 tools coexist during transition (4 legacy + 3 new); model not yet forced to switch — that ships in the follow-up plan that rewrites system.md and removes legacy tools. days/<date>.md backfill, watermark schema, full CLI surface, FORBIDDEN_FIELDS aho-corasick scan: deferred."
+    },
+    {
+      "id": "CURATOR-EVOLUTION-AND-BOOTSTRAP-2026-05-27",
+      "title": "Curator evolution + bootstrap + idle/nightly triggers + A-Mem frontmatter",
+      "type": "traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "powershell -ExecutionPolicy Bypass -File verification/scan_curator_bootstrap.ps1 && powershell -ExecutionPolicy Bypass -File verification/scan_curator_idle_and_nightly.ps1 && powershell -ExecutionPolicy Bypass -File verification/scan_curator_frontmatter.ps1 && cargo check -p cozmio --lib",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-27",
+        "summary": "4 RPs: RP-1 Bootstrap trigger (all_memory_dirs_empty + ledger_is_empty → first-run). RP-2 IdleReflection (60min idle + activity pending) + NightlySchedule (configurable hour, default 03:00) triggers. RP-3 A-Mem Zettelkasten frontmatter (MdFrontmatter/MdLink/EvolutionEntry/WriteMetadata/NeighborMetadataUpdate) + write_md_with_metadata backward-compatible wrapper + update_neighbor_metadata (AddLink/UpdateTags/UpdateContext) + process_memory_evolution post-ReAct step. RP-4 flywheel sync + 3 static scans. cargo check 0 errors. 3 PS1 scans PASS. serde_yaml 0.9 added."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-27-curator-evolution-and-bootstrap-plan.md. Schema: 9 TriggerReason variants (Bootstrap/TraceAccumulated/HighPriorityFeedback/MemoryFileOversized/TraceAccumulatedAfterIdle/TraceHardLimit/IdleReflection/NightlySchedule/Manual). Constants: IDLE_DEEP_SECS=3600, DEFAULT_NIGHTLY_HOUR=3, NIGHTLY_WINDOW_MINUTES=60, PLACEHOLDER_FRAME_ID. Frontmatter: id(ULID)/created/updated/links/evolution_history. 4 link types: derived_from/strengthens/contradicts/refines. process_memory_evolution greps 5 neighbors, calls model for link decision, applies to new md + neighbors. Tests: 8 trigger_monitor + 14 storage + 1 reactor = 23 new. Runtime pending: user idle ≥30min for TraceAccumulatedAfterIdle or ≥60min for IdleReflection or 03:00 for NightlySchedule."
+    },
     {
       "id": "MAINLINE-WIRING-FIXES-2026-05-26",
       "title": "Mainline wiring fixes (WIRE-01/02/03/05/06/09 step A/10) — six接线断点修复 + RP-7 step B 等诊断",
