@@ -6,3 +6,4 @@ pub mod model_call_coordinator;
 pub mod recall_agent;
 pub mod resource_probe;
 pub mod screen_memory;
+pub mod world_projector;

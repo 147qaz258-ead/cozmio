@@ -596,6 +596,84 @@ impl ScreenMemoryReader {
         }))
     }
 
+    /// Return every frame whose `timestamp_ms` falls within `[from_ts_ms,
+    /// to_ts_ms)`, each carrying full OCR text + window metadata —
+    /// the same shape as `read_frame_full`.
+    ///
+    /// Used by the `world_projector` materialized-view layer to project
+    /// `current.md` (sliding 30-min window) and `days/<date>.md` (natural
+    /// day bucket) at 1 Hz. Results are ordered by `timestamp_ms ASC`.
+    ///
+    /// Per Bronze/Silver/Gold anchor (Silver layer is "重排 / 关联 /
+    /// 搬运 only"): NO filtering by `ocr_status` — even frames whose OCR
+    /// failed return with empty `ocr_full_text`. The projector / model
+    /// decides what to do with that, not this reader.
+    pub fn read_frames_in_range(
+        &self,
+        from_ts_ms: i64,
+        to_ts_ms: i64,
+    ) -> rusqlite::Result<Vec<FrameFullRow>> {
+        let conn = self.open_readonly()?;
+
+        let mut frame_stmt = conn.prepare(
+            "SELECT frame_id, timestamp_ms, window_event_id FROM frames \
+             WHERE timestamp_ms >= ?1 AND timestamp_ms < ?2 \
+             ORDER BY timestamp_ms ASC",
+        )?;
+        let frame_rows: Vec<(String, i64, Option<String>)> = frame_stmt
+            .query_map(rusqlite::params![from_ts_ms, to_ts_ms], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if frame_rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut out = Vec::with_capacity(frame_rows.len());
+        for (frame_id, ts_ms, window_event_id) in &frame_rows {
+            let (process, window_title) = match window_event_id {
+                Some(eid) => match conn.query_row(
+                    "SELECT COALESCE(process_name, ''), COALESCE(window_title, '') \
+                     FROM window_events WHERE event_id = ?1",
+                    [eid],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                ) {
+                    Ok(p) => p,
+                    Err(rusqlite::Error::QueryReturnedNoRows) => (String::new(), String::new()),
+                    Err(e) => return Err(e),
+                },
+                None => (String::new(), String::new()),
+            };
+
+            let mut ocr_stmt = conn.prepare(
+                "SELECT text FROM ocr_text WHERE frame_id = ?1 \
+                 ORDER BY bbox_y1 ASC, bbox_x1 ASC",
+            )?;
+            let ocr_rows = ocr_stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
+            let mut lines = Vec::new();
+            for row in ocr_rows {
+                lines.push(row?);
+            }
+            let ocr_full_text = lines.join("\n");
+
+            out.push(FrameFullRow {
+                frame_id: frame_id.clone(),
+                ts_ms: *ts_ms,
+                process,
+                window_title,
+                ocr_full_text,
+            });
+        }
+
+        Ok(out)
+    }
+
     /// Return every frame in a segment with full OCR text, plus the
     /// distinct windows seen across the segment.
     ///

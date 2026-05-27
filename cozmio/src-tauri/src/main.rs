@@ -52,6 +52,7 @@ mod types;
 mod ui_state;
 mod updater;
 mod window_monitor;
+mod world_projector;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -170,6 +171,41 @@ fn main() {
                 eprintln!("cozmio-hook failed: {error}");
                 std::process::exit(1);
             }
+        }
+    }
+    // CLI: `cozmio world current` — print the most recently materialized
+    // current.md to stdout. Plan RP-3 §3b. Only this one subcommand is
+    // wired in this plan; full surface (today / day <date> / glob /
+    // grep) ships in a follow-up plan.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.len() >= 3 && args[1] == "world" && args[2] == "current" {
+            let data_dir = dirs::data_local_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("cozmio");
+            let current_md = data_dir.join("world").join("current.md");
+            if !current_md.exists() {
+                eprintln!(
+                    "file not yet created, projector starts ~30s after launch (expected at {})",
+                    current_md.display()
+                );
+                std::process::exit(1);
+            }
+            match std::fs::read_to_string(&current_md) {
+                Ok(content) => {
+                    print!("{}", content);
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("failed to read {}: {}", current_md.display(), e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        if args.len() >= 2 && args[1] == "world" {
+            // `world` without a recognized subcommand → help.
+            eprintln!("usage: cozmio world current");
+            std::process::exit(2);
         }
     }
     log::info!("[MAIN] File logging setup complete, starting cozmio::run()");
@@ -655,6 +691,23 @@ mod cozmio {
                 let _fact_stream_handle =
                     crate::fact_stream::runner::spawn_sampler_loop(&fact_stream_data_dir);
                 log::info!("[MAIN] fact_stream standalone runner spawned");
+
+                // Spawn world_projector standalone loop (Materialized Views layer).
+                // Reads fact_stream + screen_memory and projects 1 Hz:
+                //   <data_dir>/world/current.md (sliding 30-min window)
+                //   <data_dir>/world/days/<YYYY-MM-DD>.md (natural day bucket)
+                // Runs unconditionally (no feature flag) per
+                // mainline-wiring-anchor §3 M2 + spec
+                // 2026-05-27-event-projection-and-curated-notes-spec.md §6.
+                //
+                // Anchors:
+                // - 2026-05-27-event-projection-and-curated-notes-spec.md
+                // - 2026-05-26-mainline-wiring-anchor.md §3 (M1/M2/M3)
+                // - 2026-05-25-bronze-silver-gold-anchor.md (Silver layer)
+                let projector_data_dir = data_dir.clone();
+                let _world_projector_handle =
+                    crate::world_projector::spawn_world_projector_loop(&projector_data_dir);
+                log::info!("[MAIN] world_projector standalone runner spawned");
 
                 // Load config and start main loop.
                 //

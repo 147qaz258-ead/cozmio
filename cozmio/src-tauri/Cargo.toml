@@ -17,6 +17,7 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 cozmio_core = { path = "../cozmio_core" }
 cozmio_memory = { path = "../cozmio_memory", default-features = false, features = ["fastembed"] }
 reqwest = { version = "0.12", features = ["json", "blocking"] }
@@ -33,6 +34,7 @@ windows = { version = "0.58", features = [
 ] }
 winrt-notification = "0.5"
 sha256 = "1.5"
+sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 ulid = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -41,6 +43,7 @@ tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"
 image = "0.25"
 walkdir = "2"
+glob = "0.3"
 git2 = { version = "0.19", default-features = false }
 clap = { version = "4", features = ["derive"] }
 async-trait = "0.1"
