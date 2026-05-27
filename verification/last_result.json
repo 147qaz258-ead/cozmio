@@ -1,54 +1,48 @@
 {
-  "eval_name": "projection_bootstrap_current_and_day_2026-05-27",
-  "generated_at": "2026-05-27T15:30:00+08:00",
+  "eval_name": "deprecation_of_old_active_and_decision_modules_2026-05-27",
+  "generated_at": "2026-05-28T00:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1..RP-3 of plan 2026-05-27-projection-bootstrap-now-md-plan.md (v2 修订: current.md + days/today.md + read/grep/glob 放权 tools)",
-  "summary": "3 RPs implemented. cargo check -p cozmio --lib + --bin cozmio 0 errors. cargo test -p cozmio --lib --no-run pass (compile-only; runtime blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND in cozmio_memory dep, unchanged). Static scan PASS. Pre-existing reactor.rs test compile error from master fixed in passing (RecallStreamSink missing last_raw_line field in test). Tool surface 4→7 (transition: keeps grep_screen/read_screen/grep_memory/read_memory + adds read/grep/glob). M3 runtime pending: requires cargo run + 30s wait + verification/m3_world_projector.ps1.",
+  "scope": "RP-1..RP-4 of plan 2026-05-27-deprecation-of-old-active-and-decision-modules-plan.md (19 files moved into archive/, 39 legacy IPCs feature-gated, AppState.ledger_manager gated, eval_commands ledger callers stubbed under default feature, dashboard_commands archived, scan_deprecation_mod_and_ipc.ps1 PASS).",
+  "summary": "RP-1 (f673dad5): archive/ scaffold (mod.rs + 5 empty bucket mod.rs) under #[cfg(feature='legacy_popup_loop')]; main.rs adds bare 'mod archive;' line. RP-2 (e5517bef): physical relocation of 18 source files via git mv into archive/legacy_{decision_layer,popup,memory_v1,executor_layer,ledger}/. main.rs drops 18 bare mod lines and gates main_loop + 39 legacy IPC entries + AutonomyState manage + legacy use clauses behind legacy_popup_loop. main_loop.rs rewires legacy module references through local aliases. commands/mod.rs gates AppState::ledger_manager, executor IPC handlers, self_iteration wrappers, record_session_feedback's not_useful branch, and run_relay_demo's prompt_context call. commands/session_commands.rs gates ExecutorSessionDetail + executor capture helpers. commands/state_commands.rs falls back to empty for build_task_proposals + recall_events + latest_trace under default feature. eval_commands.rs feature-gates the three ledger-touching impl functions and adds default-feature stubs that return an error directing to RP-3 trace_ledger rewire. RP-3 (8f506de8): orphan dashboard_commands.rs (never declared as a top-level mod, never wired into invoke_handler) moved into archive/legacy_decision_layer/. RP-4: verification/scan_deprecation_mod_and_ipc.ps1 (new) verifies (a) main.rs no longer declares any of the 18 archived modules, (b) main.rs declares 'mod archive;', (c) the 18 source files moved out of src/ into archive/, (d) archive/mod.rs gates each bucket behind legacy_popup_loop. Static gate: PASS. cargo check default lib + default bin + legacy lib + legacy bin: all four exit 0.",
   "rp_summary": {
-    "rp_1_module_and_pure_fns": "PASS — 4 new files under cozmio/src-tauri/src/world_projector/ (mod.rs, paths.rs, project.rs, runner.rs). project_current_md + project_day_md are pure (now_utc injected; same input → byte-identical output). screen_memory::storage::reader::ScreenMemoryReader::read_frames_in_range added. 11 new unit tests in project.rs (no_events, with_events_no_ocr, with_window_and_ocr, is_pure, no_forbidden_fields, handles_yaml_unsafe_ocr, project_day_md_basic, projector_does_not_panic_on_corrupt_db, merge_events_orders_by_ts_ms, event_log_hash_is_deterministic, frontmatter_field_order_is_locked) + 3 in runner.rs + 3 in paths.rs. sha2 0.10 + glob 0.3 added to Cargo.toml. lib.rs export added.",
-    "rp_2_three_new_tools": "PASS — cozmio/src-tauri/src/agent_query_api/world_tools.rs (new): tool_read (cat-n style, offset/limit, MAX 2000), tool_grep (3 modes: content/files_with_matches/count, max 500), tool_glob (mtime-desc, glob crate). 18 unit tests covering whitelist enforcement, dotdot traversal, max_results truncation, glob outside-roots, etc. server.rs adds /tools/read /tools/grep /tools/glob routes via Bearer-auth middleware. provider.rs::recall_tool_specs() now returns 7 specs (4 legacy + 3 new). tool_client.rs ALLOWED_TOOLS extended. Existing tests adapted (lookup-by-name).",
-    "rp_3_wiring_cli_and_verify": "PASS — main.rs setup spawn (no feature gate, matches fact_stream pattern; logs '[MAIN] world_projector standalone runner spawned'). main.rs CLI: 'cozmio world current' subcommand prints world/current.md to stdout (exit 0/1/2). verification/scan_world_projector_current_and_day.ps1 PASS. verification/m3_world_projector.ps1 created (runtime-pending). flywheel files updated."
+    "rp_1_scaffold": "PASS — archive/mod.rs + 5 empty bucket mod.rs files; main.rs adds 'mod archive;'. f673dad5.",
+    "rp_2_relocate": "PASS — 18 git mv operations preserve history. main.rs / main_loop.rs / commands/{mod,session_commands,state_commands}.rs / eval_commands.rs all rewired with feature gates. e5517bef.",
+    "rp_3_dashboard_archive": "PASS — dashboard_commands.rs moved (orphan dead code). eval_commands trace_ledger rewrite intentionally deferred: trace_ledger.TraceEvent shape (event_kind / detail) is too narrow to faithfully reproduce ledger event_type / content_ref / raw_text — RP-2 default-feature stubs cover the surface and a follow-up plan will widen trace_ledger or accept degraded data. 8f506de8.",
+    "rp_4_scan_and_flywheel": "PASS — scan_deprecation_mod_and_ipc.ps1 exit 0; flywheel files (last_result.json / feature_list.json / claude-progress.txt) updated."
   },
   "static_scans": [
-    {"path": "verification/scan_world_projector_current_and_day.ps1", "status": "PASS"},
-    {"path": "cargo check -p cozmio --lib", "status": "PASS (13 warnings, all pre-existing)"},
-    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS (~396 pre-existing warnings)"},
-    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS"}
+    {"path": "verification/scan_deprecation_mod_and_ipc.ps1", "status": "PASS"},
+    {"path": "cargo check -p cozmio --lib", "status": "PASS"},
+    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS"},
+    {"path": "cargo check -p cozmio --lib --features legacy_popup_loop", "status": "PASS"},
+    {"path": "cargo check -p cozmio --bin cozmio --features legacy_popup_loop", "status": "PASS"}
   ],
   "files_touched": [
-    "cozmio/src-tauri/Cargo.toml (sha2 + glob)",
-    "cozmio/src-tauri/src/lib.rs (pub mod world_projector)",
-    "cozmio/src-tauri/src/main.rs (mod + spawn + CLI subcommand)",
-    "cozmio/src-tauri/src/world_projector/mod.rs (new)",
-    "cozmio/src-tauri/src/world_projector/paths.rs (new)",
-    "cozmio/src-tauri/src/world_projector/project.rs (new)",
-    "cozmio/src-tauri/src/world_projector/runner.rs (new)",
-    "cozmio/src-tauri/src/screen_memory/storage/reader.rs (read_frames_in_range)",
-    "cozmio/src-tauri/src/agent_query_api/mod.rs (pub mod world_tools)",
-    "cozmio/src-tauri/src/agent_query_api/world_tools.rs (new)",
-    "cozmio/src-tauri/src/agent_query_api/server.rs (3 new routes + handlers + ToolError mapping)",
-    "cozmio/src-tauri/src/recall_agent/provider.rs (recall_tool_specs 4→7 + tests adapted)",
-    "cozmio/src-tauri/src/recall_agent/tool_client.rs (ALLOWED_TOOLS extended)",
-    "cozmio/src-tauri/src/recall_agent/reactor.rs (fix pre-existing test compile error: RecallStreamSink missing last_raw_line)",
-    "verification/scan_world_projector_current_and_day.ps1 (new)",
-    "verification/m3_world_projector.ps1 (new)",
+    "cozmio/src-tauri/src/archive/ (new tree, 6 mod.rs files + 19 relocated files / dirs)",
+    "cozmio/src-tauri/src/main.rs (mod block trim + invoke_handler / use / manage gating)",
+    "cozmio/src-tauri/src/main_loop.rs (legacy alias rewires)",
+    "cozmio/src-tauri/src/commands/mod.rs (AppState gating + executor IPC gating + self_iteration wrappers + not_useful gating + relay demo gating)",
+    "cozmio/src-tauri/src/commands/session_commands.rs (ExecutorSessionDetail + executor capture gating)",
+    "cozmio/src-tauri/src/commands/state_commands.rs (task_proposals / recall_events / latest_trace fallback)",
+    "cozmio/src-tauri/src/eval_commands.rs (impl gating + default-feature stubs)",
+    "verification/scan_deprecation_mod_and_ipc.ps1 (new)",
     "verification/last_result.json",
     "feature_list.json",
     "claude-progress.txt"
   ],
   "m3_runtime_pending": {
-    "instructions": "1) cargo build -p cozmio --bin cozmio; 2) launch the binary or `cargo run -p cozmio --bin cozmio`; 3) wait 30 seconds; 4) run pwsh verification/m3_world_projector.ps1; 5) verify exit 0; 6) (optional) chat panel: ask '我刚才在做什么', then check %LOCALAPPDATA%/cozmio/recall_traces/<latest>.json for read/grep/glob (or any tool) calls",
+    "instructions": "1) cargo build -p cozmio --bin cozmio (default feature). 2) Launch cozmio.exe. 3) Wait 30 s. 4) Inspect %LOCALAPPDATA%/cozmio/cozmio.log: confirm no [PANIC] line; confirm '[memory_curator] starting trigger loop', '[MAIN] world_projector standalone runner spawned', '[MAIN] fact_stream standalone runner spawned' all appear. 5) Open chat panel, ask any question — recall_start_session must succeed.",
     "expected_log_artefacts": [
+      "[memory_curator] starting trigger loop (model=...)",
       "[MAIN] world_projector standalone runner spawned",
-      "[world_projector] started, world_root=...",
-      "[world_projector] wrote current.md, event_count=N",
-      "[world_projector] wrote days/<YYYY-MM-DD>.md, event_count=N"
+      "[MAIN] fact_stream standalone runner spawned",
+      "[MAIN] Recall agent ollama warmup spawned"
     ],
-    "expected_file_artefacts": [
-      "%LOCALAPPDATA%/cozmio/world/current.md exists with frontmatter window_kind: sliding_30min, mtime within last 5 minutes",
-      "%LOCALAPPDATA%/cozmio/world/days/<today>.md exists with window_kind: day:<today>",
-      "cozmio world current exits 0 and prints the same bytes as the file"
-    ]
+    "expected_absences": [
+      "no [PANIC] in first 30 s",
+      "no panics from missing AppState fields when invoke_handler is called for kept IPCs"
+    ],
+    "expected_legacy_failures_acceptable": "Front-end calls to retired IPCs (list_shadow_proposals, list_decisions, list_executor_sessions, generate_daily_dream, etc.) will fail with 'invoke handler not found'. This is expected and out of scope (plan §不属于本计划); a separate front-end PR will clean up the UI."
   },
-  "next_session_handoff": "RP-1..RP-3 complete static. M3 runtime needs user `cargo run`. Next plan: full CLI surface (cozmio world today / day <date> / glob / grep / cozmio memory grep) + recall_agent system.md rewrite teaching the model to use only read/grep/glob + remove the legacy 4 tools. Watermark + days/<date>.md backfill stay deferred. FORBIDDEN_FIELDS aho-corasick CI scan stays deferred until view count grows."
+  "next_session_handoff": "Default + legacy builds both green; static scan PASS. M3 runtime needs user `cargo run`. Follow-up plans queued: (a) trace_ledger widening + eval_commands rewrite (replaces RP-2 stubs); (b) front-end UI cleanup of retired IPC call sites; (c) C-class modules (experience_recorder / memory_consolidation / built_in_source_adapter / relay_bridge) disposition decisions; (d) red-layer artefact directory physical cleanup (%LOCALAPPDATA%/cozmio/shadow-mode/, decisions/, recovery/, event-log/)."
 }

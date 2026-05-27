@@ -1,5 +1,5 @@
 {
-  "current_task_id": "PROJECTION-BOOTSTRAP-CURRENT-AND-DAY-2026-05-27",
+  "current_task_id": "DEPRECATION-OF-OLD-ACTIVE-AND-DECISION-2026-05-27",
   "completed_task": {
     "id": "RP8-RECALL-EVAL-DATASET",
     "title": "Recall Eval Dataset And 98% Gate",
@@ -14,6 +14,19 @@
     "notes": "Eval runner blocks pass_98_gate when runtime_labeled_case_count < 50. pass_fixture_gate means quality thresholds are met on synthetic fixtures."
   },
   "features": [
+    {
+      "id": "DEPRECATION-OF-OLD-ACTIVE-AND-DECISION-2026-05-27",
+      "title": "退役旧主动性 / 决策 / 记忆 v1 模块（13 类共 19 个文件搬入 archive/）",
+      "type": "refactor + wiring",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_deprecation_mod_and_ipc.ps1; cargo check -p cozmio --bin cozmio; cargo check -p cozmio --bin cozmio --features legacy_popup_loop",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-28",
+        "summary": "RP-1 (f673dad5): archive/ 目录 scaffold + main.rs `mod archive;`. RP-2 (e5517bef): 18 模块从 src/*.rs 迁到 archive/legacy_{decision_layer,popup,memory_v1,executor_layer,ledger}/. main.rs 删 18 行 bare mod、main_loop + 39 个 legacy IPC + AutonomyState manage + legacy use 子句全部 #[cfg(feature='legacy_popup_loop')] 守卫. main_loop.rs 把 legacy 路径换成本地别名（autonomy / decision_queue / recovery / self_iteration / popup_tool + crate::archive::legacy_popup::prompt_context）. commands/mod.rs 守卫 AppState::ledger_manager 字段 + executor IPC + self_iteration wrapper + record_session_feedback 的 not_useful 分支 + run_relay_demo 的 prompt_context. commands/session_commands.rs 守卫 ExecutorSessionDetail + executor capture 辅助函数. commands/state_commands.rs 默认 feature 下 build_task_proposals / recall_events / latest_trace 全部回落空值. eval_commands.rs 三个吃 ledger 的 impl 函数 + generate_evaluation_artifact feature-gate，默认 feature 下返回 RP-3 待重写错误. RP-3 (8f506de8): 把孤儿文件 dashboard_commands.rs 也 archive 到 legacy_decision_layer/. eval_commands trace_ledger 重写延后（trace_ledger TraceEvent shape 太窄，无 content_ref/raw_text，需要先扩 trace_ledger 或接受降级数据，单独 plan）. RP-4: verification/scan_deprecation_mod_and_ipc.ps1 (新) PASS. cargo check 默认 lib + bin + --features legacy_popup_loop lib + bin: 全部 exit 0. 红层产物目录物理清理 / 前端 UI 调用旧 IPC 失败处理：本 plan 不在范围（plan §不属于本计划）."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-27-deprecation-of-old-active-and-decision-modules-plan.md. Anchors: docs/superpowers/specs/2026-05-27-world-anchor.md §6.7（主动性必须涌现，禁止代码触发）+ 2026-05-27-event-projection-and-curated-notes-spec.md（新主动性走 markdown view + 工具放权）. 19 个文件迁移：shadow_mode / decision_queue / recovery / self_iteration / task_context_protocol / task_proposal_commands / autonomy / dashboard_commands / popup_tool / prompt_context（整目录）/ context_compiler / memory_protocol / memory_compaction / daily_dream / daily_dream_commands / executor_adapter / executor_suggestion_commands / session_episode / ledger. C 类（experience_recorder / memory_consolidation / built_in_source_adapter / relay_bridge）保留待后续 RP. M3 runtime 验证 pending：用户启动 cozmio.exe 30s 不崩 + recall_agent / Curator / world_projector 仍 spawn."
+    },
     {
       "id": "PROJECTION-BOOTSTRAP-CURRENT-AND-DAY-2026-05-27",
       "title": "World projector current.md + days/today.md MVP + read/grep/glob 放权 tools (Claude Code 路线)",
