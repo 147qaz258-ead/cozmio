@@ -2,6 +2,7 @@
 
 mod agent_query_api;
 mod app_running;
+mod archive;
 mod autonomy;
 mod built_in_source_adapter;
 mod chat_commands;
