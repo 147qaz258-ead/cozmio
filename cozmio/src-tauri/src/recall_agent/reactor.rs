@@ -114,6 +114,15 @@ struct RecallStreamSink<'a> {
     /// surfaces the upstream evidence (the `completion_tokens=0` line)
     /// instead of staying blank. Cleared at construction time per turn.
     last_raw_line: String,
+    /// Phase 1 diagnostic counters (specs §3 reliable-feedback gap).
+    /// Reset implicitly per turn because the sink is rebuilt on each
+    /// step in `run_react`. These let `on_provider_ended` cross-check
+    /// completion_tokens against actual deltas the sink received from
+    /// the streaming provider — the smoking gun for whether the model
+    /// stayed silent or our pipeline dropped the final chunk.
+    content_chunk_count: u32,
+    thinking_chunk_count: u32,
+    raw_line_count: u32,
 }
 
 impl<'a> ChatChunkSink for RecallStreamSink<'a> {
@@ -145,6 +154,10 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         };
         self.progress.emit_chunks(std::slice::from_ref(&rc));
         self.chunks.push(rc);
+        match chunk.kind {
+            ChatChunkKind::Thinking => self.thinking_chunk_count += 1,
+            ChatChunkKind::Content => self.content_chunk_count += 1,
+        }
     }
 
     fn on_raw_line(&mut self, raw: &str) {
@@ -158,6 +171,7 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         };
         self.progress.emit_chunks(std::slice::from_ref(&rc));
         self.chunks.push(rc);
+        self.raw_line_count += 1;
     }
 
     fn on_tool_call_started(&mut self, name: &str, args_json: &str) {
@@ -182,6 +196,16 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         };
         self.progress.emit_chunks(std::slice::from_ref(&rc));
         self.chunks.push(rc);
+        log::info!(
+            "[RecallStreamSink] step={} finish={} prompt_tokens={} completion_tokens={} content_chunks={} thinking_chunks={} raw_lines={}",
+            self.step,
+            finish_reason,
+            prompt_tokens,
+            completion_tokens,
+            self.content_chunk_count,
+            self.thinking_chunk_count,
+            self.raw_line_count
+        );
     }
 
     fn on_retry(
@@ -367,6 +391,9 @@ pub async fn run_react(
             step,
             chunks: &mut all_chunks,
             last_raw_line: String::new(),
+            content_chunk_count: 0,
+            thinking_chunk_count: 0,
+            raw_line_count: 0,
         };
         let chat_result = match provider
             .chat_with_chunks(messages, &tools, &mut sink)
@@ -911,6 +938,9 @@ mod tests {
                 step: 3,
                 chunks: &mut chunks,
                 last_raw_line: String::new(),
+                content_chunk_count: 0,
+                thinking_chunk_count: 0,
+                raw_line_count: 0,
             };
             sink.on_chunk(ChatChunk {
                 kind: ChatChunkKind::Thinking,
@@ -949,6 +979,42 @@ mod tests {
             &chunks[1],
             RawChunk::ContentDelta { raw } if raw == " world"
         ));
+    }
+
+    #[test]
+    fn recall_stream_sink_counts_content_and_thinking_chunks() {
+        // Phase 1 RP-4: the per-step counters are the cross-check that
+        // `on_provider_ended` logs alongside completion_tokens. Verifies
+        // each `on_chunk` increments the right kind-specific counter and
+        // each `on_raw_line` increments raw_line_count.
+        let progress = CapturingSink::default();
+        let mut chunks: Vec<RawChunk> = Vec::new();
+        let mut sink = RecallStreamSink {
+            progress: &progress,
+            step: 1,
+            chunks: &mut chunks,
+            last_raw_line: String::new(),
+            content_chunk_count: 0,
+            thinking_chunk_count: 0,
+            raw_line_count: 0,
+        };
+        sink.on_chunk(ChatChunk {
+            kind: ChatChunkKind::Thinking,
+            text: "think a",
+        });
+        sink.on_chunk(ChatChunk {
+            kind: ChatChunkKind::Thinking,
+            text: "think b",
+        });
+        sink.on_chunk(ChatChunk {
+            kind: ChatChunkKind::Content,
+            text: "content x",
+        });
+        sink.on_raw_line("provider raw 1");
+
+        assert_eq!(sink.thinking_chunk_count, 2);
+        assert_eq!(sink.content_chunk_count, 1);
+        assert_eq!(sink.raw_line_count, 1);
     }
 
     #[test]
