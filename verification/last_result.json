@@ -1,57 +1,42 @@
 {
-  "eval_name": "system_prompt_claude_code_style_rewrite_2026-05-27",
-  "generated_at": "2026-05-27T20:00:00+08:00",
+  "eval_name": "phase1_bugs_and_diagnostics_2026-05-28",
+  "generated_at": "2026-05-28T20:00:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-0..RP-3 of plan 2026-05-27-system-prompt-claude-code-style-rewrite-plan.md",
-  "summary": "4 RPs static-complete. RP-0 工具架构重组: world_tools.rs (25KB) 拆成 agent_query_api/tools/{read,grep,glob}/{mod.rs,prompt.rs,handler.rs} 一目录一工具. shared types (ToolContext, ToolError, path_validation) 抽到 tools/mod.rs + tools/shared/. RP-1 system.md 改写为 Claude Code 11-section 框架 + numeric anchors + SUMMARIZE_TOOL_RESULTS hint + <world-snapshot> 占位标签. RP-2 7 工具描述放权措辞 (新 3: 自身 prompt.rs 的 SPEC; 旧 4: provider.rs legacy_*_spec()). RP-3 两份静态扫描脚本 + 用户主观验证模板. cargo check -p cozmio --lib + --bin cozmio: 0 errors. cargo test -p cozmio --lib --no-run: PASS. 22 tool tests migrate from world_tools.rs (read 7 + grep 7 + glob 4 + path_validation 4) — exceeds >=18 baseline. Test runtime blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND from cozmio_memory dep, same as prior RPs. Static scans: scan_tools_one_dir_per_tool.ps1 PASS, scan_system_prompt_claude_code_sections.ps1 PASS (12 H1 sections, 1846 chars, all 5 placeholders + <world-snapshot> + numeric anchor + SUMMARIZE hint), scan_recall_agent_forbidden.ps1 PASS (regression). M3 runtime pending: user restarts cozmio.exe + chat 3 轮 (我刚才在做什么 / 上周我看了什么 / 今天用了哪些 app) + fills verification/system_prompt_claude_code_style_user_check.md.",
+  "scope": "RP-1..RP-4 of plan 2026-05-28-phase1-bugs-and-diagnostics-plan.md",
+  "summary": "4 RPs static-complete on master. RP-1 §1 致命修: tools/glob/mod.rs 加 expand_tilde_to_data_dir 让 glob 行为与 read/grep 一致, 模型传 ~/.cozmio/world/days/*.md 不再 file_not_found. 新增 2 单测 (Unix form + Windows form), 旧 4 单测保留. RP-2 §4 设计错修: video_recorder.rs check_ffmpeg + start_mp4_recording 两处 spawn 加 #[cfg(windows)] CREATE_NO_WINDOW=0x08000000 抑制控制台闪窗 (用户每 5 分钟 segment 滚动 ~17 段/天 = ~34 闪 与体感一致). 现有 7 测试不变. RP-3 §2 OCR 链路诊断: writer.rs flush_pending 拆 5 个分桶 counter 后打 [ScreenMemoryWriter] flushed frames=X ocr_hits=Y ... 一行/次, 外部签名不变. ocr_runner.rs OCR 成功路径 silent let _ = send 改成显式日志: hits empty info, send fail warn. main.rs 加 log_screen_memory_startup_stats helper, 启动时打 [Startup] db_size=... wal_size=... frames=N ocr_text=M ocr_done=K. RP-4 §3 模型不说话诊断: reactor.rs RecallStreamSink 加 content_chunk_count/thinking_chunk_count/raw_line_count, on_provider_ended 一行 [RecallStreamSink] step=N finish=X completion_tokens=N content_chunks=N thinking_chunks=N raw_lines=N 让 Phase 2 能交叉对照上游 token 与实际 sink 收到的 delta. 新增 1 单测 recall_stream_sink_counts_content_and_thinking_chunks. cargo build -p cozmio --bin cozmio: 0 errors. cargo test -p cozmio --lib --no-run: PASS (test runtime 受预存 Windows STATUS_ENTRYPOINT_NOT_FOUND cozmio_memory dep 阻塞, 与此前 RP 一致, 不影响验收). M3 待用户实跑.",
   "rp_summary": {
-    "rp_0_tools_one_dir_per_tool": "PASS — 3 tool dirs created (read/grep/glob) each with mod.rs (pure tool_*) + prompt.rs (NAME/DESCRIPTION/SPEC) + handler.rs (Axum). world_tools.rs deleted. ToolContext/ToolError moved to tools/mod.rs. Path validation moved to tools/shared/path_validation.rs (canonicalize_under_roots / canonicalize_dir_under_roots / expand_tilde_to_data_dir / ensure_under_allowed_roots / longest_non_glob_prefix). provider.rs::recall_tool_specs() now references crate::agent_query_api::tools::{read,grep,glob}::prompt::SPEC for the new 3 + legacy_grep_screen_spec/legacy_read_screen_spec/legacy_grep_memory_spec/legacy_read_memory_spec helpers for the old 4 (Plan-C2 deletes those). server.rs router uses .merge(tools::router()) — tools::router() returns Router<AppState> so the outer with_state(state) applies once. Cargo.toml: once_cell=1 added (for SPEC: Lazy<Value>). 22 tests migrated and compile.",
-    "rp_1_system_md_rewrite": "PASS — 12 H1 sections (当前时间 / 你一直在这里 / 你的感官 / 你看不到的 / 用工具 / 工具结果 / 报告结果 / 引用 / 风格 / 行动谨慎 / 边界 / 你的长期记忆索引), all 5 placeholders preserved ({{NOW_RFC3339}}/{{NOW_UNIX_MS}}/{{NOW_TZ_OFFSET}}/{{INDEX_MD_CONTENT}}/{{MAX_STEPS}}), <world-snapshot> tag reserved (Plan-C3 will inject current.md), numeric anchors present (>=25 词 between tool calls, >=100 词 final answer), SUMMARIZE_TOOL_RESULTS hint present ('消失 / 自动清理旧的工具结果腾出空间 / 第一时间写进你的回答里'), no v1 召唤式 language. Existing tests (build_system_prompt_replaces_placeholder / _for_send_substitutes_all_placeholders / system_prompt_does_not_contain_imperative_time_instructions / _role_label / _replaces_index_md_content / _injects_full_index_no_truncation / _falls_back_when_index_missing) still pass via compilation (test runtime blocked by cozmio_memory dep DLL issue). 1846 chars (1500-3500 expected range). Existing literal asserts ('当前时间' / 'Unix 毫秒' / grep_screen / read_screen / [frame_id: / [segment_id:) all preserved.",
-    "rp_2_tool_descriptions_rewrite": "PASS — new 3 tools (read/grep/glob) descriptions live in tools/<name>/prompt.rs DESCRIPTION constant + SPEC json (Lazy<Value>). Legacy 4 descriptions moved to provider.rs legacy_*_spec() helpers, each with '（过渡态;新代码请用 ...）' transition hint. Test upper limit relaxed 80 → 100 chars, char-counted (not byte-counted) since Chinese descriptions with transition hints exceed 80 bytes. All 7 descriptions <=100 chars. tool_specs_descriptions_use_existential_voice + recall_tool_specs_returns_7_tools_in_transition + world_tools_specs_present_with_required_args + grep_screen_spec_takes_query_and_optional_time_window + read_screen_spec_accepts_frame_id_xor_segment_id all pass compile.",
-    "rp_3_static_scans_and_user_check_template": "PASS — verification/scan_tools_one_dir_per_tool.ps1 (RP-0 architecture: 3 tool dirs + provider rewired + server cleaned + zero world_tools refs) PASS. verification/scan_system_prompt_claude_code_sections.ps1 (RP-1 prompt: H1 count + placeholders + <world-snapshot> + numeric anchor + SUMMARIZE hint + blacklist) PASS. verification/system_prompt_claude_code_style_user_check.md template created (3 实验 + 整体感受 + 失败模式 sections). flywheel updated."
+    "rp_1_glob_tilde_expansion": "PASS — tools/glob/mod.rs:25 改 absolute_pattern 计算逻辑用 expand_tilde_to_data_dir(ctx, pattern) 替换 Path::new(pattern). 新 2 单测 glob_expands_tilde_unix_form_to_data_dir / glob_expands_tilde_windows_form_to_data_dir 加在 mod tests 内. import 加 expand_tilde_to_data_dir, Path import 移到 mod tests (因为新代码不再用). cargo build 0 errors. commit fdaf20da",
+    "rp_2_ffmpeg_no_window": "PASS — video_recorder.rs 顶部加 #[cfg(windows)] use std::os::windows::process::CommandExt; #[cfg(windows)] const CREATE_NO_WINDOW: u32 = 0x08000000; check_ffmpeg() 改 chained Command::new 为可变 Command + 条件 creation_flags. start_mp4_recording() 改 chained Command::new(ffmpeg).args(...).spawn() match 为 Command::new(ffmpeg) + .args(...).stdin/stdout/stderr().creation_flags(CREATE_NO_WINDOW) + match ffmpeg_cmd.spawn(). args 数组完全保留. 现有 7 video_recorder 测试不变. cargo build 0 errors. commit 8918b9a9",
+    "rp_3_ocr_chain_diagnostics": "PASS — 三文件: (1) writer.rs flush_pending 内部加 frames_n/ocr_hits_n/window_events_n/segments_n/url_visits_n 分桶, tx.commit()? 后 log::info 一行 [ScreenMemoryWriter] flushed ..., 返回 total = 5 桶之和; 6 现有单测 (insert_1000_frames_and_count 等) 行为不变. (2) ocr_runner.rs OCR 成功分支 (line ~1545) 改 silent let _ = send 为 log::warn (send err) + log::info (hits empty) + log::debug (hits sent). frame_id_for_log/hits_count 在 frame move 前 clone. (3) main.rs 加 log_screen_memory_startup_stats 顶级 fn (read-only open, unwrap_or(-1) 兜底, 不 panic), 在 ensure_schema + run_migrations 之后调. cargo build 0 errors. commit 068dd19a",
+    "rp_4_recall_stream_sink_counters": "PASS — reactor.rs RecallStreamSink 加 3 计数字段 + on_chunk match 对应 kind 累加 + on_raw_line raw_line_count += 1 + on_provider_ended log::info 一行带计数. 两处构造点 (run_react line ~389 + test line ~933) 补 3 字段 (默认 0). 新单测 recall_stream_sink_counts_content_and_thinking_chunks 加在 tests 模块. cargo build 0 errors. commit a2439726"
   },
   "static_scans": [
-    {"path": "verification/scan_tools_one_dir_per_tool.ps1", "status": "PASS"},
-    {"path": "verification/scan_system_prompt_claude_code_sections.ps1", "status": "PASS"},
-    {"path": "verification/scan_recall_agent_forbidden.ps1", "status": "PASS (regression)"},
-    {"path": "cargo check -p cozmio --lib", "status": "PASS (13 warnings, all pre-existing)"},
-    {"path": "cargo check -p cozmio --bin cozmio", "status": "PASS (263 warnings, all pre-existing)"},
-    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS"}
+    {"path": "cargo build -p cozmio --bin cozmio", "status": "PASS (RP-1..RP-4 全部 0 errors)"},
+    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS (test runtime 受预存 Windows STATUS_ENTRYPOINT_NOT_FOUND 阻塞)"}
   ],
   "files_touched": [
-    "cozmio/src-tauri/Cargo.toml (once_cell = 1)",
-    "cozmio/src-tauri/src/agent_query_api/mod.rs (pub mod tools instead of pub mod world_tools)",
-    "cozmio/src-tauri/src/agent_query_api/tools/mod.rs (new — ToolContext/ToolError/router/map_tool_error/WorldToolResponse)",
-    "cozmio/src-tauri/src/agent_query_api/tools/shared/mod.rs (new)",
-    "cozmio/src-tauri/src/agent_query_api/tools/shared/path_validation.rs (new — 5 helpers + 4 unit tests)",
-    "cozmio/src-tauri/src/agent_query_api/tools/read/mod.rs (new — tool_read + 7 tests)",
-    "cozmio/src-tauri/src/agent_query_api/tools/read/prompt.rs (new — NAME/DESCRIPTION/SPEC)",
-    "cozmio/src-tauri/src/agent_query_api/tools/read/handler.rs (new — Axum handler + ReadQuery)",
-    "cozmio/src-tauri/src/agent_query_api/tools/grep/mod.rs (new — tool_grep + GrepMode + GrepOptions + 7 tests)",
-    "cozmio/src-tauri/src/agent_query_api/tools/grep/prompt.rs (new)",
-    "cozmio/src-tauri/src/agent_query_api/tools/grep/handler.rs (new — GrepQuery)",
-    "cozmio/src-tauri/src/agent_query_api/tools/glob/mod.rs (new — tool_glob + 4 tests)",
-    "cozmio/src-tauri/src/agent_query_api/tools/glob/prompt.rs (new)",
-    "cozmio/src-tauri/src/agent_query_api/tools/glob/handler.rs (new — GlobQuery)",
-    "cozmio/src-tauri/src/agent_query_api/world_tools.rs (DELETED)",
-    "cozmio/src-tauri/src/agent_query_api/server.rs (drop world_*_handler defs + Query structs + map_tool_error helper; replace with .merge(tools::router()))",
-    "cozmio/src-tauri/src/recall_agent/prompts/system.md (rewritten — 12 H1 sections, Claude Code 11-section style, numeric anchors, SUMMARIZE_TOOL_RESULTS hint, <world-snapshot> placeholder)",
-    "cozmio/src-tauri/src/recall_agent/provider.rs (recall_tool_specs() restructured: legacy_*_spec() helpers + tools::*::prompt::SPEC references; tool_specs_descriptions_use_existential_voice test upper limit 80 → 100 chars char-counted)",
-    "verification/scan_tools_one_dir_per_tool.ps1 (new — RP-0)",
-    "verification/scan_system_prompt_claude_code_sections.ps1 (new — RP-1)",
-    "verification/system_prompt_claude_code_style_user_check.md (new — M3 user template)",
-    "verification/last_result.json",
-    "feature_list.json",
-    "claude-progress.txt"
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/mod.rs (RP-1)",
+    "cozmio/src-tauri/src/screen_memory/capture/video_recorder.rs (RP-2)",
+    "cozmio/src-tauri/src/screen_memory/storage/writer.rs (RP-3)",
+    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs (RP-3)",
+    "cozmio/src-tauri/src/main.rs (RP-3)",
+    "cozmio/src-tauri/src/recall_agent/reactor.rs (RP-4)",
+    "verification/last_result.json (RP-E flywheel)",
+    "feature_list.json (RP-E flywheel)",
+    "claude-progress.txt (RP-E flywheel)"
   ],
   "m3_runtime_pending": {
-    "instructions": "1) cargo build -p cozmio --bin cozmio --release (or --debug if iterating); 2) launch cozmio.exe; 3) open chat panel and ask three questions sequentially: '我刚才在做什么' / '上周我看了什么' / '今天用了哪些 app'; 4) check %LOCALAPPDATA%\\cozmio\\recall_agent\\traces\\<today>\\<latest>.jsonl for tool_call events; 5) fill verification/system_prompt_claude_code_style_user_check.md (3 实验 + 整体感受).",
-    "expected_observations": [
-      "tool_calls contain at least one of: read / grep / glob / grep_screen / read_screen / grep_memory / read_memory (transition state allows mix)",
-      "at least one answer cites [frame_id:...] or [segment_id:...]",
-      "model says '我不知道' or '屏幕上找不到' for the out-of-data question (上周)",
-      "at least one step has multiple parallel tool_calls when independent queries are needed (今天用了哪些 app)"
-    ]
+    "instructions": "1) 用户停掉旧 cozmio.exe (任务管理器或托盘); 2) cd cozmio; cargo build -p cozmio --bin cozmio (或 release); 3) 启动 cozmio.exe 让它跑 ~5 分钟以触发至少 1 次 segment 滚动; 4) 打开 chat panel 问 1 句 '我刚才在做什么' 让 RecallStreamSink 跑一轮; 5) 检查 cozmio.log 找以下证据.",
+    "expected_log_evidence": [
+      "[Startup] db_size=N wal_size=N frames=N ocr_text=N ocr_done=N (启动一次, db 状态基线)",
+      "[ScreenMemoryWriter] flushed frames=X ocr_hits=Y window_events=Z segments=W url_visits=0 (每秒一次, 当 OCR 工作时 ocr_hits 应 > 0)",
+      "[OcrRunner] hits empty for frame ... (高频 — 当某帧 OCR 返回 0 boxes 时) 或 [OcrRunner] AppendOcrHits send failed for frame ... (channel 满/关) 或 (debug log) AppendOcrHits sent for frame ...",
+      "[RecallStreamSign] step=N finish=stop|tool_calls|... completion_tokens=N content_chunks=N thinking_chunks=N raw_lines=N (每 step 一行, chat 至少跑过一轮)",
+      "Windows 端: 5 分钟 segment 滚动期间不再有 ffmpeg 控制台闪窗 (主观验证, 非 log)",
+      "chat 中模型如果传 ~/.cozmio/world/... 模式 glob, 不再 file_not_found (trace 里 glob tool result ok=true)"
+    ],
+    "phase2_decision_table_§2_ocr": "见 plan 文末决策表; ocr_text=N(N 与累计帧数比例 ~30%) AND 持续 ocr_hits>0 AND 几乎无 hits empty → WAL bloat (修 reader); OR ocr_text=N(N 远小于 frames) AND 持续 ocr_hits=0 AND 大量 hits empty → 修 daemon/GPU/OCR 模型; OR 偶发 ocr_hits>0 AND 大量 send failed → channel 丢消息 (改 unbounded); OR ocr_hits>0 但下次启动 ocr_text 没涨 → transaction rollback (检查 ocr_text 表约束)",
+    "phase2_decision_table_§3_model_silence": "completion_tokens=0 AND content_chunks=0 thinking_chunks=0 raw_lines>0 → gemini tool_call 后停 (修 prompt Phase 3); OR completion_tokens=0 AND content_chunks>0 → sink 收到 delta 但 trace 没记 (修 trace writer); OR completion_tokens>0 AND content_chunks=0 → provider 报有 token 但 sink 没收到 (修 provider stream parser)"
   },
-  "next_session_handoff": "RP-0..RP-3 complete static. M3 user runtime pending. Architecture is ready for fast iteration: adding a new tool = mkdir tools/<name>/ + drop in mod.rs + prompt.rs + handler.rs + register in tools/mod.rs router() + add to provider::recall_tool_specs(). Plan-C2 (delete legacy 4 tools + Microcompact 真清理) becomes 'rm 4 legacy_*_spec() functions in provider.rs + rm 4 routes in server.rs + add COMPACTABLE_TOOLS constant in reactor/session'. Plan-C3 (<world-snapshot> 真注入 current.md content) requires world projector M3 verified by user first."
+  "next_session_handoff": "Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户重启 cozmio.exe + chat 一次后, 日志里出现上面 expected_log_evidence 的至少 4 条 (启动 + flush + ocr_runner + RecallStreamSink). 用户实跑后把数据贴给主 agent → 进入 Phase 2 按决策表精确定位, 不再猜. §1 §4 不需要 Phase 2, 用户可立即主观验证 (glob 调用成功 + ffmpeg 不闪)."
 }

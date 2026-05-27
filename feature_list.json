@@ -1,5 +1,5 @@
 {
-  "current_task_id": "SYSTEM-PROMPT-CLAUDE-CODE-STYLE-REWRITE-2026-05-27",
+  "current_task_id": "PHASE1-BUGS-AND-DIAGNOSTICS-2026-05-28",
   "completed_task": {
     "id": "RP8-RECALL-EVAL-DATASET",
     "title": "Recall Eval Dataset And 98% Gate",
@@ -14,6 +14,19 @@
     "notes": "Eval runner blocks pass_98_gate when runtime_labeled_case_count < 50. pass_fixture_gate means quality thresholds are met on synthetic fixtures."
   },
   "features": [
+    {
+      "id": "PHASE1-BUGS-AND-DIAGNOSTICS-2026-05-28",
+      "title": "Phase 1 — 4 直接修(§1 glob tilde + §4 ffmpeg 闪窗) + 2 反馈缺口诊断 log(§2 OCR 链路 + §3 模型不说话)",
+      "type": "fix + diagnostics + reliable_feedback_loop",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo build -p cozmio --bin cozmio; cargo test -p cozmio --lib --no-run",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-28",
+        "summary": "4 RPs static-complete on master (commits fdaf20da/8918b9a9/068dd19a/a2439726). RP-1 §1 致命修: tools/glob/mod.rs absolute_pattern 计算逻辑改用 expand_tilde_to_data_dir(ctx, pattern) 让 glob 行为与 read/grep 一致. 模型按 system prompt 'tilde 约定' 传 ~/.cozmio/world/days/*.md 不再炸 file_not_found. 新 2 单测 (Unix + Windows form) 加, 旧 4 单测保留. RP-2 §4 设计错修: video_recorder.rs check_ffmpeg + start_mp4_recording 两处 spawn 加 #[cfg(windows)] CREATE_NO_WINDOW=0x08000000 抑制控制台闪窗. 5 分钟 segment 滚动 ~17 段/天 = ~34 闪与用户体感对齐. 现有 7 测试不变. RP-3 §2 OCR 链路诊断 (反馈不足→只造反馈不修产品): writer.rs flush_pending 拆 5 个分桶 counter (frames/ocr_hits/window_events/segments/url_visits) 后 log::info 一行 [ScreenMemoryWriter] flushed ..., 外部签名不变 (返回 total). ocr_runner.rs OCR 成功路径 silent let _ = send 改成显式 log::warn (send err) + log::info (hits empty per-frame, Phase 2 改回 debug) + log::debug (hits sent). main.rs 加 log_screen_memory_startup_stats 顶级 fn (read-only open + unwrap_or(-1) 兜底, 不 panic), 启动 ensure_schema + run_migrations 之后调, 输出 [Startup] db_size=... wal_size=... frames=N ocr_text=M ocr_done=K. RP-4 §3 模型不说话诊断: reactor.rs RecallStreamSink 加 content_chunk_count/thinking_chunk_count/raw_line_count 计数字段, on_chunk match kind 累加, on_raw_line raw_line_count += 1, on_provider_ended log::info 一行 [RecallStreamSink] step=N finish=X completion_tokens=N content_chunks=N thinking_chunks=N raw_lines=N. Phase 2 能通过此 log 直接判断 §3 是 prompt 问题/sink 收 delta 但 trace 漏/provider 流解析问题. 两处构造点 (run_react + test) 补 3 字段. 新单测 recall_stream_sink_counts_content_and_thinking_chunks. cargo build -p cozmio --bin cozmio + cargo test --lib --no-run 全 0 errors. M3 runtime pending: 用户重启 cozmio.exe + 跑 ~5 min + chat 1 句, 看 cozmio.log 4 类证据."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
+    },
     {
       "id": "SYSTEM-PROMPT-CLAUDE-CODE-STYLE-REWRITE-2026-05-27",
       "title": "Recall agent system.md 改写为 Claude Code 11-section 框架 + 工具一目录一工具架构重组（read/grep/glob）",
