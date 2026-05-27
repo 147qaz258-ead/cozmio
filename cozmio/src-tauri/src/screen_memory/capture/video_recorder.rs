@@ -5,6 +5,18 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// Windows `CREATE_NO_WINDOW` flag — suppresses the console window that
+/// `Command::spawn` otherwise pops for child processes that don't have
+/// their own UI. ffmpeg flashes a console for ~100ms on start and on
+/// graceful exit, which fires at every 5-minute segment rotation
+/// (≈17 segments/day = 34 flashes). Setting this flag silences both
+/// without affecting recording behavior.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 use chrono::Local;
 
 use crate::screen_memory::types::FrameFact;
@@ -145,12 +157,13 @@ impl VideoRecorder {
 
     /// Check if ffmpeg is available on the system.
     pub fn check_ffmpeg() -> bool {
-        Command::new("ffmpeg")
-            .arg("-version")
+        let mut cmd = Command::new("ffmpeg");
+        cmd.arg("-version")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok()
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.status().is_ok()
     }
 
     /// Start recording. Returns the mode that was selected.
@@ -200,7 +213,8 @@ impl VideoRecorder {
             let _ = fs::create_dir_all(parent);
         }
 
-        match Command::new("ffmpeg")
+        let mut ffmpeg_cmd = Command::new("ffmpeg");
+        ffmpeg_cmd
             .args([
                 "-y",
                 "-f",
@@ -235,9 +249,10 @@ impl VideoRecorder {
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        ffmpeg_cmd.creation_flags(CREATE_NO_WINDOW);
+        match ffmpeg_cmd.spawn() {
             Ok(child) => {
                 self.ffmpeg_child = Some(child);
                 self.current_mp4_path = Some(tmp_path);
