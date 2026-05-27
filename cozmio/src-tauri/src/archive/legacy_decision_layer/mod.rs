@@ -9,6 +9,7 @@
 //! here do not need their own cfg guard.
 
 pub mod autonomy;
+pub mod dashboard_commands;
 pub mod decision_queue;
 pub mod recovery;
 pub mod self_iteration;
