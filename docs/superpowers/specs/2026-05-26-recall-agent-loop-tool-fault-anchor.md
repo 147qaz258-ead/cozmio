@@ -2,7 +2,7 @@
 
 Date: 2026-05-26
 Type: Architectural anchor (long-term)
-Status: Drafted, awaiting user accept
+Status: Active
 Anchors:
 - `docs/superpowers/specs/2026-05-25-bronze-silver-gold-anchor.md`（数据层）
 - `docs/superpowers/specs/2026-05-26-mainline-wiring-anchor.md`（接线契约）

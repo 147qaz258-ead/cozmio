@@ -109,6 +109,15 @@ Cozmio 是面向真实任务现场的连续状态层 / Agent OS。它知道用�
 
 任何一层没过 = 没接进主线。review 必须打回。
 
+### Recall Agent 循环 / 工具 / 故障锚点
+
+详见 `docs/superpowers/specs/2026-05-26-recall-agent-loop-tool-fault-anchor.md`。
+
+- ChatResponseStatus 四态（Complete / ToolCallsRequested / LengthLimitReached / EmptyCompletion）必须显式 match，禁止 fall-through
+- 五层异常透传：L1 HTTP EOF → L2 Provider → L3 Reactor → L4 Tauri → L5 Chat.js，每层禁止吞异常
+- 工具 ≤ 7，grep + read 双工具模型，工具不替模型做语义判断
+- reactor 不能替模型说话（禁止注入 retry / 伪造 final answer / 合成占位文本）
+
 ## 当前优先级
 
 **激活推理记忆层**（recall_agent + memory_curator + model_call_coordinator）。
