@@ -3,9 +3,11 @@
 //! produces `<glob ... matches="0" />` so the model can detect "no
 //! files" without parsing.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use super::shared::path_validation::{ensure_under_allowed_roots, longest_non_glob_prefix};
+use super::shared::path_validation::{
+    ensure_under_allowed_roots, expand_tilde_to_data_dir, longest_non_glob_prefix,
+};
 use super::{ToolContext, ToolError};
 
 pub mod handler;
@@ -19,11 +21,17 @@ pub fn tool_glob(ctx: &ToolContext, pattern: &str) -> Result<String, ToolError> 
         ));
     }
 
-    let pattern_path = Path::new(pattern);
-    let absolute_pattern: PathBuf = if pattern_path.is_absolute() {
-        pattern_path.to_path_buf()
+    // Expand "~/.cozmio/..." or "~\.cozmio\..." to <data_dir>/... so the
+    // glob behavior is consistent with read / grep (which both canonicalize
+    // via expand_tilde_to_data_dir → canonicalize_under_roots). Without
+    // this, the model paste-following the system prompt's tilde convention
+    // causes every glob call to fail with "file_not_found: glob prefix
+    // <data_dir>\~\.cozmio\world".
+    let expanded = expand_tilde_to_data_dir(ctx, pattern);
+    let absolute_pattern: PathBuf = if expanded.is_absolute() {
+        expanded
     } else {
-        ctx.data_dir.join(pattern)
+        ctx.data_dir.join(expanded)
     };
 
     let prefix = longest_non_glob_prefix(&absolute_pattern);
@@ -83,6 +91,7 @@ pub fn tool_glob(ctx: &ToolContext, pattern: &str) -> Result<String, ToolError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn make_ctx() -> (tempfile::TempDir, ToolContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -138,5 +147,32 @@ mod tests {
             tool_glob(&ctx, "").unwrap_err().error_kind,
             "invalid_argument"
         );
+    }
+
+    #[test]
+    fn glob_expands_tilde_unix_form_to_data_dir() {
+        let (_tmp, ctx) = make_ctx();
+        let target = ctx
+            .data_dir
+            .join("world")
+            .join("days")
+            .join("2026-05-28.md");
+        write(&target, "stub");
+        let out = tool_glob(&ctx, "~/.cozmio/world/days/*.md").unwrap();
+        assert!(out.contains("matches=\"1\""), "got: {}", out);
+        assert!(out.contains("2026-05-28.md"), "got: {}", out);
+    }
+
+    #[test]
+    fn glob_expands_tilde_windows_form_to_data_dir() {
+        let (_tmp, ctx) = make_ctx();
+        let target = ctx
+            .data_dir
+            .join("world")
+            .join("days")
+            .join("2026-05-28.md");
+        write(&target, "stub");
+        let out = tool_glob(&ctx, "~\\.cozmio\\world\\days\\*.md").unwrap();
+        assert!(out.contains("matches=\"1\""), "got: {}", out);
     }
 }
