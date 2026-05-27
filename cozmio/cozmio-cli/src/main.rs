@@ -13,6 +13,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::process::Command;
 
+mod eval_v2;
+
 #[derive(Parser)]
 #[command(name = "cozmio-cli")]
 #[command(about = "CLI interface for cozmio")]
@@ -37,6 +39,9 @@ enum Cli {
     Run(RunCommands),
     /// Check cozmio runtime status
     Status,
+    /// Eval v2: Bronze→Gold roundtrip evaluation
+    #[command(subcommand)]
+    EvalV2(eval_v2::EvalV2Commands),
 }
 
 #[derive(Subcommand)]
@@ -123,6 +128,7 @@ fn main() -> Result<()> {
             RunCommands::Daemon => cmd_run_daemon()?,
         },
         Cli::Status => cmd_status()?,
+        Cli::EvalV2(cmd) => eval_v2::run(cmd)?,
     }
 
     Ok(())

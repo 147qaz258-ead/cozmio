@@ -471,15 +471,41 @@ fn file_modified_rfc3339(p: &Path) -> String {
 // ---------- write_md (§6.4) ----------
 
 /// Atomic write of an md file with evidence_ref enforcement and op gating.
+///
+/// Backward-compatible wrapper around [`write_md_with_metadata`] using
+/// `WriteMetadata::default()` (no run_id, no links).
 pub fn write_md(
     paths: &CuratorPaths,
     rel_path: &str,
     content: &str,
     op: WriteOp,
 ) -> Result<(), StorageError> {
+    write_md_with_metadata(paths, rel_path, content, op, &WriteMetadata::default())
+}
+
+/// Atomic write of an md file with frontmatter metadata (A-Mem support).
+///
+/// On **Create**: generates a new frontmatter (ULID id, timestamps, links,
+/// evolution_history=[created]) and prepends it to `content`.
+///
+/// On **Update**: reads existing frontmatter, preserves id/created, updates
+/// `updated` timestamp, appends `body_updated` to evolution_history, merges
+/// new links (deduped). If the existing file has no frontmatter, one is
+/// created retroactively.
+///
+/// `content` is the **body** only (no frontmatter). The frontmatter is
+/// generated/merged by this function.
+pub fn write_md_with_metadata(
+    paths: &CuratorPaths,
+    rel_path: &str,
+    content: &str,
+    op: WriteOp,
+    metadata: &WriteMetadata,
+) -> Result<(), StorageError> {
     let (_top, full) = validate_and_resolve(&paths.memory_root, rel_path)?;
 
     validate_content_has_evidence(content)?;
+    validate_link_types(&metadata.links)?;
 
     match op {
         WriteOp::Create => {
@@ -488,6 +514,12 @@ pub fn write_md(
                     rel_path: rel_path.to_string(),
                 });
             }
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).map_err(io_err)?;
+            }
+            let fm = new_frontmatter(&metadata.by_run_id, metadata.links.clone());
+            let full_content = build_md_with_frontmatter(&fm, content);
+            atomic_write(&full, full_content.as_bytes())?;
         }
         WriteOp::Update => {
             if !full.exists() {
@@ -495,14 +527,59 @@ pub fn write_md(
                     rel_path: rel_path.to_string(),
                 });
             }
+            let existing = std::fs::read_to_string(&full).map_err(io_err)?;
+            let (mut fm, _body_start) = parse_frontmatter(&existing).unwrap_or_else(|| {
+                // No frontmatter — create retroactively.
+                let hash = sha256::digest(existing.as_bytes());
+                let id = format!("AUTO{}", &hash[..20].to_uppercase());
+                let mtime = full
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| {
+                        chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
+                            .map(|dt| dt.to_rfc3339())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                (
+                    MdFrontmatter {
+                        id,
+                        created: mtime.clone(),
+                        updated: mtime,
+                        links: vec![],
+                        evolution_history: vec![],
+                    },
+                    0,
+                )
+            });
+
+            let now = chrono::Utc::now().to_rfc3339();
+            fm.updated = now.clone();
+            fm.evolution_history.push(EvolutionEntry {
+                timestamp: now,
+                by: metadata.by_run_id.clone(),
+                action: "body_updated".to_string(),
+                from: None,
+                to: None,
+            });
+
+            // Merge new links (dedup by to_id + link_type).
+            for link in &metadata.links {
+                let exists = fm
+                    .links
+                    .iter()
+                    .any(|l| l.to_id == link.to_id && l.link_type == link.link_type);
+                if !exists {
+                    fm.links.push(link.clone());
+                }
+            }
+
+            let full_content = build_md_with_frontmatter(&fm, content);
+            atomic_write(&full, full_content.as_bytes())?;
         }
     }
-
-    if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent).map_err(io_err)?;
-    }
-
-    atomic_write(&full, content.as_bytes())?;
     Ok(())
 }
 
@@ -538,6 +615,215 @@ fn atomic_write(full: &Path, bytes: &[u8]) -> Result<(), StorageError> {
             io_err(e)
         })?;
     }
+    Ok(())
+}
+
+// ---------- Frontmatter helpers (RP-3 A-Mem) ----------
+
+use crate::memory_curator::schema::{
+    EvolutionEntry, MdFrontmatter, MdLink, NeighborAction, NeighborMetadataUpdate, WriteMetadata,
+};
+
+/// Separator between YAML frontmatter and markdown body.
+const FRONTMATTER_DELIM: &str = "---";
+
+/// Parse YAML frontmatter from the top of an md file's content.
+///
+/// Returns `Some((frontmatter, body_start_offset))` if a valid `---`-delimited
+/// block is found and parses successfully. Returns `None` if:
+/// - content doesn't start with `---`
+/// - frontmatter YAML is malformed
+/// - no closing `---` found
+///
+/// The body starts after the closing `---` line (including its trailing newline).
+pub fn parse_frontmatter(content: &str) -> Option<(MdFrontmatter, usize)> {
+    let trimmed = content.trim_start();
+    if !trimmed.starts_with(FRONTMATTER_DELIM) {
+        return None;
+    }
+    // Find the closing `---` after the opening one.
+    let after_open = &trimmed[FRONTMATTER_DELIM.len()..];
+    let close_pos = after_open.find(FRONTMATTER_DELIM)?;
+    let yaml_str = &after_open[..close_pos];
+    let fm: MdFrontmatter = serde_yaml::from_str(yaml_str).ok()?;
+    // Body starts after closing `---` + newline.
+    let body_offset = FRONTMATTER_DELIM.len() + close_pos + FRONTMATTER_DELIM.len();
+    // Skip trailing newline after closing delimiter.
+    let trimmed_offset = content.len() - trimmed.len(); // leading whitespace offset
+    let abs_offset = trimmed_offset + body_offset;
+    let body_start = if content.as_bytes().get(abs_offset) == Some(&b'\n') {
+        abs_offset + 1
+    } else if content.as_bytes().get(abs_offset) == Some(&b'\r') {
+        abs_offset + 1 + if content.as_bytes().get(abs_offset + 1) == Some(&b'\n') { 1 } else { 0 }
+    } else {
+        abs_offset
+    };
+    Some((fm, body_start))
+}
+
+/// Serialize an `MdFrontmatter` to a YAML string (without the `---` delimiters).
+pub fn serialize_frontmatter_yaml(fm: &MdFrontmatter) -> String {
+    serde_yaml::to_string(fm).unwrap_or_default()
+}
+
+/// Build a complete md content string with frontmatter + body.
+pub fn build_md_with_frontmatter(fm: &MdFrontmatter, body: &str) -> String {
+    let yaml = serialize_frontmatter_yaml(fm);
+    format!("{}\n{}\n{}\n{}", FRONTMATTER_DELIM, yaml.trim_end(), FRONTMATTER_DELIM, body)
+}
+
+/// Create a new `MdFrontmatter` with default values for a fresh md.
+pub fn new_frontmatter(by_run_id: &str, links: Vec<MdLink>) -> MdFrontmatter {
+    let now = chrono::Utc::now().to_rfc3339();
+    MdFrontmatter {
+        id: ulid::Ulid::new().to_string(),
+        created: now.clone(),
+        updated: now,
+        links,
+        evolution_history: vec![EvolutionEntry {
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            by: by_run_id.to_string(),
+            action: "created".to_string(),
+            from: None,
+            to: None,
+        }],
+    }
+}
+
+/// Validate that all link types in the list are one of the 4 allowed values.
+pub fn validate_link_types(links: &[MdLink]) -> Result<(), StorageError> {
+    use crate::memory_curator::schema::VALID_LINK_TYPES;
+    for link in links {
+        if !VALID_LINK_TYPES.contains(&link.link_type.as_str()) {
+            return Err(StorageError::Io {
+                reason: format!(
+                    "invalid link_type '{}', must be one of: {}",
+                    link.link_type,
+                    VALID_LINK_TYPES.join(", ")
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Update only the frontmatter of an existing md file. Body bytes are preserved unchanged.
+///
+/// All updates append a new `evolution_history` entry. Returns `Err` if:
+/// - target file doesn't exist
+/// - file has no parseable frontmatter
+/// - IO failure
+pub fn update_neighbor_metadata(
+    paths: &CuratorPaths,
+    update: &NeighborMetadataUpdate,
+) -> Result<(), StorageError> {
+    let (_top, full) = validate_and_resolve(&paths.memory_root, &update.target_path)?;
+
+    if !full.exists() {
+        return Err(StorageError::FileNotFound {
+            rel_path: update.target_path.clone(),
+        });
+    }
+
+    let existing = std::fs::read_to_string(&full).map_err(io_err)?;
+
+    let (mut fm, body_start) = match parse_frontmatter(&existing) {
+        Some((fm, offset)) => (fm, offset),
+        None => {
+            // File has no frontmatter — create one with best-effort id.
+            let hash = sha256::digest(existing.as_bytes());
+            let id = format!("AUTO{}", &hash[..20].to_uppercase());
+            let mtime = full
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| {
+                    t.duration_since(std::time::UNIX_EPOCH).ok()
+                })
+                .map(|d| {
+                    chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+            (
+                MdFrontmatter {
+                    id,
+                    created: mtime.clone(),
+                    updated: mtime,
+                    links: vec![],
+                    evolution_history: vec![],
+                },
+                0, // no frontmatter, body starts at 0
+            )
+        }
+    };
+
+    let body = &existing[body_start..];
+    let now = chrono::Utc::now().to_rfc3339();
+
+    // Apply the neighbor action.
+    match &update.action {
+        NeighborAction::AddLink {
+            to_id,
+            link_type,
+            note,
+        } => {
+            // Validate link type.
+            use crate::memory_curator::schema::VALID_LINK_TYPES;
+            if !VALID_LINK_TYPES.contains(&link_type.as_str()) {
+                return Err(StorageError::Io {
+                    reason: format!("invalid link_type '{}'", link_type),
+                });
+            }
+            // Dedup: don't add if same to_id + link_type already exists.
+            let exists = fm.links.iter().any(|l| l.to_id == *to_id && l.link_type == *link_type);
+            if !exists {
+                fm.links.push(MdLink {
+                    to_id: to_id.clone(),
+                    link_type: link_type.clone(),
+                    note: note.clone(),
+                });
+                fm.evolution_history.push(EvolutionEntry {
+                    timestamp: now.clone(),
+                    by: update.by_run_id.clone(),
+                    action: "link_added".to_string(),
+                    from: None,
+                    to: Some(format!("{}:{}", link_type, to_id)),
+                });
+            }
+        }
+        NeighborAction::UpdateTags {
+            from_tags,
+            to_tags,
+        } => {
+            fm.evolution_history.push(EvolutionEntry {
+                timestamp: now.clone(),
+                by: update.by_run_id.clone(),
+                action: "tags_updated".to_string(),
+                from: Some(serde_json::to_string(from_tags).unwrap_or_default()),
+                to: Some(serde_json::to_string(to_tags).unwrap_or_default()),
+            });
+        }
+        NeighborAction::UpdateContext {
+            from_context,
+            to_context,
+        } => {
+            fm.evolution_history.push(EvolutionEntry {
+                timestamp: now.clone(),
+                by: update.by_run_id.clone(),
+                action: "context_updated".to_string(),
+                from: Some(from_context.clone()),
+                to: Some(to_context.clone()),
+            });
+        }
+    }
+
+    fm.updated = now;
+
+    // Rebuild: frontmatter + original body (byte-level unchanged).
+    let new_content = build_md_with_frontmatter(&fm, body);
+    atomic_write(&full, new_content.as_bytes())?;
     Ok(())
 }
 
@@ -1482,5 +1768,312 @@ mod tests {
     fn extract_superseded_by_returns_none_when_absent() {
         let content = "just a normal file\nwith no marker\n";
         assert_eq!(extract_superseded_by(content), None);
+    }
+
+    // ---- A-Mem Frontmatter tests (RP-3) ----
+
+    // 41
+    #[test]
+    fn parse_frontmatter_extracts_id_created_links() {
+        let content = r#"---
+id: 01HX7Z3K9P6V8N2Q4R5T6Y7U8W
+created: "2026-05-27T14:23:00+08:00"
+updated: "2026-05-27T14:23:00+08:00"
+links:
+  - to_id: 01HX7Z3K9P6V8N2Q4R5T6Y7U8X
+    type: derived_from
+    note: test link
+evolution_history:
+  - timestamp: "2026-05-27T14:23:00+08:00"
+    by: test-run
+    action: created
+---
+
+# Body here
+
+Some content."#;
+        let (fm, body_start) = parse_frontmatter(content).expect("must parse");
+        assert_eq!(fm.id, "01HX7Z3K9P6V8N2Q4R5T6Y7U8W");
+        assert_eq!(fm.created, "2026-05-27T14:23:00+08:00");
+        assert_eq!(fm.links.len(), 1);
+        assert_eq!(fm.links[0].to_id, "01HX7Z3K9P6V8N2Q4R5T6Y7U8X");
+        assert_eq!(fm.links[0].link_type, "derived_from");
+        assert_eq!(fm.evolution_history.len(), 1);
+        assert_eq!(fm.evolution_history[0].action, "created");
+        // Body starts after the closing ---
+        let body = &content[body_start..];
+        assert!(body.starts_with("# Body here"), "body must start after frontmatter");
+    }
+
+    // 42
+    #[test]
+    fn parse_frontmatter_handles_missing_optional_fields() {
+        let content = r#"---
+id: 01HX7Z3K9P6V8N2Q4R5T6Y7U8W
+created: "2026-05-27T14:23:00+08:00"
+updated: "2026-05-27T14:23:00+08:00"
+---
+
+Body"#;
+        let (fm, _) = parse_frontmatter(content).expect("must parse");
+        assert!(fm.links.is_empty(), "links should default to empty");
+        assert!(
+            fm.evolution_history.is_empty(),
+            "evolution_history should default to empty"
+        );
+    }
+
+    // 43
+    #[test]
+    fn parse_frontmatter_rejects_malformed_yaml() {
+        let content = r#"---
+id: [not valid yaml
+---
+Body"#;
+        assert!(
+            parse_frontmatter(content).is_none(),
+            "malformed YAML must return None"
+        );
+    }
+
+    // 44
+    #[test]
+    fn parse_frontmatter_returns_none_when_no_delimiter() {
+        let content = "# Just a title\n\nNo frontmatter here.";
+        assert!(
+            parse_frontmatter(content).is_none(),
+            "no --- delimiter must return None"
+        );
+    }
+
+    // 45
+    #[test]
+    fn serialize_frontmatter_round_trip() {
+        let fm = MdFrontmatter {
+            id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8W".to_string(),
+            created: "2026-05-27T14:23:00+08:00".to_string(),
+            updated: "2026-05-27T14:23:00+08:00".to_string(),
+            links: vec![MdLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8X".to_string(),
+                link_type: "derived_from".to_string(),
+                note: "test".to_string(),
+            }],
+            evolution_history: vec![EvolutionEntry {
+                timestamp: "2026-05-27T14:23:00+08:00".to_string(),
+                by: "test-run".to_string(),
+                action: "created".to_string(),
+                from: None,
+                to: None,
+            }],
+        };
+        let yaml = serialize_frontmatter_yaml(&fm);
+        let parsed: MdFrontmatter = serde_yaml::from_str(&yaml).expect("must parse back");
+        assert_eq!(parsed.id, fm.id);
+        assert_eq!(parsed.links.len(), 1);
+        assert_eq!(parsed.evolution_history.len(), 1);
+    }
+
+    // 46
+    #[test]
+    fn build_md_with_frontmatter_produces_valid_md() {
+        let fm = new_frontmatter("test-run", vec![]);
+        let body = "# Title\n\nBody content [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        let md = build_md_with_frontmatter(&fm, body);
+        assert!(md.starts_with("---\n"), "must start with frontmatter delimiter");
+        assert!(md.contains("\n---\n"), "must have closing delimiter");
+        assert!(md.contains("# Title"), "must contain body");
+        assert!(md.contains("id:"), "must contain frontmatter field");
+    }
+
+    // 47
+    #[test]
+    fn write_md_create_generates_frontmatter_with_id() {
+        let (_t, paths) = setup();
+        let body = "# Test\n\nContent [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        write_md(&paths, "decisions/test-fm.md", body, WriteOp::Create).unwrap();
+
+        let full_content = std::fs::read_to_string(paths.memory_root.join("decisions/test-fm.md")).unwrap();
+        let (fm, body_start) = parse_frontmatter(&full_content).expect("must have frontmatter");
+        assert!(!fm.id.is_empty(), "id must be generated");
+        assert!(!fm.created.is_empty(), "created must be set");
+        assert_eq!(fm.evolution_history.len(), 1);
+        assert_eq!(fm.evolution_history[0].action, "created");
+
+        // Body must be preserved exactly.
+        let actual_body = &full_content[body_start..];
+        assert_eq!(actual_body, body);
+    }
+
+    // 48
+    #[test]
+    fn write_md_update_preserves_id_and_created() {
+        let (_t, paths) = setup();
+        let body1 = "# V1\n\nContent [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        write_md(&paths, "decisions/upd.md", body1, WriteOp::Create).unwrap();
+
+        let content1 = std::fs::read_to_string(paths.memory_root.join("decisions/upd.md")).unwrap();
+        let (fm1, _) = parse_frontmatter(&content1).unwrap();
+        let orig_id = fm1.id.clone();
+        let orig_created = fm1.created.clone();
+
+        // Update the file.
+        let body2 = "# V2\n\nUpdated [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8X]\n";
+        write_md(&paths, "decisions/upd.md", body2, WriteOp::Update).unwrap();
+
+        let content2 = std::fs::read_to_string(paths.memory_root.join("decisions/upd.md")).unwrap();
+        let (fm2, _) = parse_frontmatter(&content2).unwrap();
+        assert_eq!(fm2.id, orig_id, "id must be preserved");
+        assert_eq!(fm2.created, orig_created, "created must be preserved");
+        assert!(fm2.updated != orig_created, "updated must change");
+        assert_eq!(fm2.evolution_history.len(), 2, "must have created + body_updated");
+        assert_eq!(fm2.evolution_history[1].action, "body_updated");
+    }
+
+    // 49
+    #[test]
+    fn update_neighbor_metadata_add_link() {
+        let (_t, paths) = setup();
+        // Create two files.
+        let body1 = "# File A\n\nContent [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        write_md(&paths, "decisions/a.md", body1, WriteOp::Create).unwrap();
+        let body2 = "# File B\n\nContent [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8X]\n";
+        write_md(&paths, "decisions/b.md", body2, WriteOp::Create).unwrap();
+
+        // Get B's id.
+        let b_content = std::fs::read_to_string(paths.memory_root.join("decisions/b.md")).unwrap();
+        let (b_fm, _) = parse_frontmatter(&b_content).unwrap();
+
+        // Add a link from A to B.
+        let update = NeighborMetadataUpdate {
+            target_path: "decisions/a.md".to_string(),
+            by_run_id: "test-run".to_string(),
+            action: NeighborAction::AddLink {
+                to_id: b_fm.id.clone(),
+                link_type: "strengthens".to_string(),
+                note: "A strengthens B".to_string(),
+            },
+        };
+        update_neighbor_metadata(&paths, &update).unwrap();
+
+        // Verify A now has a link to B.
+        let a_content = std::fs::read_to_string(paths.memory_root.join("decisions/a.md")).unwrap();
+        let (a_fm, _) = parse_frontmatter(&a_content).unwrap();
+        assert_eq!(a_fm.links.len(), 1);
+        assert_eq!(a_fm.links[0].to_id, b_fm.id);
+        assert_eq!(a_fm.links[0].link_type, "strengthens");
+        assert_eq!(a_fm.evolution_history.len(), 2); // created + link_added
+        assert_eq!(a_fm.evolution_history[1].action, "link_added");
+    }
+
+    // 50
+    #[test]
+    fn update_neighbor_metadata_body_byte_unchanged() {
+        let (_t, paths) = setup();
+        let body = "# Original\n\nExact content [frame_id:01HX7Z3K9P6V8N2Q4R5T6Y7U8W]\n";
+        write_md(&paths, "decisions/orig.md", body, WriteOp::Create).unwrap();
+
+        let before = std::fs::read_to_string(paths.memory_root.join("decisions/orig.md")).unwrap();
+        let (_, body_start_before) = parse_frontmatter(&before).unwrap();
+        let body_before = &before[body_start_before..];
+
+        // Add a link.
+        let update = NeighborMetadataUpdate {
+            target_path: "decisions/orig.md".to_string(),
+            by_run_id: "test-run".to_string(),
+            action: NeighborAction::AddLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8X".to_string(),
+                link_type: "refines".to_string(),
+                note: "refines".to_string(),
+            },
+        };
+        update_neighbor_metadata(&paths, &update).unwrap();
+
+        let after = std::fs::read_to_string(paths.memory_root.join("decisions/orig.md")).unwrap();
+        let (_, body_start_after) = parse_frontmatter(&after).unwrap();
+        let body_after = &after[body_start_after..];
+
+        assert_eq!(body_before, body_after, "body bytes must be unchanged");
+    }
+
+    // 51
+    #[test]
+    fn update_neighbor_metadata_fails_when_target_missing() {
+        let (_t, paths) = setup();
+        let update = NeighborMetadataUpdate {
+            target_path: "decisions/missing.md".to_string(),
+            by_run_id: "test-run".to_string(),
+            action: NeighborAction::AddLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8X".to_string(),
+                link_type: "derived_from".to_string(),
+                note: "test".to_string(),
+            },
+        };
+        let err = update_neighbor_metadata(&paths, &update).unwrap_err();
+        match err {
+            StorageError::FileNotFound { rel_path } => {
+                assert_eq!(rel_path, "decisions/missing.md");
+            }
+            other => panic!("expected FileNotFound, got {:?}", other),
+        }
+    }
+
+    // 52
+    #[test]
+    fn validate_link_types_rejects_invalid() {
+        use crate::memory_curator::schema::VALID_LINK_TYPES;
+        let links = vec![MdLink {
+            to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8X".to_string(),
+            link_type: "invalid_type".to_string(),
+            note: "test".to_string(),
+        }];
+        let err = validate_link_types(&links).unwrap_err();
+        match err {
+            StorageError::Io { reason } => {
+                assert!(reason.contains("invalid_type"));
+            }
+            other => panic!("expected Io error, got {:?}", other),
+        }
+    }
+
+    // 53
+    #[test]
+    fn validate_link_types_accepts_valid() {
+        let links = vec![
+            MdLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8X".to_string(),
+                link_type: "derived_from".to_string(),
+                note: "test".to_string(),
+            },
+            MdLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8Y".to_string(),
+                link_type: "strengthens".to_string(),
+                note: "test".to_string(),
+            },
+            MdLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7U8Z".to_string(),
+                link_type: "contradicts".to_string(),
+                note: "test".to_string(),
+            },
+            MdLink {
+                to_id: "01HX7Z3K9P6V8N2Q4R5T6Y7V0A".to_string(),
+                link_type: "refines".to_string(),
+                note: "test".to_string(),
+            },
+        ];
+        assert!(validate_link_types(&links).is_ok(), "all 4 valid types must pass");
+    }
+
+    // 54
+    #[test]
+    fn new_frontmatter_generates_ulid_and_timestamps() {
+        let fm = new_frontmatter("test-run", vec![]);
+        assert!(!fm.id.is_empty(), "id must be generated");
+        assert_eq!(fm.id.len(), 26, "ULID must be 26 chars");
+        assert!(!fm.created.is_empty());
+        assert!(!fm.updated.is_empty());
+        assert!(fm.links.is_empty());
+        assert_eq!(fm.evolution_history.len(), 1);
+        assert_eq!(fm.evolution_history[0].action, "created");
+        assert_eq!(fm.evolution_history[0].by, "test-run");
     }
 }

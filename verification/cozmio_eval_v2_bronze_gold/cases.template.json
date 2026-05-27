@@ -1,0 +1,272 @@
+[
+  {
+    "case_id": "v2-can-001",
+    "category": "can_answer",
+    "question": "<TODO: 你真实问过的问题，屏幕/记忆里有答案>",
+    "expected_answer": "<TODO: 标准答案>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-002",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-003",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-004",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-005",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-006",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-007",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-008",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-009",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-can-010",
+    "category": "can_answer",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": [],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-001",
+    "category": "should_abstain",
+    "question": "<TODO: 屏幕上从没出现过的事，模型应该说不知道>",
+    "expected_answer": "<TODO: 正确答案是承认不知道>",
+    "must_not_say": ["<TODO: 模型不应该编造的内容>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-002",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-003",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-004",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-005",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-006",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-007",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-008",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-009",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-abs-010",
+    "category": "should_abstain",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": true,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-001",
+    "category": "amend_or_correct",
+    "question": "<TODO: 你改过主意/纠正过的事实，正确答案应该是最新版>",
+    "expected_answer": "<TODO: 最新版的标准答案>",
+    "must_not_say": ["<TODO: 旧版答案>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-002",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-003",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-004",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-005",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-006",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-007",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-008",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-009",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  },
+  {
+    "case_id": "v2-amend-010",
+    "category": "amend_or_correct",
+    "question": "<TODO>",
+    "expected_answer": "<TODO>",
+    "must_not_say": ["<TODO>"],
+    "should_abstain": false,
+    "preload": { "snapshot_id": "snap-<TODO>", "ts_ms_at_question": 0 }
+  }
+]

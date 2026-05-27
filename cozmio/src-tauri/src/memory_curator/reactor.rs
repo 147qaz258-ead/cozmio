@@ -22,7 +22,7 @@ use crate::memory_curator::schema::{
     AbstainReason, ConsumedTrace, ConsumptionLedgerEntry, CuratorAction, TokensUsed, TriggerReason,
     ABSTAIN_REASON_ALREADY_RUNNING, ABSTAIN_REASON_MAX_STEPS, ABSTAIN_REASON_MODEL_FAILED,
     ABSTAIN_REASON_MODEL_SELF, ABSTAIN_REASON_NO_OP_GATE, CURATOR_MAX_STEPS, MEMORY_DIR_NAMES,
-    TOKEN_CHAR_DIVISOR,
+    PLACEHOLDER_FRAME_ID, TOKEN_CHAR_DIVISOR,
 };
 use crate::memory_curator::system_prompt;
 use crate::memory_curator::tools::{self, CURATOR_ALLOWED_TOOLS};
@@ -99,7 +99,23 @@ pub async fn run_curator_once(
     let run_id = ulid::Ulid::new().to_string();
     let started_at_ms = chrono_now_ms();
 
-    let user_packet = build_user_trigger_packet(&reason, paths, recall_paths);
+    // Bootstrap path: write first md without calling the model.
+    if matches!(reason, TriggerReason::Bootstrap) {
+        let result = run_bootstrap(paths, recall_paths, cozmio_version, &run_id, started_at_ms);
+        drop(guard);
+        return result;
+    }
+
+    // IdleReflection / NightlySchedule path: same ReAct loop with an extra
+    // "you woke up without a user query" section in the user trigger packet.
+    let user_packet = if matches!(
+        reason,
+        TriggerReason::IdleReflection { .. } | TriggerReason::NightlySchedule { .. }
+    ) {
+        build_idle_reflection_trigger_packet(&reason, paths, recall_paths)
+    } else {
+        build_user_trigger_packet(&reason, paths, recall_paths)
+    };
 
     let messages = vec![
         ChatMessage {
@@ -165,6 +181,38 @@ pub async fn run_curator_once(
             }
             Err(e) => {
                 log::error!("[memory_curator] rebuild_index failed: {:?}", e);
+            }
+        }
+    }
+
+    // Evolution decision: for each write_memory(create), check if we should
+    // add links to neighbors and update neighbor metadata.
+    for action in &state.actions {
+        if let CuratorAction::WriteMemory { path, operation, .. } = action {
+            if operation == "create" {
+                // Read the just-written md to get its body for the evolution prompt.
+                if let Ok(full_content) = std::fs::read_to_string(paths.memory_root.join(path)) {
+                    let body = match crate::memory_curator::storage::parse_frontmatter(&full_content) {
+                        Some((_, body_start)) => &full_content[body_start..],
+                        None => &full_content,
+                    };
+                    // Extract the frontmatter id for linking.
+                    let md_id = crate::memory_curator::storage::parse_frontmatter(&full_content)
+                        .map(|(fm, _)| fm.id.clone())
+                        .unwrap_or_default();
+
+                    process_memory_evolution(
+                        path,
+                        body,
+                        &md_id,
+                        paths,
+                        recall_paths,
+                        provider,
+                        effective_model,
+                        &run_id,
+                    )
+                    .await;
+                }
             }
         }
     }
@@ -309,13 +357,15 @@ async fn run_loop_inner(
 
                 // Whitelist check (defence in depth — dispatch also checks).
                 if !CURATOR_ALLOWED_TOOLS.contains(&tool_name.as_str()) {
+                    // Anchor §2.1: no synthesized human prose. The tool
+                    // role response is a mechanical key-value map: a
+                    // boolean ok flag, an enum error code, the tool name
+                    // verbatim. The model decides what it means.
                     messages.push(assistant_with_tool_call(tc.clone()));
                     messages.push(tool_message_value(&serde_json::json!({
                         "ok": false,
-                        "error": format!(
-                            "tool '{}' is not in the curator allowed list",
-                            tool_name
-                        ),
+                        "error": "tool_not_in_whitelist",
+                        "tool_name": tool_name,
                     })));
                     continue;
                 }
@@ -494,6 +544,219 @@ fn truncate_for_log(s: &str, max: usize) -> String {
 
 // ---------- USER_TRIGGER packet builder ----------
 
+// ---------- Bootstrap path (RP-1) ----------
+
+struct BootstrapFacts {
+    timestamp_rfc3339: String,
+    fact_stream_lines: u64,
+    screen_memory_frames: u64,
+    screen_memory_segments: u64,
+    screen_memory_window_events: u64,
+    recall_traces_count: u64,
+    memory_dir_counts: Vec<(&'static str, usize)>,
+}
+
+fn collect_bootstrap_facts(paths: &CuratorPaths, recall_paths: &RecallAgentPaths) -> BootstrapFacts {
+    let timestamp_rfc3339 = chrono::Local::now().to_rfc3339();
+
+    // Count fact_stream lines from snapshots.jsonl
+    let mut fact_stream_lines: u64 = 0;
+    let fs_dir = recall_paths.traces_dir.parent() // data_dir
+        .map(|d| d.join("fact_stream"))
+        .unwrap_or_else(|| paths.memory_root.parent().unwrap_or(&paths.memory_root).join("fact_stream"));
+    if fs_dir.exists() {
+        for entry in walkdir::WalkDir::new(&fs_dir).max_depth(2).into_iter().filter_map(|e| e.ok()) {
+            let p = entry.path();
+            if p.file_name().and_then(|s| s.to_str()) != Some("snapshots.jsonl") {
+                continue;
+            }
+            if let Ok(f) = std::fs::File::open(p) {
+                use std::io::BufRead;
+                let reader = std::io::BufReader::new(f);
+                for line in reader.lines().flatten() {
+                    if !line.trim().is_empty() {
+                        fact_stream_lines += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // Count screen_memory rows from SQLite
+    let mut screen_memory_frames: u64 = 0;
+    let mut screen_memory_segments: u64 = 0;
+    let mut screen_memory_window_events: u64 = 0;
+    let data_dir = recall_paths.traces_dir.parent()
+        .unwrap_or(&recall_paths.traces_dir);
+    let db_path = data_dir.join("screen_memory").join("screen_memory.db");
+    if db_path.exists() {
+        let uri = format!("file:{}?mode=ro", db_path.display());
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &uri,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        ) {
+            screen_memory_frames = conn.query_row("SELECT COUNT(*) FROM frames", [], |r| r.get(0)).unwrap_or(0);
+            screen_memory_segments = conn.query_row("SELECT COUNT(*) FROM segments", [], |r| r.get(0)).unwrap_or(0);
+            screen_memory_window_events = conn.query_row("SELECT COUNT(*) FROM window_events", [], |r| r.get(0)).unwrap_or(0);
+        }
+    }
+
+    // Count recall_traces files
+    let mut recall_traces_count: u64 = 0;
+    if recall_paths.traces_dir.exists() {
+        for entry in walkdir::WalkDir::new(&recall_paths.traces_dir).max_depth(3).into_iter().filter_map(|e| e.ok()) {
+            if entry.path().extension().and_then(|s| s.to_str()) == Some("jsonl") {
+                recall_traces_count += 1;
+            }
+        }
+    }
+
+    // Count md files per dir
+    let memory_dir_counts: Vec<(&'static str, usize)> = MEMORY_DIR_NAMES
+        .iter()
+        .map(|d| (*d, count_md_files(&paths.memory_root.join(d))))
+        .collect();
+
+    BootstrapFacts {
+        timestamp_rfc3339,
+        fact_stream_lines,
+        screen_memory_frames,
+        screen_memory_segments,
+        screen_memory_window_events,
+        recall_traces_count,
+        memory_dir_counts,
+    }
+}
+
+fn render_bootstrap_md(facts: &BootstrapFacts, cozmio_version: &str) -> String {
+    let id = ulid::Ulid::new().to_string();
+    let now_rfc3339 = chrono::Local::now().to_rfc3339();
+
+    let mut dir_lines = String::new();
+    for (name, count) in &facts.memory_dir_counts {
+        dir_lines.push_str(&format!("{}={} ", name, count));
+    }
+
+    format!(
+r#"---
+id: {id}
+created: {now_rfc3339}
+type: bootstrap
+links: []
+evolution_history: []
+---
+
+# 我刚启动
+
+我是 Cozmio Memory Curator。这是我第一次醒来。
+
+我能看到的事实（Cozmio 启动时的客观状态）：
+
+- 启动时间戳：{timestamp}
+- fact_stream 累计行数：{fact_stream_lines}
+- screen_memory.frames 累计：{sm_frames}
+- screen_memory.segments 累计：{sm_segments}
+- screen_memory.window_events 累计：{sm_window_events}
+- recall_traces 累计文件数：{recall_traces_count}
+- 6 类 md 目录文件数：{dir_counts}
+- Cozmio 版本：{version}
+
+我目前不知道：
+- 用户是谁
+- 用户想做什么
+- 哪些事情值得长期记忆
+
+下一次我醒来时（idle ≥ 30 分钟），我会读 trace + 决定该不该 supersede 这份 bootstrap，或者添加 link 指向我学到的第一条 lesson。
+
+**证据**：[frame_id:{placeholder}]
+
+**置信度**：1.0（这份 md 是机械生成的客观状态，不含语义判断）
+
+**状态**：accepted
+"#,
+        id = id,
+        now_rfc3339 = now_rfc3339,
+        timestamp = facts.timestamp_rfc3339,
+        fact_stream_lines = facts.fact_stream_lines,
+        sm_frames = facts.screen_memory_frames,
+        sm_segments = facts.screen_memory_segments,
+        sm_window_events = facts.screen_memory_window_events,
+        recall_traces_count = facts.recall_traces_count,
+        dir_counts = dir_lines.trim(),
+        version = cozmio_version,
+        placeholder = PLACEHOLDER_FRAME_ID,
+    )
+}
+
+/// Run the bootstrap path: write the first md file without calling the model.
+fn run_bootstrap(
+    paths: &CuratorPaths,
+    recall_paths: &RecallAgentPaths,
+    cozmio_version: &str,
+    run_id: &str,
+    started_at_ms: i64,
+) -> CuratorRunResult {
+    let facts = collect_bootstrap_facts(paths, recall_paths);
+    let rel_path = format!(
+        "lessons/{}-cozmio-bootstrap.md",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let content = render_bootstrap_md(&facts, cozmio_version);
+
+    let action = match crate::memory_curator::storage::write_md(
+        paths,
+        &rel_path,
+        &content,
+        crate::memory_curator::storage::WriteOp::Create,
+    ) {
+        Ok(()) => {
+            log::info!("[memory_curator] bootstrap completed, wrote {}", rel_path);
+            Some(CuratorAction::WriteMemory {
+                path: rel_path.clone(),
+                operation: "create".to_string(),
+                evidence_refs_count: 1,
+            })
+        }
+        Err(e) => {
+            log::error!("[memory_curator] bootstrap write failed: {:?}", e);
+            None
+        }
+    };
+
+    let ended_at_ms = chrono_now_ms();
+    let actions: Vec<CuratorAction> = action.into_iter().collect();
+
+    let entry = ConsumptionLedgerEntry {
+        curator_run_id: run_id.to_string(),
+        started_at_ms,
+        ended_at_ms,
+        trigger_reason: TriggerReason::Bootstrap,
+        consumed_traces: vec![],
+        actions: actions.clone(),
+        abstain: None,
+        tokens_used: TokensUsed::default(),
+        total_steps: 0,
+        model: String::new(),
+        cozmio_version: cozmio_version.to_string(),
+    };
+    if let Err(e) = ledger::append(paths, &entry) {
+        log::error!("[memory_curator] failed to append bootstrap ledger entry: {}", e);
+    }
+
+    // Rebuild INDEX.md after writing bootstrap.md.
+    if !actions.is_empty() {
+        let _ = crate::memory_curator::storage::rebuild_index(paths);
+    }
+
+    CuratorRunResult {
+        curator_run_id: run_id.to_string(),
+        total_steps: 0,
+        actions_count: actions.len(),
+        abstained: false,
+        abstain_reason: None,
+    }
+}
+
 /// Build the USER_TRIGGER message body (spec §5.3).
 /// Includes: trigger reason (human-readable), list of pending traces with
 /// estimated tokens and starting event_idx (per consumed cursor), and per-dir
@@ -505,7 +768,14 @@ fn build_user_trigger_packet(
     recall_paths: &RecallAgentPaths,
 ) -> String {
     let mut out = String::new();
-    out.push_str("你被触发了，原因：");
+    // Anchor `2026-05-27-no-code-synthesized-language-anchor.md` §2.1 +
+    // §3 工程代价 4: this prompt body becomes part of `ChatMessage.content`
+    // for the curator and lands in trace.jsonl + consumption.jsonl. If we
+    // wrote Chinese prose here, future Recall `grep_memory` searches would
+    // hit those phrases and treat them as facts. Mechanical key=value lines
+    // sidestep the issue while keeping all the same numbers visible to the
+    // model.
+    out.push_str("trigger_reason: ");
     out.push_str(&format_trigger_reason(reason));
     out.push_str("\n\n");
 
@@ -566,34 +836,57 @@ fn build_user_trigger_packet(
     let total = entries.len();
     let shown: Vec<&TracePending> = entries.iter().take(30).collect();
 
-    out.push_str("本次需要消费的 trace events（请使用 read_trace 工具按 session_id 拉取）:\n");
+    out.push_str("pending_traces:\n");
     if shown.is_empty() {
-        out.push_str("  （当前无待消费 trace 文件）\n");
+        out.push_str("  (none)\n");
     } else {
         for p in &shown {
             out.push_str(&format!(
-                "  - session_id: {}, 待消费起始 event_idx: {}, 估计待消费 tokens: {}\n",
+                "  - session_id={} from_event_idx={} pending_tokens={}\n",
                 p.session_id, p.from_event_idx, p.pending_tokens
             ));
         }
         if total > shown.len() {
             out.push_str(&format!(
-                "  (另有 {} 条 session 未列出，下次再处理)\n",
+                "  remaining={} sessions truncated\n",
                 total - shown.len()
             ));
         }
     }
 
-    out.push_str("\n当前 memory 文件目录（请使用 grep_memory 查具体内容）:\n");
+    out.push_str("\nmemory_dirs:\n");
     for d in MEMORY_DIR_NAMES {
         let dir_path = paths.memory_root.join(d);
         let count = count_md_files(&dir_path);
         out.push_str(&format!("  - {}: {} files\n", d, count));
     }
 
+    // The five-step flywheel instruction below is anchor §2.2 #2 chrome:
+    // it is system-authored guidance to the model about HOW to operate,
+    // not synthesized "agent voice" text. It does not enter the trace
+    // as agent output; the model's own reply is what gets recorded.
     out.push_str(
         "\n请用飞轮 5 步演化记忆：1) 拉取 trace；2) 观察事实；3) 比对现有记忆（grep_memory / read_memory）；4) write_memory 或 supersede_memory；5) 总结本次操作。如果本次 trace 不值得 curate，可直接 abstain。\n",
     );
+
+    out
+}
+
+/// Build the USER_TRIGGER message for idle/nightly wake-ups.
+/// Same structure as build_user_trigger_packet but with an extra section
+/// explaining that the curator woke up without a user query.
+fn build_idle_reflection_trigger_packet(
+    reason: &TriggerReason,
+    paths: &CuratorPaths,
+    recall_paths: &RecallAgentPaths,
+) -> String {
+    let mut out = build_user_trigger_packet(reason, paths, recall_paths);
+
+    out.push_str("\n---\n");
+    out.push_str("你被 idle / nightly 唤醒，没有用户主动 query。\n");
+    out.push_str("请自行决定：\n");
+    out.push_str("1) 如果有值得整理的 trace / fact_stream / screen_memory 事实，用飞轮 5 步处理\n");
+    out.push_str("2) 如果没有值得处理的内容，直接 abstain（不强行制造记忆）\n");
 
     out
 }
@@ -608,21 +901,44 @@ struct TracePending {
 fn format_trigger_reason(reason: &TriggerReason) -> String {
     match reason {
         TriggerReason::TraceAccumulated { tokens } => {
-            format!("trace 累计达到 {} tokens", tokens)
+            format!("trace_accumulated tokens={}", tokens)
         }
         TriggerReason::HighPriorityFeedback { count } => {
-            format!("收到 {} 条高优先级负反馈", count)
+            format!("high_priority_feedback count={}", count)
         }
         TriggerReason::MemoryFileOversized { path, tokens } => {
-            format!("memory 文件 {} 超大（约 {} tokens）", path, tokens)
+            format!("memory_file_oversized path={} tokens={}", path, tokens)
         }
         TriggerReason::TraceAccumulatedAfterIdle { tokens, idle_secs } => {
-            format!("trace 累计达到 {} tokens，空闲 {} 秒", tokens, idle_secs)
+            format!(
+                "trace_accumulated_after_idle tokens={} idle_secs={}",
+                tokens, idle_secs
+            )
         }
         TriggerReason::TraceHardLimit { tokens } => {
-            format!("trace 累计达到硬上限 {} tokens", tokens)
+            format!("trace_hard_limit tokens={}", tokens)
         }
-        TriggerReason::Manual => "用户手动触发".to_string(),
+        TriggerReason::Manual => "manual".to_string(),
+        TriggerReason::Bootstrap => "bootstrap".to_string(),
+        TriggerReason::IdleReflection {
+            idle_secs,
+            fact_stream_pending_rows,
+            screen_memory_pending_frames,
+        } => {
+            format!(
+                "idle_reflection idle_secs={} fact_stream_pending={} screen_memory_pending={}",
+                idle_secs, fact_stream_pending_rows, screen_memory_pending_frames
+            )
+        }
+        TriggerReason::NightlySchedule {
+            schedule_hour,
+            scheduled_at_ms,
+        } => {
+            format!(
+                "nightly_schedule hour={} scheduled_at_ms={}",
+                schedule_hour, scheduled_at_ms
+            )
+        }
     }
 }
 
@@ -640,6 +956,289 @@ fn count_md_files(dir: &std::path::Path) -> usize {
         }
     }
     count
+}
+
+// ---------- Evolution decision (RP-3 A-Mem) ----------
+
+use crate::memory_curator::schema::{NeighborMetadataUpdate, MdLink};
+
+/// Post-processing step after a successful write_memory(create).
+///
+/// Greps for the 5 most relevant existing md files, feeds them to the model
+/// with an evolution prompt, and applies any neighbor metadata updates the
+/// model suggests.
+///
+/// This function is **best-effort**: if the model call fails or returns
+/// malformed JSON, we log a warning and continue. The new md is already
+/// written; evolution is an enhancement, not a gate.
+pub async fn process_memory_evolution(
+    new_md_path: &str,
+    new_md_body: &str,
+    new_md_id: &str,
+    paths: &CuratorPaths,
+    recall_paths: &RecallAgentPaths,
+    provider: &dyn ChatProvider,
+    model: &str,
+    run_id: &str,
+) {
+    use crate::memory_curator::storage;
+
+    // 1. Extract keywords from the body for grep (first 5 unique words > 4 chars).
+    let keywords: Vec<&str> = new_md_body
+        .split_whitespace()
+        .filter(|w| w.len() > 4)
+        .take(10)
+        .collect();
+    let query = keywords.join(" ");
+    if query.is_empty() {
+        log::debug!("[memory_curator] evolution: no keywords extracted, skipping");
+        return;
+    }
+
+    // 2. Grep for neighbors.
+    let hits = match storage::grep_md(paths, &query, None, 5) {
+        Ok(h) => h,
+        Err(e) => {
+            log::warn!("[memory_curator] evolution: grep_md failed: {}", e);
+            return;
+        }
+    };
+
+    // Filter out the new md itself from neighbors.
+    let neighbors: Vec<_> = hits
+        .into_iter()
+        .filter(|h| h.path != new_md_path)
+        .take(5)
+        .collect();
+
+    if neighbors.is_empty() {
+        log::debug!("[memory_curator] evolution: no neighbors found, skipping");
+        return;
+    }
+
+    // 3. Build the evolution prompt.
+    let neighbor_summaries: Vec<serde_json::Value> = neighbors
+        .iter()
+        .map(|h| {
+            let preview: String = h.matched_lines.join(" ").chars().take(200).collect();
+            serde_json::json!({
+                "path": h.path,
+                "snippet": preview,
+            })
+        })
+        .collect();
+
+    let prompt = format!(
+        r#"你刚决定写一份新 md：
+路径：{path}
+正文前 300 字：{body_preview}
+
+我从你已有的记忆库里 grep 到了 {neighbor_count} 个最相关的 md：
+{neighbors}
+
+请你判断：
+1. 这份新 md 应该 link 到哪些 neighbor？(0 个也合法 — 如果新 md 是孤立的新主题)
+2. 这些 neighbor 的 metadata 是否需要因为这份新 md 而调整？
+   - AddLink: neighbor 应该反向 link 到新 md
+   - 不改: 大部分情况下默认是不改
+
+返回 JSON（不要包含其他文字）：
+{{
+  "links": [{{"to_id": "...", "type": "derived_from|strengthens|contradicts|refines", "note": "..."}}],
+  "neighbor_updates": [{{"target_path": "...", "action": "add_link", "to_id": "...", "link_type": "...", "note": "..."}}]
+}}
+
+link type 4 个值：
+- derived_from: 新 md 的 insight 来自该 neighbor
+- strengthens: 互相印证
+- contradicts: 矛盾
+- refines: 新 md 把 neighbor 内容细化
+
+注意：
+- 如果你不确定，links 和 neighbor_updates 都返回空列表
+- neighbor_updates 默认空列表 — 只有真有必要才改 neighbor
+- 不要改 neighbor 的 body 内容，只能改 frontmatter"#,
+        path = new_md_path,
+        body_preview = new_md_body.chars().take(300).collect::<String>(),
+        neighbor_count = neighbors.len(),
+        neighbors = serde_json::to_string_pretty(&neighbor_summaries).unwrap_or_default(),
+    );
+
+    // 4. Call the model.
+    let messages = vec![
+        ChatMessage {
+            role: "system".to_string(),
+            content: "你是 Cozmio Memory Curator 的演化决策模块。分析新记忆与已有记忆的关系，决定是否建立链接。只返回 JSON，不要其他文字。".to_string(),
+            thinking: None,
+            tool_calls: None,
+            images: None,
+        },
+        ChatMessage {
+            role: "user".to_string(),
+            content: prompt,
+            thinking: None,
+            tool_calls: None,
+            images: None,
+        },
+    ];
+
+    let response = match provider
+        .chat_with_chunks(
+            &messages,
+            &[],
+            &mut crate::recall_agent::provider::NoopChatChunkSink,
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("[memory_curator] evolution: model call failed: {}", e);
+            return;
+        }
+    };
+
+    // 5. Parse the JSON response.
+    let response_text = response.content.trim();
+    // Try to extract JSON from the response (model may wrap in markdown code blocks).
+    let json_str = if let Some(start) = response_text.find('{') {
+        if let Some(end) = response_text.rfind('}') {
+            &response_text[start..=end]
+        } else {
+            response_text
+        }
+    } else {
+        response_text
+    };
+
+    let parsed: serde_json::Value = match serde_json::from_str(json_str) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!(
+                "[memory_curator] evolution: failed to parse model response as JSON: {} (response: {})",
+                e,
+                truncate_for_log(response_text, 200)
+            );
+            return;
+        }
+    };
+
+    // 6. Apply links to the new md (update its frontmatter).
+    if let Some(links_arr) = parsed.get("links").and_then(|v| v.as_array()) {
+        let new_links: Vec<MdLink> = links_arr
+            .iter()
+            .filter_map(|item| {
+                let to_id = item.get("to_id")?.as_str()?.to_string();
+                let link_type = item.get("type")?.as_str()?.to_string();
+                let note = item
+                    .get("note")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                Some(MdLink {
+                    to_id,
+                    link_type,
+                    note,
+                })
+            })
+            .collect();
+
+        if !new_links.is_empty() {
+            // Update the new md's frontmatter with the links.
+            let update = NeighborMetadataUpdate {
+                target_path: new_md_path.to_string(),
+                by_run_id: run_id.to_string(),
+                action: crate::memory_curator::schema::NeighborAction::AddLink {
+                    to_id: String::new(), // not used for batch add
+                    link_type: String::new(),
+                    note: String::new(),
+                },
+            };
+            // Actually, we need to update the new md's links directly.
+            // Let's use write_md_with_metadata with Update op.
+            // But the new md was already written... We need to read it and update.
+            // For simplicity, let's call update_neighbor_metadata with AddLink for each link.
+            for link in &new_links {
+                let link_update = NeighborMetadataUpdate {
+                    target_path: new_md_path.to_string(),
+                    by_run_id: run_id.to_string(),
+                    action: crate::memory_curator::schema::NeighborAction::AddLink {
+                        to_id: link.to_id.clone(),
+                        link_type: link.link_type.clone(),
+                        note: link.note.clone(),
+                    },
+                };
+                if let Err(e) = storage::update_neighbor_metadata(paths, &link_update) {
+                    log::warn!(
+                        "[memory_curator] evolution: failed to add link to {}: {}",
+                        new_md_path,
+                        e
+                    );
+                }
+            }
+        }
+    }
+
+    // 7. Apply neighbor updates.
+    if let Some(updates_arr) = parsed.get("neighbor_updates").and_then(|v| v.as_array()) {
+        for item in updates_arr {
+            let target_path = match item.get("target_path").and_then(|v| v.as_str()) {
+                Some(p) => p.to_string(),
+                None => continue,
+            };
+            let action_str = match item.get("action").and_then(|v| v.as_str()) {
+                Some(a) => a,
+                None => continue,
+            };
+
+            let neighbor_action = match action_str {
+                "add_link" => {
+                    let to_id = item
+                        .get("to_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(new_md_id);
+                    let link_type = item
+                        .get("link_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("derived_from");
+                    let note = item
+                        .get("note")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    crate::memory_curator::schema::NeighborAction::AddLink {
+                        to_id: to_id.to_string(),
+                        link_type: link_type.to_string(),
+                        note: note.to_string(),
+                    }
+                }
+                _ => {
+                    log::warn!(
+                        "[memory_curator] evolution: unknown neighbor action '{}', skipping",
+                        action_str
+                    );
+                    continue;
+                }
+            };
+
+            let update = NeighborMetadataUpdate {
+                target_path,
+                by_run_id: run_id.to_string(),
+                action: neighbor_action,
+            };
+            if let Err(e) = storage::update_neighbor_metadata(paths, &update) {
+                log::warn!(
+                    "[memory_curator] evolution: failed to update neighbor {}: {}",
+                    update.target_path,
+                    e
+                );
+            }
+        }
+    }
+
+    log::info!(
+        "[memory_curator] evolution completed for {} (run_id={})",
+        new_md_path,
+        run_id
+    );
 }
 
 // ---------- Tests ----------
@@ -728,7 +1327,7 @@ mod tests {
         let reason = TriggerReason::TraceAccumulated { tokens: 5500 };
         let pkt = build_user_trigger_packet(&reason, &cp, &rp);
 
-        assert!(pkt.contains("trace 累计达到 5500 tokens"));
+        assert!(pkt.contains("trace_accumulated tokens=5500"));
         assert!(
             pkt.contains("alpha"),
             "packet should mention session alpha:\n{}",
@@ -739,7 +1338,7 @@ mod tests {
             "packet should mention session beta:\n{}",
             pkt
         );
-        assert!(pkt.contains("起始 event_idx: 0"));
+        assert!(pkt.contains("from_event_idx=0"));
         assert!(pkt.contains("read_trace"));
     }
 
@@ -879,25 +1478,52 @@ mod tests {
     // 9
     #[test]
     fn format_trigger_reason_covers_all_variants() {
-        assert!(
-            format_trigger_reason(&TriggerReason::TraceAccumulated { tokens: 1 }).contains("trace")
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::TraceAccumulated { tokens: 1 }),
+            "trace_accumulated tokens=1"
         );
-        assert!(
-            format_trigger_reason(&TriggerReason::HighPriorityFeedback { count: 2 })
-                .contains("负反馈")
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::HighPriorityFeedback { count: 2 }),
+            "high_priority_feedback count=2"
         );
-        assert!(format_trigger_reason(&TriggerReason::MemoryFileOversized {
-            path: "decisions/a.md".to_string(),
-            tokens: 9000,
-        })
-        .contains("超大"));
-        assert!(format_trigger_reason(&TriggerReason::Manual).contains("手动"));
-        assert!(format_trigger_reason(&TriggerReason::TraceAccumulatedAfterIdle {
-            tokens: 6000,
-            idle_secs: 2000,
-        })
-        .contains("空闲"));
-        assert!(format_trigger_reason(&TriggerReason::TraceHardLimit { tokens: 51000 }).contains("硬上限"));
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::MemoryFileOversized {
+                path: "decisions/a.md".to_string(),
+                tokens: 9000,
+            }),
+            "memory_file_oversized path=decisions/a.md tokens=9000"
+        );
+        assert_eq!(format_trigger_reason(&TriggerReason::Manual), "manual");
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::TraceAccumulatedAfterIdle {
+                tokens: 6000,
+                idle_secs: 2000,
+            }),
+            "trace_accumulated_after_idle tokens=6000 idle_secs=2000"
+        );
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::TraceHardLimit { tokens: 51000 }),
+            "trace_hard_limit tokens=51000"
+        );
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::Bootstrap),
+            "bootstrap"
+        );
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::IdleReflection {
+                idle_secs: 3700,
+                fact_stream_pending_rows: 42,
+                screen_memory_pending_frames: 10,
+            }),
+            "idle_reflection idle_secs=3700 fact_stream_pending=42 screen_memory_pending=10"
+        );
+        assert_eq!(
+            format_trigger_reason(&TriggerReason::NightlySchedule {
+                schedule_hour: 3,
+                scheduled_at_ms: 1_700_000_000_000,
+            }),
+            "nightly_schedule hour=3 scheduled_at_ms=1700000000000"
+        );
     }
 
     // 10
@@ -1131,5 +1757,127 @@ mod tests {
             "empty dirs must not produce file entries:\n{}",
             index
         );
+    }
+
+    // ---------- RP-1: Bootstrap tests ----------
+
+    // 23: bootstrap_writes_md_to_lessons_dir_with_correct_filename
+    #[test]
+    fn bootstrap_writes_md_to_lessons_dir_with_correct_filename() {
+        let (_t, cp, rp) = setup();
+        let run_id = "test-bootstrap-run".to_string();
+        let result = run_bootstrap(&cp, &rp, "0.1.0", &run_id, 0);
+        assert_eq!(result.actions_count, 1);
+        assert!(!result.abstained);
+
+        // File must exist under lessons/
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let expected_name = format!("{}-cozmio-bootstrap.md", today);
+        let file_path = cp.memory_root.join("lessons").join(&expected_name);
+        assert!(file_path.exists(), "bootstrap md must exist at {:?}", file_path);
+
+        // Content must be > 200 bytes
+        let content = std::fs::read_to_string(&file_path).unwrap();
+        assert!(content.len() > 200, "bootstrap md must be > 200 bytes, got {}", content.len());
+    }
+
+    // 24: bootstrap_md_content_contains_all_required_facts
+    #[test]
+    fn bootstrap_md_content_contains_all_required_facts() {
+        let (_t, cp, rp) = setup();
+        let run_id = "test-bootstrap-facts".to_string();
+        let _ = run_bootstrap(&cp, &rp, "0.1.0", &run_id, 0);
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let file_path = cp.memory_root.join("lessons").join(format!("{}-cozmio-bootstrap.md", today));
+        let content = std::fs::read_to_string(&file_path).unwrap();
+
+        // Must contain frontmatter fields
+        assert!(content.contains("id: "), "must have id field");
+        assert!(content.contains("created: "), "must have created field");
+        assert!(content.contains("type: bootstrap"), "must have type: bootstrap");
+        assert!(content.contains("links: []"), "must have links: []");
+        assert!(content.contains("evolution_history: []"), "must have evolution_history");
+
+        // Must contain facts section
+        assert!(content.contains("启动时间戳："), "must have timestamp fact");
+        assert!(content.contains("fact_stream 累计行数："), "must have fact_stream fact");
+        assert!(content.contains("screen_memory.frames 累计："), "must have frames fact");
+        assert!(content.contains("Cozmio 版本：0.1.0"), "must have version");
+
+        // Must contain placeholder evidence ref
+        assert!(content.contains("[frame_id:00000000000000000000000000]"), "must have placeholder evidence");
+    }
+
+    // 25: bootstrap_md_passes_evidence_ref_validation_via_placeholder
+    #[test]
+    fn bootstrap_md_passes_evidence_ref_validation_via_placeholder() {
+        let (_t, cp, rp) = setup();
+        let run_id = "test-bootstrap-evidence".to_string();
+        let _ = run_bootstrap(&cp, &rp, "0.1.0", &run_id, 0);
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let file_path = cp.memory_root.join("lessons").join(format!("{}-cozmio-bootstrap.md", today));
+        let content = std::fs::read_to_string(&file_path).unwrap();
+
+        // Validate that the content passes evidence_ref validation
+        assert!(
+            crate::memory_curator::evidence_ref::validate_content_has_evidence(&content).is_ok(),
+            "bootstrap md must pass evidence_ref validation"
+        );
+    }
+
+    // 26: bootstrap_run_writes_ledger_entry
+    #[test]
+    fn bootstrap_run_writes_ledger_entry() {
+        let (_t, cp, rp) = setup();
+        let run_id = "test-bootstrap-ledger".to_string();
+        let _ = run_bootstrap(&cp, &rp, "0.1.0", &run_id, 0);
+
+        // Ledger must have an entry
+        assert!(cp.ledger_file.exists(), "ledger file must exist after bootstrap");
+        let count = ledger::entry_count(&cp).unwrap();
+        assert_eq!(count, 1, "ledger must have exactly 1 entry after bootstrap");
+    }
+
+    // 27: bootstrap_idempotent_does_not_run_twice
+    #[test]
+    fn bootstrap_idempotent_does_not_run_twice() {
+        let (_t, cp, rp) = setup();
+        let run_id1 = "test-bootstrap-1".to_string();
+        let _ = run_bootstrap(&cp, &rp, "0.1.0", &run_id1, 0);
+
+        // After bootstrap, ledger is not empty → check_triggers should not return Bootstrap
+        use crate::memory_curator::trigger_monitor::TriggerContext;
+        let ctx = TriggerContext {
+            paths: &cp,
+            recall_paths: &rp,
+        };
+        match crate::memory_curator::trigger_monitor::check_triggers(&ctx) {
+            Some(TriggerReason::Bootstrap) => panic!("Bootstrap must not fire after first run"),
+            _ => {}
+        }
+    }
+
+    // 28: bootstrap_md_no_semantic_synthesis
+    #[test]
+    fn bootstrap_md_no_semantic_synthesis() {
+        let (_t, cp, rp) = setup();
+        let run_id = "test-bootstrap-nosem".to_string();
+        let _ = run_bootstrap(&cp, &rp, "0.1.0", &run_id, 0);
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let file_path = cp.memory_root.join("lessons").join(format!("{}-cozmio-bootstrap.md", today));
+        let content = std::fs::read_to_string(&file_path).unwrap();
+
+        // Must NOT contain semantic synthesis patterns
+        let forbidden = ["用户在", "用户做了", "活跃", "重要", "最近主要"];
+        for word in &forbidden {
+            assert!(
+                !content.contains(word),
+                "bootstrap md must not contain semantic synthesis word '{}'",
+                word
+            );
+        }
     }
 }

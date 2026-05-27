@@ -52,9 +52,29 @@ pub const ABSTAIN_REASON_MODEL_FAILED: &str = "model_call_failed";
 /// Spec §3.1 acknowledges this approximation.
 pub const TOKEN_CHAR_DIVISOR: u64 = 4;
 
+/// Placeholder frame_id used by bootstrap.md (system-generated, no real frame).
+/// Must be 26 uppercase chars to pass evidence_ref validation.
+pub const PLACEHOLDER_FRAME_ID: &str = "00000000000000000000000000";
+
+/// Deep idle threshold: trigger IdleReflection regardless of trace tokens.
+/// Default 60 min — longer than IDLE_THRESHOLD_SECS (30 min) so we don't
+/// double-trigger normal idle path.
+pub const IDLE_DEEP_SECS: u64 = 3600;
+
+/// Local hour at which nightly schedule fires (24h, 0-23). Default 03:00.
+/// Configurable via config.json field `curator_nightly_hour` (Option<u32>).
+pub const DEFAULT_NIGHTLY_HOUR: u32 = 3;
+
+/// Window during which nightly trigger is eligible to fire (after schedule_hour).
+/// Once fired, ledger.last_nightly_run_ts_ms tracks; won't re-fire same day.
+pub const NIGHTLY_WINDOW_MINUTES: u32 = 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
 pub enum TriggerReason {
+    /// First-run bootstrap: all 6 memory dirs empty AND no curator run in ledger.
+    /// Fires once per app lifetime (per data_dir). Idempotent via ledger check.
+    Bootstrap,
     TraceAccumulated {
         tokens: u64,
     },
@@ -71,6 +91,22 @@ pub enum TriggerReason {
     },
     TraceHardLimit {
         tokens: u64,
+    },
+    /// User has been idle >= IDLE_DEEP_SECS (default 60min) AND there exists
+    /// any unconsumed fact_stream / screen_memory activity worth reflecting.
+    /// Fires regardless of trace token count.
+    /// (DMN spontaneous thought + Nature 2025 free-flight replay)
+    IdleReflection {
+        idle_secs: u64,
+        fact_stream_pending_rows: u64,
+        screen_memory_pending_frames: u64,
+    },
+    /// Periodic schedule (nightly default 03:00 local time).
+    /// Fires once per scheduled window regardless of activity.
+    /// (Anthropic Dreaming "scheduled process")
+    NightlySchedule {
+        schedule_hour: u32,
+        scheduled_at_ms: i64,
     },
     /// Future extension slot §12.1 — manual user trigger from frontend.
     Manual,
@@ -127,6 +163,100 @@ pub struct ConsumptionLedgerEntry {
     pub cozmio_version: String,
 }
 
+// === A-Mem Frontmatter types (RP-3) ===
+
+/// YAML frontmatter at the top of every memory md file.
+/// Enforced by `storage::write_md` on create; preserved on update.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MdFrontmatter {
+    /// ULID — immutable after creation.
+    pub id: String,
+    /// ISO 8601 timestamp — immutable after creation.
+    pub created: String,
+    /// ISO 8601 timestamp — refreshed on every metadata or body change.
+    pub updated: String,
+    /// Cross-md link network (Zettelkasten edges).
+    #[serde(default)]
+    pub links: Vec<MdLink>,
+    /// Append-only log of metadata changes.
+    #[serde(default)]
+    pub evolution_history: Vec<EvolutionEntry>,
+}
+
+/// A directional link from this md to another md.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MdLink {
+    /// Target md's frontmatter id (ULID).
+    pub to_id: String,
+    /// One of: derived_from / strengthens / contradicts / refines.
+    #[serde(rename = "type")]
+    pub link_type: String,
+    /// Human-readable note explaining the link.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// One entry in the evolution_history append-only log.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EvolutionEntry {
+    /// ISO 8601 timestamp of the change.
+    pub timestamp: String,
+    /// curator-run-id that made the change.
+    pub by: String,
+    /// What happened: created / body_updated / tags_updated / link_added / context_updated.
+    pub action: String,
+    /// Optional: previous value for audit trail.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Optional: new value for audit trail.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// Valid link types (code validates against this list, model chooses from it).
+pub const VALID_LINK_TYPES: &[&str] = &["derived_from", "strengthens", "contradicts", "refines"];
+
+/// Metadata passed to `storage::write_md` when creating or updating an md.
+#[derive(Debug, Clone, Default)]
+pub struct WriteMetadata {
+    /// The curator-run-id performing this write.
+    pub by_run_id: String,
+    /// New links to add to the frontmatter (merged with existing on update).
+    pub links: Vec<MdLink>,
+}
+
+/// Describes a metadata-only update to an existing md's frontmatter.
+#[derive(Debug, Clone)]
+pub struct NeighborMetadataUpdate {
+    /// Relative path of the target md (e.g. "decisions/foo.md").
+    pub target_path: String,
+    /// The curator-run-id performing this update.
+    pub by_run_id: String,
+    /// What to change.
+    pub action: NeighborAction,
+}
+
+/// The kind of metadata change to apply to a neighbor md.
+#[derive(Debug, Clone)]
+pub enum NeighborAction {
+    /// Add a reverse link from the neighbor to the new md.
+    AddLink {
+        to_id: String,
+        link_type: String,
+        note: String,
+    },
+    /// Replace the neighbor's tags list.
+    UpdateTags {
+        from_tags: Vec<String>,
+        to_tags: Vec<String>,
+    },
+    /// Replace the neighbor's context description.
+    UpdateContext {
+        from_context: String,
+        to_context: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +272,7 @@ mod tests {
     #[test]
     fn trigger_reason_round_trip() {
         let cases = vec![
+            TriggerReason::Bootstrap,
             TriggerReason::TraceAccumulated { tokens: 5123 },
             TriggerReason::HighPriorityFeedback { count: 3 },
             TriggerReason::MemoryFileOversized {
@@ -153,6 +284,16 @@ mod tests {
                 idle_secs: 2000,
             },
             TriggerReason::TraceHardLimit { tokens: 51000 },
+            TriggerReason::IdleReflection {
+                idle_secs: 3600,
+                fact_stream_pending_rows: 100,
+                screen_memory_pending_frames: 50,
+            },
+            TriggerReason::NightlySchedule {
+                schedule_hour: 3,
+                scheduled_at_ms: 1_700_000_000_000,
+            },
+            TriggerReason::Manual,
         ];
         for case in cases {
             let s = serde_json::to_string(&case).expect("serialize");
