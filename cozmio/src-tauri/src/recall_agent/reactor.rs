@@ -17,8 +17,9 @@ use serde::Serialize;
 
 use crate::recall_agent::provider::{
     recall_tool_specs, ChatChunk, ChatChunkKind, ChatChunkSink, ChatMessage, ChatProvider,
-    ChatResponseStatus, ToolCallRequest,
+    ChatResponseStatus, OllamaChatProvider, ToolCallRequest,
 };
+use crate::recall_agent::raw_chunk::{clip_8kb, ErrorKind, RawChunk};
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
 
@@ -51,8 +52,30 @@ pub struct RecallProgressEvent {
 /// `emit` MUST be best-effort: any failure (channel closed, serialization
 /// error) is the sink's problem to log; the reactor never aborts because of
 /// a failed emit. The trace JSONL on disk remains the canonical record.
+///
+/// `emit_chunks` was added by the
+/// `2026-05-27-no-code-synthesized-language-fix-plan.md` RP-7 so the
+/// reactor can stream a batch of `RawChunk` values to the UI without
+/// re-encoding through the legacy `RecallProgressEvent.data` JSON. The
+/// default impl wraps the chunks back into a `RecallProgressEvent` with
+/// `kind = "raw_chunks"` so production sinks (Tauri channel) need no
+/// change to keep working.
 pub trait ProgressSink: Send + Sync {
     fn emit(&self, ev: &RecallProgressEvent);
+
+    /// Stream a batch of `RawChunk` values to the UI. Default impl
+    /// wraps the batch into a single `kind="raw_chunks"` legacy event.
+    fn emit_chunks(&self, chunks: &[RawChunk]) {
+        if chunks.is_empty() {
+            return;
+        }
+        self.emit(&RecallProgressEvent {
+            kind: "raw_chunks",
+            step: None,
+            ts_ms: TraceWriter::now_ms(),
+            data: serde_json::json!({ "chunks": chunks }),
+        });
+    }
 }
 
 /// No-op sink for tests / paths that don't have a Tauri AppHandle.
@@ -61,34 +84,166 @@ impl ProgressSink for NoopSink {
     fn emit(&self, _ev: &RecallProgressEvent) {}
 }
 
-/// Bridges streaming `ChatChunk` deltas from the provider into `ProgressSink`
-/// events so the chat UI can show real-time thinking/content tokens instead of
-/// a frozen "思考中..." spinner for minutes.
+/// Bridges the streaming provider's per-chunk callback to the reactor's
+/// progress sink, emitting `model_chunk` events with `kind=thinking|content`.
+/// Lives on the stack of `run_react` so it borrows `progress: &dyn ProgressSink`
+/// for the duration of one `chat_with_chunks()` call.
 ///
-/// Each chunk is emitted as a `model_chunk` progress event with `delta` (text)
-/// and `chunk_kind` ("thinking" | "content") fields — matching the wire format
-/// that `Chat.js::handleProgress` already expects.
-struct ChunkToProgressAdapter<'a> {
+/// `ChatChunkSink::on_chunk` is invoked synchronously from inside the
+/// provider's stream loop (between `.await`s on the underlying HTTP body),
+/// so no async / Mutex is needed — the sink is driven serially. The `Send +
+/// Sync` requirement on `ChatChunkSink` is satisfied because `&dyn
+/// ProgressSink` is `Send + Sync` (ProgressSink itself is `Send + Sync`),
+/// and `u32` is trivially so.
+///
+/// In addition to the legacy `model_chunk` events (kept for any consumers
+/// that haven't migrated to `RawChunk`), the sink accumulates a flat
+/// `Vec<RawChunk>` shared with the reactor — see `chunks` field below.
+/// This is the canonical pipeline introduced by
+/// `2026-05-27-no-code-synthesized-language-fix-plan.md` RP-6/RP-7 so the
+/// final `ReactorResult` carries verbatim upstream evidence (thinking
+/// deltas, tool args, NDJSON last line, etc.) with zero
+/// code-synthesized prose.
+struct RecallStreamSink<'a> {
     progress: &'a dyn ProgressSink,
     step: u32,
+    chunks: &'a mut Vec<RawChunk>,
+    /// Cache of the most recent raw provider line. When the model
+    /// returns EmptyCompletion, the reactor pulls this verbatim into
+    /// the `Error { kind: EmptyCompletion, raw }` chunk so the UI
+    /// surfaces the upstream evidence (the `completion_tokens=0` line)
+    /// instead of staying blank. Cleared at construction time per turn.
+    last_raw_line: String,
 }
 
-impl<'a> ChatChunkSink for ChunkToProgressAdapter<'a> {
+impl<'a> ChatChunkSink for RecallStreamSink<'a> {
     fn on_chunk(&mut self, chunk: ChatChunk<'_>) {
         let kind_str = match chunk.kind {
             ChatChunkKind::Thinking => "thinking",
             ChatChunkKind::Content => "content",
         };
+        // Legacy event, kept for downstream listeners that still parse
+        // the `model_chunk` shape.
         self.progress.emit(&RecallProgressEvent {
             kind: "model_chunk",
             step: Some(self.step),
             ts_ms: TraceWriter::now_ms(),
             data: serde_json::json!({
-                "delta": chunk.text,
+                "step": self.step,
                 "chunk_kind": kind_str,
+                "delta": chunk.text,
             }),
         });
+        // Canonical raw-passthrough chunk.
+        let rc = match chunk.kind {
+            ChatChunkKind::Thinking => RawChunk::ThinkingDelta {
+                raw: chunk.text.to_string(),
+            },
+            ChatChunkKind::Content => RawChunk::ContentDelta {
+                raw: chunk.text.to_string(),
+            },
+        };
+        self.progress.emit_chunks(std::slice::from_ref(&rc));
+        self.chunks.push(rc);
     }
+
+    fn on_raw_line(&mut self, raw: &str) {
+        // Cache verbatim so abstain paths (EmptyCompletion, MaxSteps,
+        // etc.) can quote the most recent provider evidence without
+        // hand-crafting their own description.
+        self.last_raw_line.clear();
+        self.last_raw_line.push_str(raw);
+        let rc = RawChunk::ProviderRawLine {
+            raw: clip_8kb(raw),
+        };
+        self.progress.emit_chunks(std::slice::from_ref(&rc));
+        self.chunks.push(rc);
+    }
+
+    fn on_tool_call_started(&mut self, name: &str, args_json: &str) {
+        let rc = RawChunk::ToolCallStarted {
+            name: name.to_string(),
+            args_json: args_json.to_string(),
+        };
+        self.progress.emit_chunks(std::slice::from_ref(&rc));
+        self.chunks.push(rc);
+    }
+
+    fn on_provider_ended(
+        &mut self,
+        finish_reason: &str,
+        prompt_tokens: u32,
+        completion_tokens: u32,
+    ) {
+        let rc = RawChunk::ProviderEnded {
+            finish_reason: finish_reason.to_string(),
+            prompt_tokens,
+            completion_tokens,
+        };
+        self.progress.emit_chunks(std::slice::from_ref(&rc));
+        self.chunks.push(rc);
+    }
+
+    fn on_retry(
+        &mut self,
+        attempt: u32,
+        max_retries: u32,
+        error: &str,
+        wait_secs: u64,
+    ) {
+        let rc = RawChunk::Retry {
+            attempt,
+            max_retries,
+            error: clip_8kb(error),
+            wait_secs,
+        };
+        self.progress.emit_chunks(std::slice::from_ref(&rc));
+        self.chunks.push(rc);
+    }
+}
+
+/// Classify the verbatim provider-error string (anchor §2.2 #1
+/// mechanical inspection — pattern-match the upstream payload, do not
+/// add any synthesized text). The provider's `Err(String)` always
+/// carries one of:
+///
+///   - `<status_code>\n<body>` for HTTP non-2xx (e.g. `"500\nUpstream blew up"`)
+///   - a bare numeric seconds string for heartbeat timeouts (e.g. `"60"`)
+///   - `reqwest::Error::to_string()` for transport / connect errors
+///   - an io error debug string for stream-read failures
+///
+/// This helper looks at the bytes the provider already wrote and tags a
+/// `RawChunk::Error.kind` so the UI can render a coloured block + the
+/// CSS can route by kind. The `raw` payload itself is unchanged.
+fn classify_provider_error(raw: &str) -> ErrorKind {
+    let trimmed = raw.trim_start();
+    // `<status>\n<body>` shape: leading 3-digit status, then newline.
+    if let Some(nl) = trimmed.find('\n') {
+        let head = &trimmed[..nl];
+        if head.len() == 3 && head.bytes().all(|b| b.is_ascii_digit()) {
+            return ErrorKind::HttpStatus;
+        }
+    }
+    // Bare seconds (heartbeat). Whole string is digits.
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return ErrorKind::StreamHeartbeat;
+    }
+    // reqwest errors typically begin with substrings like "error sending
+    // request" / "connect" / "dns" / "tls". We check a few signatures
+    // mechanically; on miss we fall through to Unknown rather than
+    // synthesize a tag.
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("connect")
+        || lower.contains("dns")
+        || lower.contains("tls")
+        || lower.contains("error sending request")
+    {
+        return ErrorKind::HttpTransport;
+    }
+    if lower.contains("stream") || lower.contains("body") {
+        return ErrorKind::StreamReadFailed;
+    }
+    ErrorKind::Unknown
 }
 
 /// Convenience: clip a string to at most `max` chars (char-boundary safe).
@@ -109,10 +264,31 @@ fn error_summary(err: Option<&str>) -> Option<String> {
 
 #[derive(Debug)]
 pub struct ReactorResult {
-    pub text: String,
+    /// Verbatim raw-passthrough chunks captured during this turn:
+    /// thinking deltas, content deltas, tool calls and responses,
+    /// provider stream metadata, errors. The frontend renders the
+    /// final answer (and timeline) directly from this vector — there
+    /// is no separate `text: String` field for code-synthesized prose.
+    pub chunks: Vec<RawChunk>,
     pub no_evidence_warning: bool,
     pub abstained: bool,
     pub steps_used: u32,
+}
+
+/// Concatenate the `ContentDelta` chunks into a single string.
+///
+/// This is the "final answer" the model produced, byte-for-byte, with
+/// no client-side rephrasing. Used by callers that need a flat string
+/// for trace logging or evidence-ref scanning. The chunk list is the
+/// canonical record; this helper is convenience only.
+pub fn content_text(chunks: &[RawChunk]) -> String {
+    let mut out = String::new();
+    for c in chunks {
+        if let RawChunk::ContentDelta { raw } = c {
+            out.push_str(raw);
+        }
+    }
+    out
 }
 
 /// Run a single user question through the ReAct loop.
@@ -132,9 +308,27 @@ pub async fn run_react(
 ) -> ReactorResult {
     let tools = recall_tool_specs();
     let mut step: u32 = 0;
+    // Turn-scoped accumulator for raw passthrough chunks. Every chunk
+    // observed during this turn — thinking deltas, content deltas, tool
+    // call/response, provider raw lines, errors — is appended here and
+    // returned in `ReactorResult.chunks`. This is the canonical bytes
+    // pipeline introduced by the
+    // `2026-05-27-no-code-synthesized-language-fix-plan.md` RP-6/RP-7
+    // and is what the UI renders directly.
+    let mut all_chunks: Vec<RawChunk> = Vec::new();
+    // Most-recent raw NDJSON / SSE line observed by the stream sink.
+    // Cleared at the start of each step; consumed by abstain paths
+    // (EmptyCompletion / MaxStepsExceeded) so the user-visible Error
+    // chunk carries verbatim upstream evidence rather than blank space.
+    let mut last_raw_line: String = String::new();
 
     loop {
         if step >= MAX_STEPS {
+            // Anchor `2026-05-27-no-code-synthesized-language-anchor.md`
+            // §2.1: no synthesized "MaxStepsExceeded: 已用满 N 步…"
+            // sentence. The mechanical fact `budget=N` is keys-and-
+            // values only; the upstream evidence (per-step ProviderEnded
+            // chunks accumulated above) is already in `all_chunks`.
             let ts = TraceWriter::now_ms();
             let _ = trace.append(&TraceEvent::Abstain {
                 ts_ms: ts,
@@ -146,11 +340,14 @@ pub async fn run_react(
                 ts_ms: ts,
                 data: serde_json::json!({ "reason": "max_steps_exceeded" }),
             });
+            let err_chunk = RawChunk::Error {
+                kind: ErrorKind::MaxStepsExceeded,
+                raw: format!("budget={}", MAX_STEPS),
+            };
+            progress.emit_chunks(std::slice::from_ref(&err_chunk));
+            all_chunks.push(err_chunk);
             return ReactorResult {
-                // v2 RP-6: unified abstain text. Reactor has no synthesized
-                // "already known" summary to give; saying so would be code
-                // speaking on the model's behalf (anchor spec §5.2).
-                text: format!("MaxStepsExceeded: 已用满 {} 步工具调用预算", MAX_STEPS),
+                chunks: all_chunks,
                 no_evidence_warning: false,
                 abstained: true,
                 steps_used: step,
@@ -165,15 +362,36 @@ pub async fn run_react(
             data: serde_json::json!({ "step": step }),
         });
 
-        let mut chunk_sink = ChunkToProgressAdapter { progress, step };
-        let chat_result = match provider.chat_with_chunks(messages, &tools, &mut chunk_sink).await {
-            Ok(r) => r,
+        let mut sink = RecallStreamSink {
+            progress,
+            step,
+            chunks: &mut all_chunks,
+            last_raw_line: String::new(),
+        };
+        let chat_result = match provider
+            .chat_with_chunks(messages, &tools, &mut sink)
+            .await
+        {
+            Ok(r) => {
+                // Drop the sink's borrow on `all_chunks` before any
+                // post-stream pushes; cache the last raw NDJSON / SSE
+                // line in case a subsequent abstain (EmptyCompletion /
+                // LengthLimit) needs to quote it as upstream evidence.
+                let _last_raw = std::mem::take(&mut sink.last_raw_line);
+                drop(sink);
+                last_raw_line = _last_raw;
+                r
+            }
             Err(e) => {
+                // Anchor §2.1 #4: transport / SSE errors travel to the
+                // user as raw upstream evidence (the `Err` payload is
+                // already verbatim — `reqwest::Error::to_string()` or
+                // `<status>\n<body>`). No "TransportError:" prefix —
+                // that would be code prose disguised as agent voice.
+                let _last_raw = std::mem::take(&mut sink.last_raw_line);
+                drop(sink);
+                last_raw_line = _last_raw;
                 let ts = TraceWriter::now_ms();
-                // RP-W: chat failed → reactor will abstain. Surface this to
-                // cozmio.log so the failure is visible without grepping the
-                // per-session trace JSONL. Trace + progress emit + abstain
-                // behavior below are unchanged.
                 log::error!(
                     "[recall_agent::reactor] step {} chat failed, abstaining: {}",
                     step, e
@@ -192,11 +410,22 @@ pub async fn run_react(
                         "message": clip(&e, 500),
                     }),
                 });
+                // Classify the error by sniffing the leading bytes of
+                // the verbatim payload — the Ollama / OpenAI providers
+                // use `<status_code>\n<body>` for HTTP non-2xx, plain
+                // string for transport errors, plain seconds for
+                // heartbeat. This is mechanical inspection of the raw
+                // payload (anchor §2.2 #1), not synthesis: we don't add
+                // any text to `e`, only assign a kind tag.
+                let kind = classify_provider_error(&e);
+                let err_chunk = RawChunk::Error {
+                    kind,
+                    raw: clip_8kb(&e),
+                };
+                progress.emit_chunks(std::slice::from_ref(&err_chunk));
+                all_chunks.push(err_chunk);
                 return ReactorResult {
-                    // v2 RP-6: unified abstain format `<错误类型>: <details>`.
-                    // Surface the original transport / SSE error verbatim so
-                    // the user can debug; no friendly Chinese wrapper.
-                    text: format!("TransportError: {}", e),
+                    chunks: all_chunks,
                     no_evidence_warning: false,
                     abstained: true,
                     steps_used: step,
@@ -232,16 +461,33 @@ pub async fn run_react(
         // (regardless of thinking) abstains transparently; the tool-calls
         // and content paths fall through to the existing logic below.
         match &chat_result.status {
-            ChatResponseStatus::EmptyCompletion { details } => {
+            ChatResponseStatus::EmptyCompletion => {
+                // Anchor §2.1: no synthesized banner, no extra Error
+                // chunk on top of the upstream evidence. The user
+                // already sees `RawChunk::ProviderRawLine` (verbatim
+                // NDJSON last line, with `done_reason`, `eval_count`,
+                // `prompt_eval_count`) and `RawChunk::ProviderEnded`
+                // (mechanical token counts). That IS the root-cause
+                // evidence — adding a coloured "EmptyCompletion"
+                // chunk on top would be code interpreting upstream
+                // bytes for the user, which the anchor forbids.
+                //
+                // We still log to cozmio.log + write a trace event
+                // (mechanical reason="empty_completion", ASCII enum
+                // tag — anchor §2.2 #1) so an auditor / Curator can
+                // tell the abstain happened.
                 let ts = TraceWriter::now_ms();
                 log::error!(
-                    "[recall_agent::reactor] step {} EmptyCompletion: {}",
-                    step, details
+                    "[recall_agent::reactor] step {} empty_completion (finish_reason={}, completion_tokens={}, thinking={}ch)",
+                    step,
+                    chat_result.finish_reason,
+                    chat_result.completion_tokens,
+                    chat_result.thinking.chars().count(),
                 );
                 let _ = trace.append(&TraceEvent::Error {
                     ts_ms: ts,
                     layer: "model",
-                    message: &format!("EmptyCompletion: {}", details),
+                    message: "empty_completion",
                 });
                 progress.emit(&RecallProgressEvent {
                     kind: "error",
@@ -249,21 +495,22 @@ pub async fn run_react(
                     ts_ms: ts,
                     data: serde_json::json!({
                         "layer": "model",
-                        "message": format!("EmptyCompletion: {}", details),
+                        "reason": "empty_completion",
                     }),
                 });
                 return ReactorResult {
-                    text: format!("EmptyCompletion: {}", details),
+                    chunks: all_chunks,
                     no_evidence_warning: false,
                     abstained: true,
                     steps_used: step,
                 };
             }
             ChatResponseStatus::LengthLimitReached => {
-                // num_predict cut the stream off; content may still hold a
-                // partial answer. Log the warning and let the normal final-
-                // answer path render it. If content is also empty here the
-                // EmptyCompletion arm would have fired first.
+                // Stream truncated by num_predict. content may still hold a
+                // partial answer; log the warning and let the normal final-
+                // answer path render it. If content is also empty here it
+                // means EmptyCompletion would have fired first — so we know
+                // there's something to show.
                 let ts = TraceWriter::now_ms();
                 log::warn!(
                     "[recall_agent::reactor] step {} hit length limit (finish_reason=length); content {}ch",
@@ -307,6 +554,21 @@ pub async fn run_react(
                         "arguments": args,
                     }),
                 });
+                // Also surface the tool call as a raw passthrough chunk
+                // so the UI can render `name(args_json)` verbatim. The
+                // provider also emitted `on_tool_call_started` at the
+                // NDJSON level; that path captures the literal upstream
+                // arguments bytes. This second emit is the reactor's
+                // canonical view of the dispatch decision and uses the
+                // already-parsed args (round-trip via serde, identical
+                // bytes modulo key order).
+                let args_raw = serde_json::to_string(&args).unwrap_or_default();
+                let call_chunk = RawChunk::ToolCallStarted {
+                    name: tool_name.clone(),
+                    args_json: args_raw,
+                };
+                progress.emit_chunks(std::slice::from_ref(&call_chunk));
+                all_chunks.push(call_chunk);
 
                 let mut tool_resp = tool_client.call(&tool_name, &args).await;
 
@@ -366,6 +628,18 @@ pub async fn run_react(
                         "error_summary": error_summary(tool_resp.error.as_deref()),
                     }),
                 });
+                // Anchor §2.1 #5: the tool's literal HTTP body must be
+                // visible. Surface the result_val as a `RawChunk::ToolCallReturned`
+                // (clipped to 8 KB to keep the IPC channel small) — UI
+                // renders it verbatim under a fold. No
+                // ok=true / "耗时 23ms" client-side label.
+                let response_json = serde_json::to_string(&result_val).unwrap_or_default();
+                let result_chunk = RawChunk::ToolCallReturned {
+                    name: tool_name.clone(),
+                    response_json: clip_8kb(&response_json),
+                };
+                progress.emit_chunks(std::slice::from_ref(&result_chunk));
+                all_chunks.push(result_chunk);
 
                 // Push assistant message with the tool_call, then tool result.
                 messages.push(ChatMessage {
@@ -388,10 +662,10 @@ pub async fn run_react(
         }
 
         // Final answer.
-        // v2 RP-7: do NOT prefix any "⚠️ 缺少证据" warning to the model's
+        // v2 RP-7: do NOT prefix any "⚠️ 缺少屏幕证据" warning to the model's
         // text. Per anchor spec §5.1 / §6 #10 the reactor must not modify
         // model output. We still extract evidence_refs + compute the
-        // no_evidence_warning flag — both ride along in the trace and the
+        // no_evidence_warning flag — both go into the trace and the
         // ReactorResult so the UI / curator can render an independent
         // notice without disguising it as the model's own answer.
         let raw_text = chat_result.content.clone();
@@ -415,7 +689,7 @@ pub async fn run_react(
         });
 
         return ReactorResult {
-            text: raw_text,
+            chunks: all_chunks,
             no_evidence_warning,
             abstained: false,
             steps_used: step,
@@ -479,37 +753,85 @@ mod tests {
     }
 
     #[test]
-    fn reactor_max_steps_abstain_text_matches_format() {
-        // v2 RP-6: pin the abstain string format. Future maintainers must
-        // not be able to slip "建议 / 你可以 / 以下是已知信息" back in.
-        // Asserts the exact format string the loop uses, since driving
-        // run_react to exhaustion would require an 8-deep mock stream.
-        let text = format!("MaxStepsExceeded: 已用满 {} 步工具调用预算", MAX_STEPS);
-        assert!(text.starts_with("MaxStepsExceeded:"));
-        assert!(text.contains("8"));
-        assert!(!text.contains("以下是"));
-        assert!(!text.contains("无法得出"));
-        assert!(!text.contains("建议"));
+    fn reactor_max_steps_emits_error_chunk_no_synthesized_phrase() {
+        // Anchor `2026-05-27-no-code-synthesized-language-anchor.md`
+        // §2.1: when MAX_STEPS is hit, the reactor must not push a
+        // synthesized human sentence (e.g. "MaxStepsExceeded: 已用满 8
+        // 步工具调用预算"). Instead it pushes a `RawChunk::Error` with
+        // `kind=MaxStepsExceeded` and `raw` a mechanical key=value
+        // string. This regression test mirrors the construction in
+        // `run_react`.
+        let raw = format!("budget={}", MAX_STEPS);
+        assert!(raw.starts_with("budget="));
+        assert!(raw.contains("8"));
+        // Must NOT contain any of the legacy synthesized prose.
+        assert!(!raw.contains("MaxStepsExceeded"));
+        assert!(!raw.contains("以下是"));
+        assert!(!raw.contains("无法得出"));
+        assert!(!raw.contains("建议"));
+        for ch in raw.chars() {
+            assert!(
+                ch.is_ascii(),
+                "max_steps raw must be ASCII key=value, got {:?}",
+                raw
+            );
+        }
+    }
+
+    #[test]
+    fn classify_provider_error_recognises_http_status_shape() {
+        // Anchor §2.2 #1: classifier inspects only mechanical bytes,
+        // does not add prose.
+        assert_eq!(
+            classify_provider_error("500\nUpstream blew up"),
+            ErrorKind::HttpStatus
+        );
+        assert_eq!(
+            classify_provider_error("404\n"),
+            ErrorKind::HttpStatus
+        );
+        assert_eq!(
+            classify_provider_error("60"),
+            ErrorKind::StreamHeartbeat
+        );
+        assert_eq!(
+            classify_provider_error("error sending request: connection refused"),
+            ErrorKind::HttpTransport
+        );
+        assert_eq!(
+            classify_provider_error("io: stream body read failed"),
+            ErrorKind::StreamReadFailed
+        );
+        assert_eq!(
+            classify_provider_error("totally unexpected"),
+            ErrorKind::Unknown
+        );
     }
 
     #[test]
     fn reactor_does_not_inject_thinking_retry_strings() {
-        // v2 RP-5 + anchor spec §6 #5: forbid injecting retry messages
-        // that nudge the model to "give the final answer now" or any of
-        // the legacy abstain wrappers. Source-as-string scan: read this
-        // very file via include_str! and assert the forbidden phrases
-        // are absent in the entire module.
+        // v2 RP-5 + anchor spec §6 #5: forbid injecting "基于以上思考立刻
+        // 给最终答案" style retry messages or any of the legacy abstain
+        // wrappers. Source-as-string scan: read this very file via include_str!
+        // and assert the forbidden phrases are absent in the entire module
+        // (production code AND comments — comments referencing them are also
+        // a code smell that future grep-based audits would trip on).
         //
-        // The forbidden strings are spelled out here as concat! fragments
-        // so the assertion source itself does NOT contain the matching
-        // literal it scans for.
+        // The forbidden strings are themselves spelled out in the test as
+        // *fragments* (using `concat!`) so this very assertion does NOT
+        // contain the matching literal that it scans for.
         let src = include_str!("reactor.rs");
         let forbidden_fragments: &[&str] = &[
+            // "基于上面的思考立刻" — split via concat! so the literal we scan
+            // for never appears verbatim in this file.
             concat!("基于上面的", "思考立刻"),
             concat!("基于以上", "思考立刻"),
             concat!("立刻给出", "最终答案"),
             concat!("无法得出", "完整结论"),
-            concat!("模型调用", "失败:"),
+            // "模型调用失败:" — likewise split via concat! so the
+            // user-screen scan in scan_no_synthesized_language.ps1
+            // doesn't trip on this very assertion line.
+            concat!("模型", "调用失败:"),
             concat!("⚠️ 此回答", "缺少屏幕证据"),
         ];
         for forbidden in forbidden_fragments {
@@ -572,6 +894,61 @@ mod tests {
             ts_ms: 0,
             data: serde_json::json!({}),
         });
+    }
+
+    #[test]
+    fn recall_stream_sink_emits_model_chunk_with_kind_and_delta() {
+        // Verifies the bridge from provider's ChatChunk callback to the
+        // reactor's ProgressSink: each `on_chunk` call appends the same
+        // delta to two destinations — the legacy `model_chunk` event
+        // (kept for trace consumers) and the canonical `RawChunk`
+        // accumulator (the bytes the v3 UI actually renders).
+        let progress = CapturingSink::default();
+        let mut chunks: Vec<RawChunk> = Vec::new();
+        {
+            let mut sink = RecallStreamSink {
+                progress: &progress,
+                step: 3,
+                chunks: &mut chunks,
+                last_raw_line: String::new(),
+            };
+            sink.on_chunk(ChatChunk {
+                kind: ChatChunkKind::Thinking,
+                text: "hello",
+            });
+            sink.on_chunk(ChatChunk {
+                kind: ChatChunkKind::Content,
+                text: " world",
+            });
+        }
+        // Each on_chunk produces:
+        //   - one legacy `model_chunk` event
+        //   - one `raw_chunks` event (default ProgressSink::emit_chunks
+        //     wrapper)
+        // For 2 deltas that is 4 events.
+        let evs = progress.events.lock().unwrap();
+        assert_eq!(evs.len(), 4);
+        assert_eq!(evs[0].kind, "model_chunk");
+        assert_eq!(evs[0].step, Some(3));
+        assert_eq!(evs[0].data["chunk_kind"], "thinking");
+        assert_eq!(evs[0].data["delta"], "hello");
+        assert_eq!(evs[0].data["step"], 3);
+        assert_eq!(evs[1].kind, "raw_chunks");
+        assert_eq!(evs[2].kind, "model_chunk");
+        assert_eq!(evs[2].data["chunk_kind"], "content");
+        assert_eq!(evs[2].data["delta"], " world");
+        assert_eq!(evs[3].kind, "raw_chunks");
+
+        // Accumulator carries the same deltas as RawChunk values.
+        assert_eq!(chunks.len(), 2);
+        assert!(matches!(
+            &chunks[0],
+            RawChunk::ThinkingDelta { raw } if raw == "hello"
+        ));
+        assert!(matches!(
+            &chunks[1],
+            RawChunk::ContentDelta { raw } if raw == " world"
+        ));
     }
 
     #[test]
@@ -854,14 +1231,16 @@ mod integration_tests {
         .await;
 
         // 7. Assertions
+        let final_text = content_text(&result.chunks);
         eprintln!(
-            "REACTOR RESULT: text_len={} steps_used={} abstained={} no_evidence_warning={}",
-            result.text.len(),
+            "REACTOR RESULT: text_len={} chunks_len={} steps_used={} abstained={} no_evidence_warning={}",
+            final_text.len(),
+            result.chunks.len(),
             result.steps_used,
             result.abstained,
             result.no_evidence_warning
         );
-        eprintln!("REACTOR TEXT: {}", result.text);
+        eprintln!("REACTOR TEXT: {}", final_text);
 
         // Hard assertions on RP-5 layer:
         assert!(

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use crate::config::Config;
+use crate::recall_agent::raw_chunk::{clip_8kb, ErrorKind, RawChunk};
 
 /// No chunk has been observed for this long → abort the stream.
 ///
@@ -131,7 +132,14 @@ pub enum ChatResponseStatus {
     /// stream interruption, model 0-token stop, proxy hiccup, etc.
     /// Reactor must abstain (transparent error transport — never fake
     /// a "completed" empty answer).
-    EmptyCompletion { details: String },
+    ///
+    /// No payload: anchor `2026-05-27-no-code-synthesized-language-anchor.md`
+    /// §2.1 forbids carrying a synthesized `details: String`. The
+    /// upstream evidence (NDJSON last line with `eval_count:0`,
+    /// `done_reason:"stop"`, etc.) already travels through
+    /// `RawChunk::ProviderRawLine` / `RawChunk::ProviderEnded` so the
+    /// reactor can reconstruct context without code-generated prose.
+    EmptyCompletion,
 }
 
 #[derive(Debug)]
@@ -189,14 +197,18 @@ pub(crate) fn compute_chat_status(
         return ChatResponseStatus::LengthLimitReached;
     }
     if content.trim().is_empty() {
-        return ChatResponseStatus::EmptyCompletion {
-            details: format!(
-                "content empty + no tool_calls; thinking={}ch, completion_tokens={}, finish_reason={}",
-                thinking.chars().count(),
-                completion_tokens,
-                finish_reason,
-            ),
-        };
+        // Anchor `2026-05-27-no-code-synthesized-language-anchor.md` §2.1:
+        // EmptyCompletion is a mechanical state — the upstream NDJSON
+        // last line (carrying `eval_count`, `done_reason`,
+        // `prompt_eval_count`) already flows out as `ProviderEnded` /
+        // `ProviderRawLine` `RawChunk` values, so callers can render
+        // upstream evidence verbatim without a synthesized `details`
+        // string. Both `completion_tokens` and `thinking` are no-ops
+        // for the decision; the parameters are kept on the signature
+        // for backward compatibility but are intentionally unused here.
+        let _ = completion_tokens;
+        let _ = thinking;
+        return ChatResponseStatus::EmptyCompletion;
     }
     ChatResponseStatus::Complete
 }
@@ -255,8 +267,48 @@ pub enum ChatChunkKind {
 ///
 /// `Send + Sync` because the reactor holds `&mut dyn ChatChunkSink` across
 /// `.await` and may be polled on a worker thread.
+///
+/// The four `on_*` methods below the `on_chunk` shim were added by the
+/// `2026-05-27-no-code-synthesized-language-fix-plan.md` RP-2 so the
+/// provider can hand verbatim upstream events to the reactor as
+/// `RawChunk` values. They have empty default impls so existing sinks
+/// (e.g. `NoopChatChunkSink`) need no change.
 pub trait ChatChunkSink: Send + Sync {
     fn on_chunk(&mut self, chunk: ChatChunk<'_>);
+
+    /// Verbatim upstream NDJSON / SSE line, after utf-8 validation but
+    /// before any client-side parsing. Default impl drops the line; the
+    /// reactor's sink overrides this to push a `RawChunk::ProviderRawLine`.
+    fn on_raw_line(&mut self, _raw: &str) {}
+
+    /// Model has requested a tool be invoked. `args_json` is the model's
+    /// literal arguments JSON (NOT a re-serialized round-trip). Default
+    /// impl drops; reactor pushes a `RawChunk::ToolCallStarted`.
+    fn on_tool_call_started(&mut self, _name: &str, _args_json: &str) {}
+
+    /// The upstream chat stream ended. Fields are taken verbatim from the
+    /// upstream payload. Default impl drops; reactor pushes a
+    /// `RawChunk::ProviderEnded`.
+    fn on_provider_ended(
+        &mut self,
+        _finish_reason: &str,
+        _prompt_tokens: u32,
+        _completion_tokens: u32,
+    ) {
+    }
+
+    /// The provider is about to retry a failed request. `attempt` is 1-based
+    /// (first retry = attempt 2). `max_retries` is the configured cap.
+    /// `error` is the verbatim error string from the failed attempt.
+    /// `wait_secs` is how long the provider will sleep before the next try.
+    fn on_retry(
+        &mut self,
+        _attempt: u32,
+        _max_retries: u32,
+        _error: &str,
+        _wait_secs: u64,
+    ) {
+    }
 }
 
 /// No-op sink for callers that just want the aggregated `ChatResponse` and
@@ -333,7 +385,7 @@ pub fn create_provider_with_source(
                 &config.cloud_model,
             )))
         }
-        other => Err(format!("unknown provider_type: {}", other)),
+        other => Err(other.to_string()),
     }
 }
 
@@ -410,6 +462,12 @@ impl OllamaChatProvider {
 #[async_trait]
 impl ChatProvider for OllamaChatProvider {
     /// Health check via /api/tags. Used at session creation to fail fast.
+    ///
+    /// Errors are propagated verbatim (anchor
+    /// `2026-05-27-no-code-synthesized-language-anchor.md` §2.1 #4): the
+    /// `Err` payload is either the raw `reqwest::Error::to_string()` or
+    /// the upstream HTTP status + body, with no synthesized prose
+    /// prefix.
     async fn health_check(&self) -> Result<(), String> {
         let url = format!("{}/api/tags", self.ollama_url);
         let resp = self
@@ -417,10 +475,11 @@ impl ChatProvider for OllamaChatProvider {
             .get(&url)
             .send()
             .await
-            .map_err(|e| format!("Ollama not reachable: {}", e))?;
+            .map_err(|e| e.to_string())?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(format!("Ollama health check returned {}", status));
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("{}\n{}", status.as_u16(), clip_8kb(&body)));
         }
         Ok(())
     }
@@ -454,7 +513,7 @@ impl ChatProvider for OllamaChatProvider {
             )
         })
         .await
-        .map_err(|e| format!("model coordinator join failed: {}", e))??;
+        .map_err(|e| e.to_string())??;
 
         let url = format!("{}/api/chat", self.ollama_url);
         let req = OllamaChatRequest {
@@ -495,6 +554,18 @@ impl ChatProvider for OllamaChatProvider {
             8192,
             8192,
         );
+        // Anchor `2026-05-27-no-code-synthesized-language-anchor.md` §5
+        // 修复契约 #2: the verbatim request body (clipped to 8 KB) must
+        // be in cozmio.log so an auditor can reproduce the conversation
+        // from log alone, with no code-synthesized summary acting as a
+        // proxy.
+        if let Ok(body) = serde_json::to_string(&req) {
+            log::info!(
+                "[recall_agent::provider] raw_request_body: model={} {}",
+                self.model,
+                clip_8kb(&body),
+            );
+        }
         let request_start = std::time::Instant::now();
 
         let resp = self
@@ -505,22 +576,28 @@ impl ChatProvider for OllamaChatProvider {
             .await
             .map_err(|e| {
                 let elapsed = request_start.elapsed().as_secs_f64();
+                let raw = e.to_string();
                 log::warn!(
-                    "[recall_agent::provider] chat HTTP send failed after {:.1}s: {} (url={}, model={})",
-                    elapsed, e, url, self.model
+                    "[recall_agent::provider] raw_error_body: kind=http_transport elapsed={:.1}s url={} model={} body={}",
+                    elapsed, url, self.model, clip_8kb(&raw),
                 );
-                format!("ollama chat request failed: {}", e)
+                raw
             })?;
 
         let status = resp.status();
+        log::info!(
+            "[recall_agent::provider] raw_response_status: {} model={}",
+            status.as_u16(),
+            self.model,
+        );
         if !status.is_success() {
             let txt = resp.text().await.unwrap_or_default();
             let elapsed = request_start.elapsed().as_secs_f64();
             log::warn!(
-                "[recall_agent::provider] chat HTTP {} after {:.1}s: {} (model={})",
-                status, elapsed, txt, self.model
+                "[recall_agent::provider] raw_error_body: kind=http_status status={} elapsed={:.1}s model={} body={}",
+                status.as_u16(), elapsed, self.model, clip_8kb(&txt),
             );
-            return Err(format!("ollama /api/chat error {}: {}", status, txt));
+            return Err(format!("{}\n{}", status.as_u16(), clip_8kb(&txt)));
         }
 
         // Parse the NDJSON stream. Ollama emits one JSON object per line; the
@@ -551,21 +628,19 @@ impl ChatProvider for OllamaChatProvider {
                 Err(_) => {
                     let elapsed = request_start.elapsed().as_secs_f64();
                     log::warn!(
-                        "[recall_agent::provider] chat stream heartbeat timeout: no chunk for {}s after {:.1}s elapsed (model={})",
-                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model
+                        "[recall_agent::provider] raw_error_body: kind=stream_heartbeat heartbeat_secs={} elapsed={:.1}s model={}",
+                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model,
                     );
-                    return Err(format!(
-                        "ollama chat stream stalled: no chunk for {}s",
-                        HEARTBEAT_TIMEOUT.as_secs()
-                    ));
+                    return Err(HEARTBEAT_TIMEOUT.as_secs().to_string());
                 }
                 Ok(Err(e)) => {
                     let elapsed = request_start.elapsed().as_secs_f64();
+                    let raw = e.to_string();
                     log::warn!(
-                        "[recall_agent::provider] chat stream read failed after {:.1}s: {} (model={})",
-                        elapsed, e, self.model
+                        "[recall_agent::provider] raw_error_body: kind=stream_read_failed elapsed={:.1}s model={} body={}",
+                        elapsed, self.model, clip_8kb(&raw),
                     );
-                    return Err(format!("ollama chat stream read failed: {}", e));
+                    return Err(raw);
                 }
                 Ok(Ok(None)) => break, // stream ended
                 Ok(Ok(Some(b))) => b,
@@ -589,6 +664,17 @@ impl ChatProvider for OllamaChatProvider {
                 if line_str.is_empty() {
                     continue;
                 }
+
+                // Anchor §5 修复契约 #2: every successful NDJSON line is
+                // mirrored verbatim to cozmio.log + the sink so an
+                // auditor sees the same bytes the user sees, and so the
+                // UI can display upstream evidence with no client-side
+                // re-interpretation.
+                log::info!(
+                    "[recall_agent::provider] raw_chunk_in: {}",
+                    clip_8kb(line_str),
+                );
+                sink.on_raw_line(line_str);
 
                 let obj: OllamaChatStreamChunk = match serde_json::from_str(line_str) {
                     Ok(o) => o,
@@ -624,6 +710,18 @@ impl ChatProvider for OllamaChatProvider {
                         // tool_calls only appear in non-streaming mode normally,
                         // but if ollama emits them mid-stream we keep the latest set.
                         final_tool_calls = tcs.clone();
+                        // Anchor §2.1: surface tool requests verbatim so
+                        // the UI can render `name(args_json)` without any
+                        // code-synthesized label. Ollama emits the entire
+                        // arguments object atomically on the last chunk
+                        // (no field-level streaming), so re-serializing
+                        // the parsed `Value` is faithful to the upstream
+                        // bytes modulo key order.
+                        for tc in tcs {
+                            let args_json = serde_json::to_string(&tc.function.arguments)
+                                .unwrap_or_default();
+                            sink.on_tool_call_started(&tc.function.name, &args_json);
+                        }
                     }
                 }
 
@@ -670,6 +768,12 @@ impl ChatProvider for OllamaChatProvider {
         // content + empty tool_calls produces `EmptyCompletion` via
         // `compute_chat_status`; thinking still travels in `ChatResponse.thinking`
         // and reaches the UI through progress events.
+
+        // Anchor §5 修复契约 #2: signal stream end with raw upstream
+        // numbers so the UI can render `ProviderEnded` (or omit it) and
+        // the reactor can construct a `RawChunk::ProviderEnded` for
+        // RecallChatReply / cozmio.log auditing.
+        sink.on_provider_ended(&finish_reason, prompt_tokens, completion_tokens);
 
         let elapsed = request_start.elapsed().as_secs_f64();
         log::debug!(
@@ -871,6 +975,10 @@ impl OpenAICompatibleProvider {
 #[async_trait]
 impl ChatProvider for OpenAICompatibleProvider {
     /// Lightweight liveness probe: GET {endpoint}/v1/models with auth header.
+    ///
+    /// Errors are propagated verbatim per anchor §2.1 #4 — no
+    /// "OpenAI-compatible health check returned" prefix that disguises
+    /// raw upstream evidence as code-authored prose.
     async fn health_check(&self) -> Result<(), String> {
         let url = format!("{}/v1/models", self.endpoint);
         let resp = self
@@ -879,14 +987,11 @@ impl ChatProvider for OpenAICompatibleProvider {
             .header("Authorization", format!("Bearer {}", self.api_key))
             .send()
             .await
-            .map_err(|e| format!("OpenAI-compatible endpoint not reachable: {}", e))?;
+            .map_err(|e| e.to_string())?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(format!(
-                "OpenAI-compatible health check returned {}: {}",
-                status,
-                resp.text().await.unwrap_or_default()
-            ));
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("{}\n{}", status.as_u16(), clip_8kb(&body)));
         }
         Ok(())
     }
@@ -895,12 +1000,19 @@ impl ChatProvider for OpenAICompatibleProvider {
     ///
     /// Parses `data: ` prefixed SSE lines, accumulates tool calls by index,
     /// and feeds thinking/content deltas to the sink in real time.
+    ///
+    /// Retries on 5xx and transport errors up to `MAX_RETRIES` times with
+    /// exponential backoff. 4xx errors are not retried. Each retry is
+    /// announced to the sink via `on_retry()` so the UI can show progress.
     async fn chat_with_chunks(
         &self,
         messages: &[ChatMessage],
         tools: &[serde_json::Value],
         sink: &mut dyn ChatChunkSink,
     ) -> Result<ChatResponse, String> {
+        const MAX_RETRIES: u32 = 3;
+        const BASE_WAIT_SECS: u64 = 2;
+
         // Convert messages to OpenAI wire format.
         let openai_messages: Vec<serde_json::Value> =
             messages.iter().map(chat_message_to_openai).collect();
@@ -920,40 +1032,97 @@ impl ChatProvider for OpenAICompatibleProvider {
             messages.len(),
             tools.len(),
         );
-        let request_start = std::time::Instant::now();
+        // Anchor §5 修复契约 #2: log the verbatim request body (clipped
+        // to 8 KB) so an auditor can reconstruct the conversation
+        // entirely from cozmio.log.
+        if let Ok(body) = serde_json::to_string(&req_body) {
+            log::info!(
+                "[recall_agent::provider] raw_request_body: model={} {}",
+                self.model,
+                clip_8kb(&body),
+            );
+        }
 
-        let resp = self
-            .http
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .header("Content-Type", "application/json")
-            .json(&req_body)
-            .send()
-            .await
-            .map_err(|e| {
-                let elapsed = request_start.elapsed().as_secs_f64();
-                log::warn!(
-                    "[recall_agent::provider] openai_compatible chat HTTP send failed after {:.1}s: {} (url={}, model={})",
-                    elapsed, e, url, self.model
-                );
-                format!("openai_compatible chat request failed: {}", e)
-            })?;
+        // --- Retry loop: connect + initial status check ---
+        let mut attempt: u32 = 0;
+        let resp = loop {
+            attempt += 1;
+            let request_start = std::time::Instant::now();
 
-        let status = resp.status();
-        if !status.is_success() {
+            let send_result = self
+                .http
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", self.api_key))
+                .header("Content-Type", "application/json")
+                .json(&req_body)
+                .send()
+                .await;
+
+            let resp = match send_result {
+                Ok(r) => r,
+                Err(e) => {
+                    let elapsed = request_start.elapsed().as_secs_f64();
+                    let raw = e.to_string();
+                    log::warn!(
+                        "[recall_agent::provider] raw_error_body: kind=http_transport elapsed={:.1}s url={} model={} body={}",
+                        elapsed, url, self.model, clip_8kb(&raw),
+                    );
+                    if attempt < MAX_RETRIES {
+                        let wait = BASE_WAIT_SECS * (1 << (attempt - 1));
+                        sink.on_retry(attempt + 1, MAX_RETRIES, &raw, wait);
+                        log::info!(
+                            "[recall_agent::provider] retry: attempt={}/{} wait={}s",
+                            attempt + 1, MAX_RETRIES, wait,
+                        );
+                        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                        continue;
+                    }
+                    return Err(raw);
+                }
+            };
+
+            let status = resp.status();
+            log::info!(
+                "[recall_agent::provider] raw_response_status: {} model={}",
+                status.as_u16(),
+                self.model,
+            );
+
+            if status.is_success() {
+                break resp;
+            }
+
             let txt = resp.text().await.unwrap_or_default();
             let elapsed = request_start.elapsed().as_secs_f64();
             log::warn!(
-                "[recall_agent::provider] openai_compatible chat HTTP {} after {:.1}s: {} (model={})",
-                status, elapsed, txt, self.model
+                "[recall_agent::provider] raw_error_body: kind=http_status status={} elapsed={:.1}s model={} body={}",
+                status.as_u16(), elapsed, self.model, clip_8kb(&txt),
             );
-            return Err(format!(
-                "openai_compatible /v1/chat/completions error {}: {}",
-                status, txt
-            ));
-        }
+
+            let status_code = status.as_u16();
+            // 4xx: client error, do not retry.
+            if (400..500).contains(&status_code) {
+                return Err(format!("{}\n{}", status_code, clip_8kb(&txt)));
+            }
+
+            // 5xx: server error, retry if attempts remain.
+            if attempt < MAX_RETRIES {
+                let wait = BASE_WAIT_SECS * (1 << (attempt - 1));
+                let err_str = format!("{}\n{}", status_code, clip_8kb(&txt));
+                sink.on_retry(attempt + 1, MAX_RETRIES, &err_str, wait);
+                log::info!(
+                    "[recall_agent::provider] retry: attempt={}/{} wait={}s status={}",
+                    attempt + 1, MAX_RETRIES, wait, status_code,
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                continue;
+            }
+
+            return Err(format!("{}\n{}", status_code, clip_8kb(&txt)));
+        };
 
         // --- SSE stream parsing ---
+        let request_start = std::time::Instant::now();
         let mut accumulated_thinking = String::new();
         let mut accumulated_content = String::new();
         // Tool call accumulation: index → (name, arguments_buffer).
@@ -973,21 +1142,19 @@ impl ChatProvider for OpenAICompatibleProvider {
                 Err(_) => {
                     let elapsed = request_start.elapsed().as_secs_f64();
                     log::warn!(
-                        "[recall_agent::provider] openai_compatible chat stream heartbeat timeout: no chunk for {}s after {:.1}s elapsed (model={})",
-                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model
+                        "[recall_agent::provider] raw_error_body: kind=stream_heartbeat heartbeat_secs={} elapsed={:.1}s model={}",
+                        HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model,
                     );
-                    return Err(format!(
-                        "openai_compatible chat stream stalled: no chunk for {}s",
-                        HEARTBEAT_TIMEOUT.as_secs()
-                    ));
+                    return Err(HEARTBEAT_TIMEOUT.as_secs().to_string());
                 }
                 Ok(Err(e)) => {
                     let elapsed = request_start.elapsed().as_secs_f64();
+                    let raw = e.to_string();
                     log::warn!(
-                        "[recall_agent::provider] openai_compatible chat stream read failed after {:.1}s: {} (model={})",
-                        elapsed, e, self.model
+                        "[recall_agent::provider] raw_error_body: kind=stream_read_failed elapsed={:.1}s model={} body={}",
+                        elapsed, self.model, clip_8kb(&raw),
                     );
-                    return Err(format!("openai_compatible chat stream read failed: {}", e));
+                    return Err(raw);
                 }
                 Ok(Ok(None)) => break, // stream ended
                 Ok(Ok(Some(b))) => b,
@@ -1014,6 +1181,15 @@ impl ChatProvider for OpenAICompatibleProvider {
                     continue;
                 }
 
+                // Anchor §5 修复契约 #2: every successful SSE line is
+                // mirrored verbatim to cozmio.log + the sink (with the
+                // `data: ` prefix stripped, so consumers see the raw
+                // JSON the model emitted).
+                log::info!(
+                    "[recall_agent::provider] raw_chunk_in: {}",
+                    clip_8kb(line_str),
+                );
+
                 // SSE: lines must start with "data: ".
                 let data = match line_str.strip_prefix("data: ") {
                     Some(d) => d,
@@ -1022,6 +1198,8 @@ impl ChatProvider for OpenAICompatibleProvider {
                         continue;
                     }
                 };
+
+                sink.on_raw_line(data);
 
                 // SSE end signal.
                 if data == "[DONE]" {
@@ -1141,8 +1319,22 @@ impl ChatProvider for OpenAICompatibleProvider {
             })
             .collect();
 
+        // Anchor §2.1 #5: surface the OpenAI-side tool calls verbatim
+        // (the model's `name` + the raw streamed `arguments` text). Used
+        // by the reactor to push `RawChunk::ToolCallStarted` so the UI
+        // shows `name(args_json)` without any client synthesis.
+        for idx in &indices {
+            if let Some((name, args_raw)) = tool_call_accum.get(idx) {
+                sink.on_tool_call_started(name, args_raw);
+            }
+        }
+
         // v2 RP-8: removed combined_content markdown blockquote fallback;
         // see ollama path comment above.
+
+        // Anchor §5 修复契约 #2: signal stream end with raw upstream
+        // numbers.
+        sink.on_provider_ended(&finish_reason, prompt_tokens, completion_tokens);
 
         let elapsed = request_start.elapsed().as_secs_f64();
         log::debug!(
@@ -1252,6 +1444,62 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
                 }
             }
         }),
+        // Claude-Code-style放权 tools — let the model freely traverse the
+        // materialized world tree (`~/.cozmio/world/`) and the curator
+        // memory tree (`~/.cozmio/memory/`). The above 4 stay registered
+        // during the transition so the model can keep using them while
+        // we validate the new surface (plan RP-2 §过渡态).
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "读 ~/.cozmio/{world,memory}/ 下任意文件。整文件读最稳。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "offset": {"type": "integer", "description": "1-indexed 行号"},
+                        "limit": {"type": "integer", "description": "默认2000，上限2000"}
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "grep",
+                "description": "在 ~/.cozmio/{world,memory}/ 下用正则搜索。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": {"type": "string"},
+                        "path": {"type": "string", "description": "默认 ~/.cozmio/world/"},
+                        "glob": {"type": "string", "description": "文件名 glob 过滤"},
+                        "output_mode": {
+                            "type": "string",
+                            "description": "content | files_with_matches | count（默认 files_with_matches）"
+                        },
+                        "max_results": {"type": "integer", "description": "默认 100，上限 500"}
+                    },
+                    "required": ["pattern"]
+                }
+            }
+        }),
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "glob",
+                "description": "按 glob 模式列文件，按 mtime 倒序。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": {"type": "string"}
+                    },
+                    "required": ["pattern"]
+                }
+            }
+        }),
     ]
 }
 
@@ -1260,24 +1508,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_4_tools() {
+    fn recall_tool_specs_returns_7_tools_in_transition() {
         let specs = recall_tool_specs();
-        assert_eq!(specs.len(), 4, "tool surface must be 4 after 7→4 collapse");
+        assert_eq!(
+            specs.len(),
+            7,
+            "tool surface = 7 during the 4-legacy + 3-放权 transition (plan RP-2)"
+        );
         let names: Vec<&str> = specs
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(
             names,
-            vec!["grep_screen", "read_screen", "grep_memory", "read_memory"]
+            vec![
+                "grep_screen",
+                "read_screen",
+                "grep_memory",
+                "read_memory",
+                "read",
+                "grep",
+                "glob",
+            ]
         );
+    }
+
+    #[test]
+    fn world_tools_specs_present_with_required_args() {
+        let specs = recall_tool_specs();
+        let by_name: std::collections::HashMap<String, &serde_json::Value> = specs
+            .iter()
+            .map(|s| (s["function"]["name"].as_str().unwrap().to_string(), s))
+            .collect();
+        for (name, expected_required) in [
+            ("read", "path"),
+            ("grep", "pattern"),
+            ("glob", "pattern"),
+        ] {
+            let s = by_name
+                .get(name)
+                .unwrap_or_else(|| panic!("missing {} tool spec", name));
+            let required = s["function"]["parameters"]["required"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{} missing required[]", name));
+            assert!(
+                required.iter().any(|v| v == expected_required),
+                "{} must require '{}'",
+                name,
+                expected_required
+            );
+        }
     }
 
     #[test]
     fn grep_screen_spec_takes_query_and_optional_time_window() {
         let specs = recall_tool_specs();
-        let g = &specs[0];
-        assert_eq!(g["function"]["name"], "grep_screen");
+        let g = specs
+            .iter()
+            .find(|s| s["function"]["name"] == "grep_screen")
+            .expect("grep_screen present");
         let params = &g["function"]["parameters"]["properties"];
         assert!(params.get("query").is_some());
         assert!(params.get("from_ts").is_some());
@@ -1293,8 +1582,10 @@ mod tests {
     #[test]
     fn read_screen_spec_accepts_frame_id_xor_segment_id() {
         let specs = recall_tool_specs();
-        let r = &specs[1];
-        assert_eq!(r["function"]["name"], "read_screen");
+        let r = specs
+            .iter()
+            .find(|s| s["function"]["name"] == "read_screen")
+            .expect("read_screen present");
         let params = &r["function"]["parameters"]["properties"];
         assert!(params.get("frame_id").is_some());
         assert!(params.get("segment_id").is_some());
@@ -1384,11 +1675,7 @@ mod tests {
         // regardless of thinking length or completion_tokens. The model
         // gave us nothing consumable; thinking is preserved separately.
         match compute_chat_status(&[], "stop", 0, "", "") {
-            ChatResponseStatus::EmptyCompletion { details } => {
-                assert!(details.contains("content empty"));
-                assert!(details.contains("thinking=0ch"));
-                assert!(details.contains("completion_tokens=0"));
-            }
+            ChatResponseStatus::EmptyCompletion => {}
             other => panic!("expected EmptyCompletion, got {:?}", other),
         }
     }
@@ -1400,10 +1687,7 @@ mod tests {
         // EmptyCompletion. No more "let the user see the thinking as
         // the answer" fallback.
         match compute_chat_status(&[], "stop", 1500, "", "long reasoning trace...") {
-            ChatResponseStatus::EmptyCompletion { details } => {
-                assert!(details.contains("content empty"));
-                assert!(details.contains("thinking=23ch"));
-            }
+            ChatResponseStatus::EmptyCompletion => {}
             other => panic!("expected EmptyCompletion, got {:?}", other),
         }
     }
@@ -1434,7 +1718,7 @@ mod tests {
     fn compute_chat_status_whitespace_only_content_is_empty() {
         // Defense against whitespace masking: " \n " is not a real answer.
         match compute_chat_status(&[], "stop", 3, "   \n  ", "") {
-            ChatResponseStatus::EmptyCompletion { .. } => {}
+            ChatResponseStatus::EmptyCompletion => {}
             other => panic!("expected EmptyCompletion, got {:?}", other),
         }
     }

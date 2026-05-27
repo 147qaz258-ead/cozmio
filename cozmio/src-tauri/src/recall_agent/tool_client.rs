@@ -14,6 +14,13 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     // Long-term memory (Curator read-only API shared with Recall)
     "grep_memory",
     "read_memory",
+    // Claude-Code-style放权 tools (added 2026-05-27, plan
+    // projection-bootstrap-now-md-plan.md RP-2). The legacy 4 above stay
+    // listed during the transition; a follow-up plan removes them once
+    // the new surface stabilizes.
+    "read",
+    "grep",
+    "glob",
 ];
 
 #[derive(Debug)]
