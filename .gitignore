@@ -85,3 +85,4 @@ _tmp_*
 
 # Build check artifacts
 cozmio/target-check/
+cozmio/target-verify/
