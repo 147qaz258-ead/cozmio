@@ -212,9 +212,11 @@ pub fn events_for_session(
             .enumerate()
             .filter_map(|(index, event)| trace_event_to_executor_event(event, index)),
     );
-    events.extend(crate::executor_adapter::claude_status_to_events(
-        &claude_status,
-    ));
+    events.extend(
+        crate::archive::legacy_executor_layer::executor_adapter::claude_status_to_events(
+            &claude_status,
+        ),
+    );
     if let Some(session) = session {
         let session_id = session.session_id.as_str();
         let trace_id = session.trace_id.as_deref().unwrap_or("");

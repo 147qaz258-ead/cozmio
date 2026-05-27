@@ -84,7 +84,8 @@ pub struct AppState {
     /// Source label for last inference result: "Local Agent Box" or "Local Mock"
     pub inference_source: RwLock<Option<String>>,
     pub update_state: RwLock<crate::updater::UpdateState>,
-    pub ledger_manager: crate::ledger::LedgerManager,
+    #[cfg(feature = "legacy_popup_loop")]
+    pub ledger_manager: crate::archive::legacy_ledger::ledger::LedgerManager,
 }
 
 unsafe impl Send for AppState {}
@@ -92,12 +93,15 @@ unsafe impl Sync for AppState {}
 
 impl AppState {
     pub fn new() -> Self {
-        let ledger_base = dirs::data_dir()
-            .unwrap_or_else(|| std::env::temp_dir())
-            .join("cozmio")
-            .join("ledger");
-        let ledger_manager = crate::ledger::LedgerManager::new(ledger_base)
-            .expect("Failed to initialize ledger manager");
+        #[cfg(feature = "legacy_popup_loop")]
+        let ledger_manager = {
+            let ledger_base = dirs::data_dir()
+                .unwrap_or_else(|| std::env::temp_dir())
+                .join("cozmio")
+                .join("ledger");
+            crate::archive::legacy_ledger::ledger::LedgerManager::new(ledger_base)
+                .expect("Failed to initialize ledger manager")
+        };
         let initial_config = match Config::load() {
             Ok(config) => config,
             Err(error) => {
@@ -123,6 +127,7 @@ impl AppState {
             relay_execution: RwLock::new(None),
             inference_source: RwLock::new(None),
             update_state: RwLock::new(crate::updater::UpdateState::None),
+            #[cfg(feature = "legacy_popup_loop")]
             ledger_manager,
         }
     }
@@ -1003,13 +1008,22 @@ pub fn run_relay_demo(app: tauri::AppHandle) -> Result<String, String> {
         "User requested a desktop-host Relay verification run from the Cozmio status panel.",
     );
     let runtime_context = {
-        let state = app.state::<AppState>();
-        crate::prompt_context::build_popup_context(
-            &state.logger,
-            window_title,
-            process_name,
-            "recent_window_activity_last_5m: unavailable",
-        )
+        #[cfg(feature = "legacy_popup_loop")]
+        {
+            let state = app.state::<AppState>();
+            crate::archive::legacy_popup::prompt_context::build_popup_context(
+                &state.logger,
+                window_title,
+                process_name,
+                "recent_window_activity_last_5m: unavailable",
+            )
+        }
+        #[cfg(not(feature = "legacy_popup_loop"))]
+        {
+            // prompt_context popup builder is archived; relay demo passes the
+            // bare reason through without the legacy popup framing.
+            String::new()
+        }
     };
     let request = RelayDispatchRequest::from_task_text_with_context(
         "",
@@ -1363,34 +1377,36 @@ pub fn get_session_progress(
     Ok(events)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn list_executor_adapters(
     state: State<AppState>,
-) -> Result<Vec<crate::executor_adapter::ExecutorAdapterInfo>, String> {
+) -> Result<Vec<crate::archive::legacy_executor_layer::executor_adapter::ExecutorAdapterInfo>, String> {
     let relay_execution = state
         .relay_execution
         .read()
         .ok()
         .and_then(|value| value.clone());
-    Ok(crate::executor_adapter::default_adapter_infos(
+    Ok(crate::archive::legacy_executor_layer::executor_adapter::default_adapter_infos(
         relay_execution.as_ref(),
         &crate::claude_code_observer::current_status(),
     ))
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn list_executor_sessions(
     state: State<AppState>,
     limit: Option<u32>,
-) -> Result<Vec<crate::executor_adapter::ExecutorSession>, String> {
+) -> Result<Vec<crate::archive::legacy_executor_layer::executor_adapter::ExecutorSession>, String> {
     let max = limit.unwrap_or(50) as usize;
-    let mut sessions: Vec<crate::executor_adapter::ExecutorSession> =
+    let mut sessions: Vec<crate::archive::legacy_executor_layer::executor_adapter::ExecutorSession> =
         get_execution_sessions(state, Some(max as u32))?
             .iter()
-            .map(crate::executor_adapter::build_session_from_execution)
+            .map(crate::archive::legacy_executor_layer::executor_adapter::build_session_from_execution)
             .collect();
 
-    sessions.extend(crate::executor_adapter::claude_sessions_from_status(
+    sessions.extend(crate::archive::legacy_executor_layer::executor_adapter::claude_sessions_from_status(
         &crate::claude_code_observer::current_status(),
     ));
     sessions.sort_by(|a, b| {
@@ -1403,17 +1419,18 @@ pub fn list_executor_sessions(
     Ok(sessions)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn list_executor_events(
     state: State<AppState>,
     session_id: String,
-) -> Result<Vec<crate::executor_adapter::ExecutorEvent>, String> {
+) -> Result<Vec<crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent>, String> {
     let sessions = get_execution_sessions(state.clone(), Some(100))?;
     let session = sessions
         .iter()
         .find(|session| session.session_id == session_id);
     if session.is_none() {
-        let events = crate::executor_adapter::claude_events_for_session(
+        let events = crate::archive::legacy_executor_layer::executor_adapter::claude_events_for_session(
             &crate::claude_code_observer::current_status(),
             &session_id,
         );
@@ -1423,7 +1440,7 @@ pub fn list_executor_events(
     let trace_id = session.and_then(|session| session.trace_id.clone());
     let progress = get_session_progress(state, session_id.clone())?;
     let trace_events = crate::trace_ledger::list_events(trace_id.as_deref())?;
-    let events = crate::executor_adapter::events_for_session(
+    let events = crate::archive::legacy_executor_layer::executor_adapter::events_for_session(
         session,
         &progress,
         &trace_events,
@@ -1433,6 +1450,7 @@ pub fn list_executor_events(
     Ok(events)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn get_executor_session_detail(
     state: State<AppState>,
@@ -1450,26 +1468,26 @@ pub fn get_executor_session_detail(
     let claude_status = crate::claude_code_observer::current_status();
     let executor_session = session
         .as_ref()
-        .map(crate::executor_adapter::build_session_from_execution)
+        .map(crate::archive::legacy_executor_layer::executor_adapter::build_session_from_execution)
         .or_else(|| {
-            crate::executor_adapter::claude_sessions_from_status(&claude_status)
+            crate::archive::legacy_executor_layer::executor_adapter::claude_sessions_from_status(&claude_status)
                 .into_iter()
                 .find(|session| session.cozmio_session_id == session_id)
         });
     let executor_events = if session.is_some() {
-        crate::executor_adapter::events_for_session(
+        crate::archive::legacy_executor_layer::executor_adapter::events_for_session(
             session.as_ref(),
             &progress,
             &trace_events,
             claude_status,
         )
     } else {
-        crate::executor_adapter::claude_events_for_session(&claude_status, &session_id)
+        crate::archive::legacy_executor_layer::executor_adapter::claude_events_for_session(&claude_status, &session_id)
     };
     capture_executor_memory_suggestions_from_events(&executor_events)?;
     let session_episode = executor_session
         .as_ref()
-        .map(|session| crate::session_episode::build_session_episode(session, &executor_events));
+        .map(|session| crate::archive::legacy_executor_layer::session_episode::build_session_episode(session, &executor_events));
     Ok(ExecutorSessionDetail {
         session,
         progress,
@@ -1498,8 +1516,9 @@ pub fn record_session_feedback(
         memory_candidate.unwrap_or(false) || feedback_kind == "memory_candidate",
     )?;
     // Mechanical trigger: count unfavorable feedback for self-iteration proposal
+    #[cfg(feature = "legacy_popup_loop")]
     if feedback_kind == "not_useful" {
-        crate::self_iteration::self_iteration_trigger().record_unfavorable_feedback();
+        crate::archive::legacy_decision_layer::self_iteration::self_iteration_trigger().record_unfavorable_feedback();
     }
     if recorded.is_some() {
         std::thread::spawn(|| {
@@ -1587,32 +1606,35 @@ pub fn remove_claude_code_local_hooks(
     crate::claude_code_observer::remove_hooks(root.as_deref())
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn create_self_iteration_session(
     user_goal: String,
-) -> Result<crate::self_iteration::PendingSessionProposal, String> {
-    Ok(crate::self_iteration::create_self_iteration_session(
+) -> Result<crate::archive::legacy_decision_layer::self_iteration::PendingSessionProposal, String> {
+    Ok(crate::archive::legacy_decision_layer::self_iteration::create_self_iteration_session(
         user_goal,
     ))
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[tauri::command]
 pub fn dispatch_self_iteration_session(
     app: tauri::AppHandle,
-    proposal: crate::self_iteration::PendingSessionProposal,
+    proposal: crate::archive::legacy_decision_layer::self_iteration::PendingSessionProposal,
 ) -> Result<String, String> {
     let config = Config::load().unwrap_or_default();
     if config.shadow_mode_enabled {
-        let shadow = crate::shadow_mode::create_shadow_proposal_from_self_iteration(&proposal)?;
+        let shadow = crate::archive::legacy_decision_layer::shadow_mode::create_shadow_proposal_from_self_iteration(&proposal)?;
         return Ok(format!("shadow:{}", shadow.id));
     }
 
     dispatch_self_iteration_session_direct(app, proposal)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 pub(crate) fn dispatch_self_iteration_session_direct(
     app: tauri::AppHandle,
-    proposal: crate::self_iteration::PendingSessionProposal,
+    proposal: crate::archive::legacy_decision_layer::self_iteration::PendingSessionProposal,
 ) -> Result<String, String> {
     // 1. Build task text from proposal
     let task_text = format!(

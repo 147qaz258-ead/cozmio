@@ -124,8 +124,8 @@ fn includes_process_and_recent_feedback() {
 fn current_task_context_is_compiled_before_long_term_memory_and_recall() {
     let temp = tempfile::tempdir().unwrap();
     std::env::set_var("COZMIO_TASK_CONTEXT_DATA_DIR", temp.path());
-    crate::task_context_protocol::create_task_context(
-        &crate::task_context_protocol::TaskContextCreateRequest {
+    crate::archive::legacy_decision_layer::task_context_protocol::create_task_context(
+        &crate::archive::legacy_decision_layer::task_context_protocol::TaskContextCreateRequest {
             task_id: "task-current-overrides-memory".to_string(),
             brief: "Current task brief: produce one Xiaohongshu image set.".to_string(),
             materials: "source://latest-user-feedback".to_string(),
@@ -135,7 +135,7 @@ fn current_task_context_is_compiled_before_long_term_memory_and_recall() {
         },
     )
     .unwrap();
-    crate::task_context_protocol::append_task_amendment(
+    crate::archive::legacy_decision_layer::task_context_protocol::append_task_amendment(
         "task-current-overrides-memory",
         "Latest amendment: do not generate Bilibili long-video script.",
         "source://latest-amendment",
@@ -237,12 +237,12 @@ fn observer_recall_does_not_admit_experience_source_as_memory() {
 fn observer_recall_does_not_admit_recovery_record_as_memory() {
     let temp = tempfile::tempdir().unwrap();
     let recovery_path = temp.path().join("recovery-records.jsonl");
-    let record = crate::recovery::RecoveryRecord {
+    let record = crate::archive::legacy_decision_layer::recovery::RecoveryRecord {
         id: String::from("recovery-observer-boundary"),
         session_id: String::from("session-observer-boundary"),
-        failure_type: crate::recovery::FailureType::ExecutorFailed,
+        failure_type: crate::archive::legacy_decision_layer::recovery::FailureType::ExecutorFailed,
         failure_detail: String::from("observer-boundary-recovery-token model error"),
-        recovery_action: crate::recovery::RecoveryAction::AskUser,
+        recovery_action: crate::archive::legacy_decision_layer::recovery::RecoveryAction::AskUser,
         recovery_detail: String::from("model call returned a transport error"),
         created_at: String::from("2026-05-19T10:00:00Z"),
         status: String::from("pending"),

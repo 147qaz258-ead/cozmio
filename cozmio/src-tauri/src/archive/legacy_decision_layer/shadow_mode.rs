@@ -1,5 +1,5 @@
 use crate::evaluation::{EvalCase, EvalCaseStore, EvalInputFact};
-use crate::self_iteration::PendingSessionProposal;
+use crate::archive::legacy_decision_layer::self_iteration::PendingSessionProposal;
 use chrono::Utc;
 use cozmio_memory::Database;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub struct ShadowProposal {
     pub updated_at: String,
     pub status: String,
     pub source_kind: String,
-    pub source_refs: Vec<crate::self_iteration::SourceFact>,
+    pub source_refs: Vec<crate::archive::legacy_decision_layer::self_iteration::SourceFact>,
     pub observed_facts_json: String,
     pub proposed_action_raw: String,
     pub model_rationale_raw: String,
@@ -753,7 +753,7 @@ mod tests {
             user_goal: "continue current plan".to_string(),
             status: "pending".to_string(),
             trigger_fact_refs: vec!["feature_list.json".to_string()],
-            source_refs: vec![crate::self_iteration::SourceFact {
+            source_refs: vec![crate::archive::legacy_decision_layer::self_iteration::SourceFact {
                 source_ref: "feature_list.json".to_string(),
                 available: true,
                 content: "{}".to_string(),

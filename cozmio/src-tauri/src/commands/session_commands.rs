@@ -1,13 +1,14 @@
 use super::{ExecutionSession, ProgressEvent};
 
+#[cfg(feature = "legacy_popup_loop")]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExecutorSessionDetail {
     pub session: Option<ExecutionSession>,
     pub progress: Vec<ProgressEvent>,
     pub trace_events: Vec<crate::trace_ledger::TraceEvent>,
-    pub executor_session: Option<crate::executor_adapter::ExecutorSession>,
-    pub executor_events: Vec<crate::executor_adapter::ExecutorEvent>,
-    pub session_episode: Option<crate::session_episode::SessionEpisode>,
+    pub executor_session: Option<crate::archive::legacy_executor_layer::executor_adapter::ExecutorSession>,
+    pub executor_events: Vec<crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent>,
+    pub session_episode: Option<crate::archive::legacy_executor_layer::session_episode::SessionEpisode>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -29,21 +30,25 @@ pub fn open_executor_memory_db() -> Result<cozmio_memory::Database, String> {
     Ok(db)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 pub fn capture_executor_memory_suggestions_from_events(
-    events: &[crate::executor_adapter::ExecutorEvent],
+    events: &[crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent],
 ) -> Result<Vec<i64>, String> {
     let db = open_executor_memory_db()?;
     capture_executor_memory_suggestions_from_events_with_db(events, &db)
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 pub(crate) fn capture_executor_memory_suggestions_from_events_with_db(
-    events: &[crate::executor_adapter::ExecutorEvent],
+    events: &[crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent],
     db: &cozmio_memory::Database,
 ) -> Result<Vec<i64>, String> {
     let store = cozmio_memory::executor_memory_suggestion::ExecutorMemorySuggestionStore::new(db);
     let mut ids = Vec::new();
     for event in events {
-        if let Some(suggestion) = crate::executor_adapter::build_suggestion_dto_from_event(event) {
+        if let Some(suggestion) =
+            crate::archive::legacy_executor_layer::executor_adapter::build_suggestion_dto_from_event(event)
+        {
             let id = store
                 .insert_pending_if_absent(
                     &suggestion.raw_text,

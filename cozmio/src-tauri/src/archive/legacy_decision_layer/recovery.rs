@@ -261,7 +261,7 @@ pub fn record_recovery(
     save_record(&record)?;
 
     // Mechanical trigger: count recovery events for self-iteration proposal
-    crate::self_iteration::self_iteration_trigger().record_recovery();
+    crate::archive::legacy_decision_layer::self_iteration::self_iteration_trigger().record_recovery();
 
     Ok(record)
 }
@@ -275,7 +275,7 @@ pub fn record_recovery(
 /// Returns the created DecisionItem.
 pub fn create_recovery_decision(
     record: &RecoveryRecord,
-) -> Result<crate::decision_queue::DecisionItem, String> {
+) -> Result<crate::archive::legacy_decision_layer::decision_queue::DecisionItem, String> {
     let title = format!("Recovery needed: {:?}", record.failure_type);
     let reason = format!(
         "failure_type={:?} failure_detail=\"{}\" recovery_action={:?}",
@@ -284,7 +284,7 @@ pub fn create_recovery_decision(
         record.recovery_action
     );
     let recommended = format!("{:?}", record.recovery_action);
-    let decision = crate::decision_queue::create_decision(
+    let decision = crate::archive::legacy_decision_layer::decision_queue::create_decision(
         &record.id,
         "recovery_needed",
         &record.id,
@@ -299,7 +299,7 @@ pub fn create_recovery_decision(
         vec![],
         "medium",
     );
-    crate::decision_queue::append_decision(&decision)?;
+    crate::archive::legacy_decision_layer::decision_queue::append_decision(&decision)?;
     Ok(decision)
 }
 
@@ -499,7 +499,13 @@ pub fn create_recovery_decision_from_failure(
     trace_id: &str,
     error_message: &str,
     session_status: &str,
-) -> Result<(RecoveryRecord, crate::decision_queue::DecisionItem), String> {
+) -> Result<
+    (
+        RecoveryRecord,
+        crate::archive::legacy_decision_layer::decision_queue::DecisionItem,
+    ),
+    String,
+> {
     let failure_type = classify_failure(error_message, session_status);
     let (recovery_action, explanation) = recommend_recovery(&failure_type);
     let record = record_recovery(trace_id, &failure_type, &recovery_action, &explanation)?;
@@ -751,7 +757,8 @@ mod tests {
             assert_eq!(decision.status, "pending");
 
             // Verify decision was persisted
-            let decisions = crate::decision_queue::load_all().expect("load decisions");
+            let decisions = crate::archive::legacy_decision_layer::decision_queue::load_all()
+                .expect("load decisions");
             assert_eq!(decisions.len(), 1);
             assert_eq!(decisions[0].id, decision.id);
         });
@@ -814,7 +821,8 @@ mod tests {
             // Both persisted
             let records = load_all().expect("load records");
             assert_eq!(records.len(), 1);
-            let decisions = crate::decision_queue::load_all().expect("load decisions");
+            let decisions = crate::archive::legacy_decision_layer::decision_queue::load_all()
+                .expect("load decisions");
             assert_eq!(decisions.len(), 1);
         });
     }

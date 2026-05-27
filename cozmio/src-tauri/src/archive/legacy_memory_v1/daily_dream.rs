@@ -295,7 +295,9 @@ fn collect_daily_dream_sources(
         let events =
             crate::commands::list_executor_events(state.clone(), session.cozmio_session_id.clone())
                 .unwrap_or_default();
-        let episode = crate::session_episode::build_session_episode(&session, &events);
+        let episode = crate::archive::legacy_executor_layer::session_episode::build_session_episode(
+            &session, &events,
+        );
         let mut body = vec![
             episode.evidence_summary.clone(),
             episode.actions_summary.clone(),

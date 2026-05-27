@@ -625,7 +625,7 @@ pub struct SelfIterationCounters {
 pub fn record_auto_trigger_artifact(
     reason: &str,
     counters: &SelfIterationCounters,
-) -> Result<crate::memory_protocol::ProtocolCheckpointRecord, String> {
+) -> Result<crate::archive::legacy_memory_v1::memory_protocol::ProtocolCheckpointRecord, String> {
     let triggered_at = chrono::Utc::now().timestamp();
     let trigger_id = format!("self_iter_auto_{}", Uuid::new_v4());
     let payload = serde_json::json!({
@@ -635,20 +635,20 @@ pub fn record_auto_trigger_artifact(
         "counters": counters,
         "triggered_at": triggered_at,
     });
-    let checkpoint = crate::memory_protocol::write_protocol_checkpoint(
-        crate::memory_protocol::MemoryProtocolPhase::SelfIteration,
+    let checkpoint = crate::archive::legacy_memory_v1::memory_protocol::write_protocol_checkpoint(
+        crate::archive::legacy_memory_v1::memory_protocol::MemoryProtocolPhase::SelfIteration,
         "auto_trigger",
         &payload,
     )?;
-    let status = crate::memory_protocol::ProtocolStatusRecord {
-        phase: crate::memory_protocol::MemoryProtocolPhase::SelfIteration,
-        status: crate::memory_protocol::ProtocolStatusKind::Pending,
+    let status = crate::archive::legacy_memory_v1::memory_protocol::ProtocolStatusRecord {
+        phase: crate::archive::legacy_memory_v1::memory_protocol::MemoryProtocolPhase::SelfIteration,
+        status: crate::archive::legacy_memory_v1::memory_protocol::ProtocolStatusKind::Pending,
         updated_at: triggered_at,
         run_id: Some(trigger_id.clone()),
         checkpoint_id: Some(checkpoint.checkpoint_id.clone()),
         detail: Some(format!("self_iteration auto-trigger: {}", reason)),
     };
-    crate::memory_protocol::write_protocol_status(&status)?;
+    crate::archive::legacy_memory_v1::memory_protocol::write_protocol_status(&status)?;
     Ok(checkpoint)
 }
 

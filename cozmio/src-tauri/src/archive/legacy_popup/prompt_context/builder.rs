@@ -6,7 +6,7 @@ use super::formatters::{
 };
 use super::trace::persist_runtime_recall_trace;
 use super::types::*;
-use crate::context_compiler::{compile_observer_context, ContextCompilerInput};
+use crate::archive::legacy_popup::context_compiler::{compile_observer_context, ContextCompilerInput};
 use crate::logging::{ActionLogger, ActionRecord};
 use cozmio_memory::{create_provider, AgentMemoryStore, Database, EmbeddingProvider, ProviderType};
 
@@ -163,11 +163,11 @@ pub(super) fn build_popup_context_debug_with_recent_and_store(
 }
 
 fn load_runtime_task_context_prompt_packet(
-) -> Option<crate::task_context_protocol::TaskContextPromptPacket> {
+) -> Option<crate::archive::legacy_decision_layer::task_context_protocol::TaskContextPromptPacket> {
     if cfg!(test) && std::env::var("COZMIO_TASK_CONTEXT_DATA_DIR").is_err() {
         return None;
     }
-    crate::task_context_protocol::load_current_task_context_prompt_packet()
+    crate::archive::legacy_decision_layer::task_context_protocol::load_current_task_context_prompt_packet()
 }
 
 fn build_memory_query(window_title: &str, process_name: &str, recent: &[ActionRecord]) -> String {
@@ -193,7 +193,7 @@ fn load_hot_stable_context() -> String {
 }
 
 fn load_compact_run_guide() -> Option<String> {
-    crate::memory_compaction::read_existing_compact_run_guide()
+    crate::archive::legacy_memory_v1::memory_compaction::read_existing_compact_run_guide()
 }
 
 fn append_memory_suggestion_instruction(context: &mut String) {

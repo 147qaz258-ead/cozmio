@@ -1,4 +1,6 @@
-use crate::task_context_protocol::{self, TaskProposalRecord, TaskProposalStatus};
+use crate::archive::legacy_decision_layer::task_context_protocol::{
+    self, TaskProposalRecord, TaskProposalStatus,
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;

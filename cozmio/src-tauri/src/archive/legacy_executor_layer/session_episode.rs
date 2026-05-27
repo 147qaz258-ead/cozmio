@@ -1,4 +1,6 @@
-use crate::executor_adapter::{ExecutorEvent, ExecutorSession, SourceRef};
+use crate::archive::legacy_executor_layer::executor_adapter::{
+    ExecutorEvent, ExecutorSession, SourceRef,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

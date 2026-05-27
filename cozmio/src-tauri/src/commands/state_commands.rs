@@ -405,31 +405,42 @@ pub fn current_config_snapshot(state: &AppState) -> crate::config::Config {
 }
 
 fn build_task_proposals() -> Vec<TaskProposalSummary> {
-    let packet = match crate::task_context_protocol::load_current_task_context_prompt_packet() {
-        Some(p) => p,
-        None => return vec![],
-    };
-    match crate::task_proposal_commands::list_task_proposals(
-        packet.task_id,
-        Some("pending".to_string()),
-    ) {
-        Ok(records) => records
-            .into_iter()
-            .map(|r| TaskProposalSummary {
-                proposal_id: r.proposal_id,
-                task_id: r.task_id,
-                proposed_title: r.proposed_title,
-                proposed_next_step: r.proposed_next_step,
-                missing_questions: r.missing_questions,
-                source_refs: r.source_refs,
-                created_at: r.created_at,
-                status: r.status.as_str().to_string(),
-            })
-            .collect(),
-        Err(e) => {
-            log::warn!("[TASK_PROPOSALS] failed to list: {}", e);
-            vec![]
+    #[cfg(feature = "legacy_popup_loop")]
+    {
+        let packet = match crate::archive::legacy_decision_layer::task_context_protocol::load_current_task_context_prompt_packet() {
+            Some(p) => p,
+            None => return vec![],
+        };
+        match crate::archive::legacy_decision_layer::task_proposal_commands::list_task_proposals(
+            packet.task_id,
+            Some("pending".to_string()),
+        ) {
+            Ok(records) => records
+                .into_iter()
+                .map(|r| TaskProposalSummary {
+                    proposal_id: r.proposal_id,
+                    task_id: r.task_id,
+                    proposed_title: r.proposed_title,
+                    proposed_next_step: r.proposed_next_step,
+                    missing_questions: r.missing_questions,
+                    source_refs: r.source_refs,
+                    created_at: r.created_at,
+                    status: r.status.as_str().to_string(),
+                })
+                .collect(),
+            Err(e) => {
+                log::warn!("[TASK_PROPOSALS] failed to list: {}", e);
+                vec![]
+            }
         }
+    }
+    #[cfg(not(feature = "legacy_popup_loop"))]
+    {
+        // Task proposal protocol is part of the deprecated decision layer.
+        // The StateUpdate.task_proposals field is preserved for frontend
+        // compatibility but always empty in default builds.
+        // Anchor: docs/superpowers/plans/2026-05-27-deprecation-of-old-active-and-decision-modules-plan.md
+        vec![]
     }
 }
 
@@ -534,24 +545,35 @@ fn build_memory_debug_info() -> Option<MemoryDebugInfo> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let recall_events = crate::prompt_context::load_latest_runtime_recall_trace()
-        .map(|trace| {
-            trace
-                .admitted
-                .into_iter()
-                .filter(|item| item.source_table == "memory_events")
-                .take(8)
-                .map(|item| RecallEventItem {
-                    event_id: item.candidate_ref,
-                    source: item.source_type,
-                    content: item.content_excerpt,
-                    window_title: item.window_title,
-                    evidence_source: item.evidence_source,
-                    mechanical_reason: item.admission_reason,
+    let recall_events = {
+        #[cfg(feature = "legacy_popup_loop")]
+        {
+            crate::archive::legacy_popup::prompt_context::load_latest_runtime_recall_trace()
+                .map(|trace| {
+                    trace
+                        .admitted
+                        .into_iter()
+                        .filter(|item| item.source_table == "memory_events")
+                        .take(8)
+                        .map(|item| RecallEventItem {
+                            event_id: item.candidate_ref,
+                            source: item.source_type,
+                            content: item.content_excerpt,
+                            window_title: item.window_title,
+                            evidence_source: item.evidence_source,
+                            mechanical_reason: item.admission_reason,
+                        })
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "legacy_popup_loop"))]
+        {
+            // prompt_context (legacy popup observer trace) is archived; the
+            // recall events panel falls back to empty in default builds.
+            Vec::<RecallEventItem>::new()
+        }
+    };
 
     Some(MemoryDebugInfo {
         hot_context,
@@ -615,23 +637,29 @@ fn build_memory_retrieval_health_info() -> Option<MemoryRetrievalHealthInfo> {
     let (memory_event_total, memory_event_embedded) = cozmio_memory::MemoryEventsStore::new(&db)
         .embedding_counts()
         .unwrap_or((0, 0));
-    let latest_trace = crate::prompt_context::load_latest_runtime_recall_trace();
-    let last_recall_mode = latest_trace.as_ref().and_then(|trace| {
-        trace
-            .routes
-            .iter()
-            .find(|route| route.vector_available)
-            .map(|route| route.route_name.clone())
-            .or_else(|| trace.routes.first().map(|route| route.route_name.clone()))
-    });
-    let last_recall_fallback_reason = latest_trace.as_ref().and_then(|trace| {
-        trace
-            .routes
-            .iter()
-            .find_map(|route| route.fallback_reason.clone())
-    });
-    let last_recall_result_count = latest_trace.as_ref().map(|trace| trace.admitted.len());
-    let last_recall_trace_ref = latest_trace.as_ref().map(|trace| trace.trace_id.clone());
+    #[cfg(feature = "legacy_popup_loop")]
+    let (last_recall_mode, last_recall_fallback_reason, last_recall_result_count, last_recall_trace_ref) = {
+        let latest_trace = crate::archive::legacy_popup::prompt_context::load_latest_runtime_recall_trace();
+        let last_recall_mode = latest_trace.as_ref().and_then(|trace| {
+            trace
+                .routes
+                .iter()
+                .find(|route| route.vector_available)
+                .map(|route| route.route_name.clone())
+                .or_else(|| trace.routes.first().map(|route| route.route_name.clone()))
+        });
+        let last_recall_fallback_reason = latest_trace.as_ref().and_then(|trace| {
+            trace
+                .routes
+                .iter()
+                .find_map(|route| route.fallback_reason.clone())
+        });
+        let last_recall_result_count = latest_trace.as_ref().map(|trace| trace.admitted.len());
+        let last_recall_trace_ref = latest_trace.as_ref().map(|trace| trace.trace_id.clone());
+        (last_recall_mode, last_recall_fallback_reason, last_recall_result_count, last_recall_trace_ref)
+    };
+    #[cfg(not(feature = "legacy_popup_loop"))]
+    let (last_recall_mode, last_recall_fallback_reason, last_recall_result_count, last_recall_trace_ref): (Option<String>, Option<String>, Option<usize>, Option<String>) = (None, None, None, None);
 
     Some(MemoryRetrievalHealthInfo {
         provider_requested: "fastembed".to_string(),

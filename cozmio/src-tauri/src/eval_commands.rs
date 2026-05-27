@@ -53,6 +53,7 @@ fn open_memory_db(app: &tauri::AppHandle) -> Result<Database, String> {
 /// Internal implementation of save_evaluation_sample.
 ///
 /// Extracts data from ledger events for the given trace_id and saves an EvaluationSample.
+#[cfg(feature = "legacy_popup_loop")]
 pub fn save_evaluation_sample_impl(
     app: &tauri::AppHandle,
     trace_id: &str,
@@ -85,7 +86,7 @@ pub fn save_evaluation_sample_impl(
     // Extract window_facts from process_snapshot / observation events
     let window_facts: Vec<serde_json::Value> = events
         .iter()
-        .filter(|e| e.event_type == crate::ledger::event_type::OBSERVATION_CAPTURED)
+        .filter(|e| e.event_type == crate::archive::legacy_ledger::ledger::event_type::OBSERVATION_CAPTURED)
         .map(|e| {
             serde_json::json!({
                 "window_title": e.window_title,
@@ -100,7 +101,7 @@ pub fn save_evaluation_sample_impl(
     // Build context_pack_summary - prefer real context pack from ledger
     let context_pack_summary = events
         .iter()
-        .find(|e| e.event_type == crate::ledger::event_type::CONTEXT_PACK_BUILT)
+        .find(|e| e.event_type == crate::archive::legacy_ledger::ledger::event_type::CONTEXT_PACK_BUILT)
         .and_then(|e| e.raw_text.clone())
         .unwrap_or_else(|| {
             events
@@ -122,8 +123,8 @@ pub fn save_evaluation_sample_impl(
     let model_outputs: Vec<String> = events
         .iter()
         .filter(|e| {
-            e.event_type == crate::ledger::event_type::MODEL_CALLED
-                || e.event_type == crate::ledger::event_type::MODEL_OUTPUT_RECEIVED
+            e.event_type == crate::archive::legacy_ledger::ledger::event_type::MODEL_CALLED
+                || e.event_type == crate::archive::legacy_ledger::ledger::event_type::MODEL_OUTPUT_RECEIVED
         })
         .filter_map(|e| e.raw_text.clone())
         .collect();
@@ -133,9 +134,9 @@ pub fn save_evaluation_sample_impl(
     let user_action_description = events
         .iter()
         .filter(|e| {
-            e.event_type == crate::ledger::event_type::USER_CONFIRMED
-                || e.event_type == crate::ledger::event_type::USER_CANCELLED
-                || e.event_type == crate::ledger::event_type::USER_DISMISSED
+            e.event_type == crate::archive::legacy_ledger::ledger::event_type::USER_CONFIRMED
+                || e.event_type == crate::archive::legacy_ledger::ledger::event_type::USER_CANCELLED
+                || e.event_type == crate::archive::legacy_ledger::ledger::event_type::USER_DISMISSED
         })
         .map(|e| format!("User action: {} on trace {}", e.event_type, trace_id))
         .collect::<Vec<_>>()
@@ -145,8 +146,8 @@ pub fn save_evaluation_sample_impl(
     let execution_summaries: Vec<String> = events
         .iter()
         .filter(|e| {
-            e.event_type == crate::ledger::event_type::EXECUTION_RESULT_RECEIVED
-                || e.event_type == crate::ledger::event_type::EXECUTION_ERROR_RECEIVED
+            e.event_type == crate::archive::legacy_ledger::ledger::event_type::EXECUTION_RESULT_RECEIVED
+                || e.event_type == crate::archive::legacy_ledger::ledger::event_type::EXECUTION_ERROR_RECEIVED
         })
         .filter_map(|e| e.raw_text.clone())
         .collect();
@@ -214,10 +215,25 @@ pub fn save_evaluation_sample_impl(
     Ok(sample)
 }
 
+/// Default-feature stub for `save_evaluation_sample_impl`. The legacy ledger
+/// is archived; RP-3 will rewire this onto trace_ledger.
+#[cfg(not(feature = "legacy_popup_loop"))]
+pub fn save_evaluation_sample_impl(
+    _app: &tauri::AppHandle,
+    _trace_id: &str,
+) -> Result<EvaluationSample, String> {
+    Err(
+        "save_evaluation_sample_impl is unavailable in default builds (legacy ledger archived). \
+         Build with --features legacy_popup_loop or wait for RP-3 trace_ledger rewire."
+            .to_string(),
+    )
+}
+
 /// Internal implementation of evaluate_sample.
 ///
 /// Calls relay_bridge::send_inference_request with the sample's source_trace_id,
 /// stores the result as an EvaluationResult.
+#[cfg(feature = "legacy_popup_loop")]
 pub fn evaluate_sample_impl(
     app: &tauri::AppHandle,
     sample_id: &str,
@@ -281,7 +297,7 @@ pub fn evaluate_sample_impl(
 
     // Mechanical trigger: count failed evals for self-iteration proposal
     if matches!(judgment, crate::evaluation::Judgment::Fail) {
-        crate::self_iteration::self_iteration_trigger().record_failed_eval();
+        crate::archive::legacy_decision_layer::self_iteration::self_iteration_trigger().record_failed_eval();
     }
 
     let groundedness_notes = format!("{:?}", inference_result);
@@ -328,6 +344,20 @@ pub fn evaluate_sample_impl(
     Ok(result)
 }
 
+/// Default-feature stub for `evaluate_sample_impl`. The legacy ledger is
+/// archived; RP-3 will rewire this onto trace_ledger.
+#[cfg(not(feature = "legacy_popup_loop"))]
+pub fn evaluate_sample_impl(
+    _app: &tauri::AppHandle,
+    _sample_id: &str,
+) -> Result<EvaluationResult, String> {
+    Err(
+        "evaluate_sample_impl is unavailable in default builds (legacy ledger archived). \
+         Build with --features legacy_popup_loop or wait for RP-3 trace_ledger rewire."
+            .to_string(),
+    )
+}
+
 /// Internal implementation of get_evaluation_samples.
 pub fn get_evaluation_samples_impl(
     app: &tauri::AppHandle,
@@ -368,6 +398,7 @@ pub fn sample_exists(app: &tauri::AppHandle, trace_id: &str) -> Result<bool, Str
 /// as EvaluationFeedback with producer="cozmio_eval".
 ///
 /// H3 boundary: artifact is evidence only, does NOT auto-tune competition/prompt.
+#[cfg(feature = "legacy_popup_loop")]
 pub fn generate_evaluation_artifact(
     app: &tauri::AppHandle,
     sample: &EvaluationSample,
@@ -431,6 +462,19 @@ pub fn generate_evaluation_artifact(
         output_chars
     );
     Ok(artifact_feedback)
+}
+
+/// Default-feature stub for `generate_evaluation_artifact`. The legacy ledger
+/// is archived; RP-3 will rewire this onto trace_ledger.
+#[cfg(not(feature = "legacy_popup_loop"))]
+pub fn generate_evaluation_artifact(
+    _app: &tauri::AppHandle,
+    _sample: &EvaluationSample,
+) -> Result<EvaluationFeedback, String> {
+    Err(
+        "generate_evaluation_artifact is unavailable in default builds (legacy ledger archived)."
+            .to_string(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -671,8 +715,9 @@ pub fn score_eval_case_run(
     );
 
     // Mechanical trigger: count failed evals for self-iteration proposal
+    #[cfg(feature = "legacy_popup_loop")]
     if score.decision() == "discard" {
-        crate::self_iteration::self_iteration_trigger().record_failed_eval();
+        crate::archive::legacy_decision_layer::self_iteration::self_iteration_trigger().record_failed_eval();
     }
 
     Ok(score)

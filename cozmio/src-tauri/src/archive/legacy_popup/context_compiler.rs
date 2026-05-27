@@ -1,4 +1,4 @@
-use crate::task_context_protocol::TaskContextPromptPacket;
+use crate::archive::legacy_decision_layer::task_context_protocol::TaskContextPromptPacket;
 
 pub const MAX_COMPILED_TASK_SECTION_CHARS: usize = 480;
 

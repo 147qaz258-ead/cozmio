@@ -1,4 +1,7 @@
 use crate::app_running::is_running;
+use crate::archive::legacy_decision_layer::{autonomy, decision_queue, recovery, self_iteration};
+use crate::archive::legacy_popup::popup_tool;
+use crate::archive::legacy_popup::prompt_context::build_popup_context_debug;
 use crate::commands::{self, AppState};
 use crate::config::Config;
 use crate::fact_stream::client::FactStreamClient;
@@ -6,13 +9,13 @@ use crate::logging::{
     ActionLogger, ActionRecord, FactualActionRecord, FactualEventType, SystemRoute,
 };
 use crate::model_client::ModelClient;
-use crate::prompt_context::build_popup_context_debug;
 use crate::tray::TrayState;
 use crate::ui_state::{
     JudgmentInfo, PendingConfirmationInfo, PromptDebugChannel, PromptDebugInfo, RuntimeSignalInfo,
     WindowInfo,
 };
 use crate::updater::{load_update_state, save_update_state, UpdateChecker, UpdateState};
+use popup_tool::PopupToolInspection;
 use crate::window_monitor::WindowMonitor;
 use base64::Engine;
 use std::collections::VecDeque;
@@ -290,10 +293,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             crate::memory_commands::schedule_event_embedding_backfill_if_due();
 
             // Self-iteration auto-trigger: check thresholds on every idle tick
-            if let Some(reason) = crate::self_iteration::self_iteration_trigger().should_propose() {
+            if let Some(reason) = self_iteration::self_iteration_trigger().should_propose() {
                 log::info!("[self-iteration] auto-triggered: {}", reason);
-                let counters = crate::self_iteration::self_iteration_trigger().counters_snapshot();
-                match crate::self_iteration::record_auto_trigger_artifact(&reason, &counters) {
+                let counters = self_iteration::self_iteration_trigger().counters_snapshot();
+                match self_iteration::record_auto_trigger_artifact(&reason, &counters) {
                     Ok(checkpoint) => {
                         log::info!(
                             "[self-iteration] durable artifact persisted: checkpoint_id={}",
@@ -307,7 +310,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                         );
                     }
                 }
-                crate::self_iteration::self_iteration_trigger().reset();
+                self_iteration::self_iteration_trigger().reset();
             }
         }
 
@@ -625,7 +628,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 // and create a decision item for the user to resolve.
                 let recovery_trace_id =
                     format!("recovery-{}", chrono::Utc::now().timestamp_millis());
-                match crate::recovery::create_recovery_decision_from_failure(
+                match recovery::create_recovery_decision_from_failure(
                     &recovery_trace_id,
                     &e,
                     "model_error",
@@ -699,10 +702,10 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         // Step 5: Desktop interaction contract: only an explicit agent tool call requests UI.
         let window_title = snapshot.window_info.title.clone();
         let popup_inspection =
-            crate::popup_tool::inspect_request_user_attention(&raw_output.raw_text);
+            popup_tool::inspect_request_user_attention(&raw_output.raw_text);
         let popup_tool_request = match &popup_inspection {
-            crate::popup_tool::PopupToolInspection::Request(request) => Some(request.clone()),
-            crate::popup_tool::PopupToolInspection::Malformed { reason } => {
+            PopupToolInspection::Request(request) => Some(request.clone()),
+            PopupToolInspection::Malformed { reason } => {
                 log::warn!(
                     "Ignored malformed desktop tool call trace_id={}: {}",
                     raw_output.trace_id,
@@ -710,7 +713,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 );
                 None
             }
-            crate::popup_tool::PopupToolInspection::EmptyMessage => {
+            PopupToolInspection::EmptyMessage => {
                 log::warn!(
                     "Ignored empty desktop tool call message trace_id={}",
                     raw_output.trace_id
@@ -727,13 +730,13 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 .map(|request| request.message.as_str()),
         );
         let no_popup_reason = match &popup_inspection {
-            crate::popup_tool::PopupToolInspection::NoMarker => "observation_recorded",
-            crate::popup_tool::PopupToolInspection::Malformed { .. } => "malformed_tool_call",
-            crate::popup_tool::PopupToolInspection::UnsupportedTool { .. } => {
+            PopupToolInspection::NoMarker => "observation_recorded",
+            PopupToolInspection::Malformed { .. } => "malformed_tool_call",
+            PopupToolInspection::UnsupportedTool { .. } => {
                 "unsupported_tool_call"
             }
-            crate::popup_tool::PopupToolInspection::EmptyMessage => "empty_tool_message",
-            crate::popup_tool::PopupToolInspection::Request(_) => "popup_requested",
+            PopupToolInspection::EmptyMessage => "empty_tool_message",
+            PopupToolInspection::Request(_) => "popup_requested",
         };
 
         crate::experience_recorder::record_model_output(
@@ -789,7 +792,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
 
         if let Some(tool_request) = popup_tool_request {
             // --- Autonomy Budget Gate ---
-            let autonomy_state = app_handle.state::<crate::autonomy::AutonomyState>();
+            let autonomy_state = app_handle.state::<autonomy::AutonomyState>();
             let autonomy_budget = autonomy_state
                 .budget
                 .lock()
@@ -797,9 +800,9 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     b.record_tool_call();
                     b.clone()
                 })
-                .unwrap_or_else(|_| crate::autonomy::AutonomyBudget::default_budget());
+                .unwrap_or_else(|_| autonomy::AutonomyBudget::default_budget());
 
-            if autonomy_budget.mode == crate::autonomy::AutonomyMode::ObserveOnly {
+            if autonomy_budget.mode == autonomy::AutonomyMode::ObserveOnly {
                 log::info!(
                     "[AUTONOMY] ObserveOnly mode — skipping popup dispatch for trace_id={}",
                     raw_output.trace_id
@@ -816,7 +819,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     reason
                 );
                 // Create a decision item for user to resolve
-                let decision = crate::decision_queue::create_decision(
+                let decision = decision_queue::create_decision(
                     &raw_output.trace_id,
                     "budget_exhaustion",
                     &raw_output.trace_id,
@@ -827,7 +830,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     vec![],
                     "high",
                 );
-                if let Err(e) = crate::decision_queue::append_decision(&decision) {
+                if let Err(e) = decision_queue::append_decision(&decision) {
                     log::warn!("[DECISION_QUEUE] Failed to append decision: {}", e);
                 }
                 system_action = "budget-exhausted".to_string();
@@ -882,7 +885,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                 let content_text = tool_request.message.clone();
 
                 // --- Decision Queue: record the dispatch decision ---
-                let decision = crate::decision_queue::create_decision(
+                let decision = decision_queue::create_decision(
                     &trace_id,
                     "dispatch_confirmation",
                     &trace_id,
@@ -901,7 +904,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
                     vec![],
                     "medium",
                 );
-                if let Err(e) = crate::decision_queue::append_decision(&decision) {
+                if let Err(e) = decision_queue::append_decision(&decision) {
                     log::warn!("[DECISION_QUEUE] Failed to append decision: {}", e);
                 }
 
@@ -965,7 +968,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
         } else {
             system_action = if matches!(
                 &popup_inspection,
-                crate::popup_tool::PopupToolInspection::NoMarker
+                PopupToolInspection::NoMarker
             ) {
                 "observation-recorded".to_string()
             } else {
@@ -973,7 +976,7 @@ pub fn start_main_loop(app_handle: AppHandle, config: Config, logger: ActionLogg
             };
             display_status_label = if matches!(
                 &popup_inspection,
-                crate::popup_tool::PopupToolInspection::NoMarker
+                PopupToolInspection::NoMarker
             ) {
                 "已记录观察".to_string()
             } else {

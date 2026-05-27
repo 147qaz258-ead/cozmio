@@ -3,49 +3,32 @@
 mod agent_query_api;
 mod app_running;
 mod archive;
-mod autonomy;
 mod built_in_source_adapter;
 mod chat_commands;
 mod claude_code_observer;
 mod commands;
 mod config;
-mod context_compiler;
-mod daily_dream;
-mod daily_dream_commands;
-mod decision_queue;
 mod eval_commands;
 mod evaluation;
-mod executor_adapter;
-mod executor_suggestion_commands;
 mod experience_recorder;
 mod fact_stream;
-mod ledger;
 mod logging;
+#[cfg(feature = "legacy_popup_loop")]
 mod main_loop;
 mod memory_commands;
-mod memory_compaction;
 mod memory_consolidation;
 mod memory_curator;
-mod memory_protocol;
 mod mini_window;
 mod model_call_coordinator;
 mod model_client;
 mod notification_manager;
-mod popup_tool;
-mod prompt_context;
 mod protocol_handler;
 mod recall_agent;
-mod recovery;
 mod relay_bridge;
 mod resource_probe;
 mod run_guide;
 mod runtime_state;
 mod screen_memory;
-mod self_iteration;
-mod session_episode;
-mod shadow_mode;
-mod task_context_protocol;
-mod task_proposal_commands;
 mod trace_ledger;
 mod tray;
 mod types;
@@ -224,19 +207,21 @@ mod cozmio {
     };
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
-        confirm_pending_task, confirm_pending_task_by_token, create_self_iteration_session,
-        dismiss_pending_task, dismiss_update_reminder, dispatch_self_iteration_session,
-        get_app_version, get_claude_code_observer_status, get_config, get_execution_sessions,
-        get_executor_session_detail, get_history, get_running_state, get_runtime_state,
+        confirm_pending_task, confirm_pending_task_by_token, dismiss_pending_task,
+        dismiss_update_reminder, get_app_version, get_claude_code_observer_status, get_config,
+        get_execution_sessions, get_history, get_running_state, get_runtime_state,
         get_session_progress, get_tray_state, get_ui_state, get_update_state, health_check_chat,
-        hide_main_window,
-        ingest_claude_code_hook_event, install_claude_code_local_hooks, interrupt_current_task,
-        list_executor_adapters, list_executor_events, list_executor_sessions, list_models,
-        list_trace_events, mini_action, preview_claude_code_local_hooks, record_session_feedback,
-        remove_claude_code_local_hooks, restart_application, run_relay_demo, save_config,
-        set_tray_state, show_main_window, start_running, stop_running,
+        hide_main_window, ingest_claude_code_hook_event, install_claude_code_local_hooks,
+        interrupt_current_task, list_models, list_trace_events, mini_action,
+        preview_claude_code_local_hooks, record_session_feedback, remove_claude_code_local_hooks,
+        restart_application, run_relay_demo, save_config, set_tray_state, show_main_window,
+        start_running, stop_running,
     };
-    use daily_dream::generate_daily_dream;
+    #[cfg(feature = "legacy_popup_loop")]
+    use commands::{
+        create_self_iteration_session, dispatch_self_iteration_session, get_executor_session_detail,
+        list_executor_adapters, list_executor_events, list_executor_sessions,
+    };
     use eval_commands::{
         create_eval_case, delete_eval_case, evaluate_sample, get_eval_case,
         get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
@@ -250,22 +235,26 @@ mod cozmio {
         import_screenpipe_search_to_memory, reject_memory, run_suggestion_replay, search_memory,
         update_task_thread,
     };
-    use shadow_mode::{
+    #[cfg(feature = "legacy_popup_loop")]
+    use crate::archive::legacy_decision_layer::shadow_mode::{
         accept_shadow_proposal_command, convert_shadow_proposal_to_session,
         create_eval_case_from_shadow_rejection, get_shadow_mode_state, get_shadow_proposal_command,
         list_decision_items, list_shadow_proposals, reject_shadow_proposal_command,
         resolve_decision_item, run_shadow_behavior_evals,
     };
-    use task_proposal_commands::{
+    #[cfg(feature = "legacy_popup_loop")]
+    use crate::archive::legacy_decision_layer::task_proposal_commands::{
         accept_task_proposal, create_task_proposal, defer_task_proposal, edit_accept_task_proposal,
         list_task_proposals, reject_task_proposal,
     };
+    #[cfg(feature = "legacy_popup_loop")]
+    use crate::archive::legacy_memory_v1::daily_dream::generate_daily_dream;
     use tauri::Manager;
     use tauri_plugin_deep_link::DeepLinkExt;
 
     pub fn run() {
         log::info!("[RUN] Starting tauri builder");
-        tauri::Builder::default()
+        let builder = tauri::Builder::default()
             .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
                 // Focus existing window when another instance launches
                 if let Some(url) = args.iter().find(|arg| arg.starts_with("cozmio://")) {
@@ -291,8 +280,14 @@ mod cozmio {
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_deep_link::init())
-            .manage(AppState::new())
-            .manage(autonomy::AutonomyState::new())
+            .manage(AppState::new());
+
+        // AutonomyState is part of the legacy popup decision layer and is
+        // only consulted by the gated main_loop. Default builds skip it.
+        #[cfg(feature = "legacy_popup_loop")]
+        let builder = builder.manage(crate::archive::legacy_decision_layer::autonomy::AutonomyState::new());
+
+        builder
             .invoke_handler(tauri::generate_handler![
                 get_config,
                 save_config,
@@ -316,9 +311,13 @@ mod cozmio {
                 interrupt_current_task,
                 get_execution_sessions,
                 get_session_progress,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_executor_adapters,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_executor_sessions,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_executor_events,
+                #[cfg(feature = "legacy_popup_loop")]
                 get_executor_session_detail,
                 record_session_feedback,
                 list_trace_events,
@@ -327,7 +326,9 @@ mod cozmio {
                 preview_claude_code_local_hooks,
                 install_claude_code_local_hooks,
                 remove_claude_code_local_hooks,
+                #[cfg(feature = "legacy_popup_loop")]
                 create_self_iteration_session,
+                #[cfg(feature = "legacy_popup_loop")]
                 dispatch_self_iteration_session,
                 confirm_pending_task_by_token,
                 cancel_pending_task_by_token,
@@ -371,40 +372,74 @@ mod cozmio {
                 mark_evaluation_feedback_reviewed,
                 import_eval_case_fixtures,
                 score_eval_case_run,
+                #[cfg(feature = "legacy_popup_loop")]
                 get_shadow_mode_state,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_shadow_proposals,
+                #[cfg(feature = "legacy_popup_loop")]
                 get_shadow_proposal_command,
+                #[cfg(feature = "legacy_popup_loop")]
                 accept_shadow_proposal_command,
+                #[cfg(feature = "legacy_popup_loop")]
                 reject_shadow_proposal_command,
+                #[cfg(feature = "legacy_popup_loop")]
                 convert_shadow_proposal_to_session,
+                #[cfg(feature = "legacy_popup_loop")]
                 create_eval_case_from_shadow_rejection,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_decision_items,
+                #[cfg(feature = "legacy_popup_loop")]
                 resolve_decision_item,
+                #[cfg(feature = "legacy_popup_loop")]
                 run_shadow_behavior_evals,
+                #[cfg(feature = "legacy_popup_loop")]
                 create_task_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
                 list_task_proposals,
+                #[cfg(feature = "legacy_popup_loop")]
                 accept_task_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
                 edit_accept_task_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
                 reject_task_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
                 defer_task_proposal,
-                autonomy::get_autonomy_config,
-                autonomy::set_autonomy_mode,
-                autonomy::update_autonomy_budget,
-                autonomy::reset_autonomy_usage,
-                decision_queue::list_decisions,
-                decision_queue::resolve_decision,
-                decision_queue::dismiss_decision,
-                recovery::analyze_session_failure,
-                recovery::list_recovery_records,
-                recovery::update_recovery_status,
-                recovery::record_recovery_outcome_command,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::autonomy::get_autonomy_config,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::autonomy::set_autonomy_mode,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::autonomy::update_autonomy_budget,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::autonomy::reset_autonomy_usage,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::decision_queue::list_decisions,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::decision_queue::resolve_decision,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::decision_queue::dismiss_decision,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::recovery::analyze_session_failure,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::recovery::list_recovery_records,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::recovery::update_recovery_status,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_decision_layer::recovery::record_recovery_outcome_command,
+                #[cfg(feature = "legacy_popup_loop")]
                 generate_daily_dream,
-                executor_suggestion_commands::list_executor_memory_suggestions,
-                executor_suggestion_commands::accept_executor_memory_suggestion,
-                executor_suggestion_commands::ignore_executor_memory_suggestion,
-                daily_dream_commands::list_daily_dream_artifacts,
-                daily_dream_commands::accept_daily_dream_proposal,
-                daily_dream_commands::reject_daily_dream_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_executor_layer::executor_suggestion_commands::list_executor_memory_suggestions,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_executor_layer::executor_suggestion_commands::accept_executor_memory_suggestion,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_executor_layer::executor_suggestion_commands::ignore_executor_memory_suggestion,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_memory_v1::daily_dream_commands::list_daily_dream_artifacts,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_memory_v1::daily_dream_commands::accept_daily_dream_proposal,
+                #[cfg(feature = "legacy_popup_loop")]
+                crate::archive::legacy_memory_v1::daily_dream_commands::reject_daily_dream_proposal,
                 run_guide::get_run_guide,
                 run_guide::set_run_guide_goal,
                 run_guide::clear_run_guide_goal,

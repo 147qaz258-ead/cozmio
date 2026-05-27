@@ -2,7 +2,7 @@
 //!
 //! list / accept / reject daily dream proposals from disk.
 
-use crate::daily_dream::{DailyDreamLifecycle, DailyDreamMeta};
+use crate::archive::legacy_memory_v1::daily_dream::{DailyDreamLifecycle, DailyDreamMeta};
 use cozmio_memory::agent_memory::{AgentMemoryStore, MemoryWrite};
 use cozmio_memory::Database;
 
