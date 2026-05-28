@@ -8,16 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const ALLOWED_TOOLS: &[&str] = &[
-    // Screen memory (collapsed from 5 tools 2026-05-25)
-    "grep_screen",
-    "read_screen",
-    // Long-term memory (Curator read-only API shared with Recall)
-    "grep_memory",
-    "read_memory",
-    // Claude-Code-style放权 tools (added 2026-05-27, plan
-    // projection-bootstrap-now-md-plan.md RP-2). The legacy 4 above stay
-    // listed during the transition; a follow-up plan removes them once
-    // the new surface stabilizes.
+    // Claude-Code-style放权 tools (read/grep/glob). Legacy 4 tools
+    // (grep_screen/read_screen/grep_memory/read_memory) retired
+    // 2026-05-28 to reduce tool count from 7 → 3 (project limit ≤ 7).
     "read",
     "grep",
     "glob",

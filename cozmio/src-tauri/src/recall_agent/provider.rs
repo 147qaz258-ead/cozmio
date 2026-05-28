@@ -1381,101 +1381,16 @@ impl ChatProvider for OpenAICompatibleProvider {
 ///     / read_segment / get_screenshot / get_neighbors
 ///   - memory: `grep_memory` + `read_memory` are unchanged
 pub fn recall_tool_specs() -> Vec<serde_json::Value> {
+    // Claude-Code-style放权 tools (read/grep/glob). Legacy 4 tools
+    // (grep_screen/read_screen/grep_memory/read_memory) retired
+    // 2026-05-28 to reduce tool count from 7 → 3 (project limit ≤ 7,
+    // model choice pressure halved). Handler implementations kept in
+    // agent_query_api/handlers.rs as rollback path.
     vec![
-        // Legacy 4 tools — kept registered during the transition (spec v2
-        // §4 + plan RP-2 §过渡态). Plan-C2 deletes these once the model
-        // is confirmed to drive the放权 surface.
-        legacy_grep_screen_spec(),
-        legacy_read_screen_spec(),
-        legacy_grep_memory_spec(),
-        legacy_read_memory_spec(),
-        // New 3放权 tools — sourced from each tool's own prompt.rs so
-        // schema + description stay co-located with the implementation
-        // (Claude Code 风格 一目录一工具 layout, RP-0).
         crate::agent_query_api::tools::read::prompt::SPEC.clone(),
         crate::agent_query_api::tools::grep::prompt::SPEC.clone(),
         crate::agent_query_api::tools::glob::prompt::SPEC.clone(),
     ]
-}
-
-// ---- legacy 4 tool specs (Plan-C2 deletes these) ----
-//
-// Descriptions are short (≤100 chars) and add a "(过渡态:推荐 read/grep)"
-// hint to nudge the model toward the new surface without removing the
-// old one. Schemas are unchanged so callers don't break.
-
-fn legacy_grep_screen_spec() -> serde_json::Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": "grep_screen",
-            "description": "找屏幕上出现 query 的位置（过渡态；新代码请用 grep 搜 ~/.cozmio/world/）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "from_ts": {"type": "integer", "description": "毫秒"},
-                    "to_ts": {"type": "integer", "description": "毫秒"},
-                    "limit": {"type": "integer", "description": "默认20，最大100"}
-                },
-                "required": ["query"]
-            }
-        }
-    })
-}
-
-fn legacy_read_screen_spec() -> serde_json::Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": "read_screen",
-            "description": "按地址打开屏幕的一帧或一段（过渡态；新代码请用 read 读 ~/.cozmio/world/）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "frame_id": {"type": "string"},
-                    "segment_id": {"type": "string"},
-                    "with_image": {"type": "boolean", "description": "仅 frame_id 模式：是否一并返回截图"}
-                }
-            }
-        }
-    })
-}
-
-fn legacy_grep_memory_spec() -> serde_json::Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": "grep_memory",
-            "description": "找长期记忆里写过 query 的文件（过渡态；新代码请用 grep 搜 ~/.cozmio/memory/）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "type_filter": {"type": "string"},
-                    "limit": {"type": "integer"}
-                },
-                "required": ["query"]
-            }
-        }
-    })
-}
-
-fn legacy_read_memory_spec() -> serde_json::Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": "read_memory",
-            "description": "打开一份长期记忆 md 看全文（过渡态；新代码请用 read 读 ~/.cozmio/memory/）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"}
-                },
-                "required": ["path"]
-            }
-        }
-    })
 }
 
 #[cfg(test)]
@@ -1483,11 +1398,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_7_tools_in_transition() {
+    fn recall_tool_specs_returns_3_放权_tools() {
         let specs = recall_tool_specs();
         assert_eq!(
             specs.len(),
-            7,
+            3,
+            "tool surface = 3 after legacy 4 tools retired (2026-05-28)"
+        );
+        let names: Vec<&str> = specs
+            .iter()
+            .map(|s| s["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["read", "grep", "glob"]);
+    }
             "tool surface = 7 during the 4-legacy + 3-放权 transition (plan RP-2)"
         );
         let names: Vec<&str> = specs
