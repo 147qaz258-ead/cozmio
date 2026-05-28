@@ -1,6 +1,19 @@
 {
-  "current_task_id": "PHASE2-OCR-WORKER-DIAGNOSTICS-2026-05-28",
+  "current_task_id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
   "completed_task": {
+    "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
+    "title": "Claude Code 风格消息渲染 — tool/error registry + display modes + thinking dimming",
+    "type": "traditional_software",
+    "status": "pass_static_runtime_pending",
+    "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js; pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_chat_no_field_names.ps1",
+    "last_verification": {
+      "status": "pass_static_runtime_pending",
+      "timestamp": "2026-05-28",
+      "summary": "4 RPs complete on master (commit 6098b9a7). All JS syntax checks PASS, cargo check 0 errors, static scan PASS. M3 runtime pending."
+    },
+    "notes": "Design: docs/superpowers/specs/2026-05-28-claudecode-style-message-rendering-design.md. Plan: docs/superpowers/plans/2026-05-28-claudecode-style-message-rendering-plan.md."
+  },
+  "previous_completed_task": {
     "id": "PHASE1-BUGS-AND-DIAGNOSTICS-2026-05-28",
     "title": "Phase 1 — 4 直接修(§1 glob tilde + §4 ffmpeg 闪窗) + 2 反馈缺口诊断 log(§2 OCR 链路 + §3 模型不说话)",
     "type": "fix + diagnostics + reliable_feedback_loop",
@@ -14,6 +27,19 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
+      "title": "Claude Code 风格消息渲染 — tool/error registry + display modes + thinking dimming",
+      "type": "traditional_software",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js; node --check cozmio/src-tauri/src/components/tool_registry.js; node --check cozmio/src-tauri/src/components/error_registry.js; node --check cozmio/src-tauri/src/components/Settings.js; pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_chat_no_field_names.ps1; cargo check -p cozmio --bin cozmio",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-28",
+        "summary": "4 RPs complete on master (commit 6098b9a7). RP-1: tool_registry.js (read/grep/glob + fallback) + error_registry.js (10 ErrorKind chrome labels + fallback). RP-2: Chat.js renderChunk uses registry projection, displayMode guards (quiet/verbose/debug), retry glyph ⟳→↻. RP-3: thinking ※→∴, thinkingMode (dim/fold/hide/normal), renderMarkdown for content. RP-4: CSS (.rc-thinking-dim/.rc-error-chrome/.rc-tool-summary/.rc-content-body markdown), Settings.js '聊天' tab with thinking/chat display mode selects, scan_chat_no_field_names.ps1 (6 checks PASS). All JS syntax checks PASS, cargo check 0 errors, static scan PASS. M3 runtime pending: user restarts cozmio.exe, chats, verifies no backend field names visible."
+      },
+      "notes": "Design: docs/superpowers/specs/2026-05-28-claudecode-style-message-rendering-design.md. Plan: docs/superpowers/plans/2026-05-28-claudecode-style-message-rendering-plan.md. Eliminates backend field names (raw/provider_ended/error_kind/thinking_delta/[DONE]) from UI. 0 处需要改 prompt 让模型配合. Runtime 验证待用户重启桌面端."
+    },
     {
       "id": "PHASE2-OCR-WORKER-DIAGNOSTICS-2026-05-28",
       "title": "Phase 2 — OCR Worker Heartbeat & Diagnostics (造反馈,不修产品)",
