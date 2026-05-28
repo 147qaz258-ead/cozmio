@@ -160,6 +160,7 @@ impl CaptureSupervisor {
             .feed_frame(&frame, process_name.as_deref(), window_title.as_deref());
 
         // 3. Enqueue for OCR (non-blocking).
+        log::trace!("[CaptureSupervisor] tick: about to enqueue frame {} for OCR", frame.frame_id);
         self.ocr_runner.enqueue(frame.clone());
 
         // 4. Import window_meta from fact_stream periodically.
