@@ -1411,25 +1411,6 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["read", "grep", "glob"]);
     }
-            "tool surface = 7 during the 4-legacy + 3-放权 transition (plan RP-2)"
-        );
-        let names: Vec<&str> = specs
-            .iter()
-            .map(|s| s["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "grep_screen",
-                "read_screen",
-                "grep_memory",
-                "read_memory",
-                "read",
-                "grep",
-                "glob",
-            ]
-        );
-    }
 
     #[test]
     fn world_tools_specs_present_with_required_args() {

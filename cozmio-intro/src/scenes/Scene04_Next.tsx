@@ -15,21 +15,22 @@ import { SceneProps } from "../Composition";
 //   public/images/scene04-markdown-view.png → 替换左侧 md 文件
 
 const LINES: { text: string; startSec: number; cps?: number }[] = [
-  { text: "# 今日小结",                          startSec: 0.7, cps: 22 },
-  { text: "",                                     startSec: 1.5 },
-  { text: "## 已完成 (2)",                        startSec: 1.6, cps: 24 },
-  { text: "- 写完 prd.md 第 3.2 节 验收标准",    startSec: 2.2, cps: 32 },
-  { text: "- recall_agent 12 个用例全过",         startSec: 3.4, cps: 32 },
-  { text: "",                                     startSec: 4.4 },
-  { text: "## 待办 (2)",                          startSec: 4.5, cps: 24 },
-  { text: "- 回李响 3.2 节 的口径问题",           startSec: 5.0, cps: 32 },
-  { text: "- 检查 reactor.rs:142 的改动",         startSec: 6.0, cps: 32 },
+  { text: "# 下一步从这里继续",                                       startSec: 0.7, cps: 22 },
+  { text: "",                                                          startSec: 1.5 },
+  { text: "## 已沉淀 (3)",                                             startSec: 1.6, cps: 24 },
+  { text: "- world-anchor v1 + critique 报告",                         startSec: 2.2, cps: 32 },
+  { text: "- 一目录一工具重构 (Plan-C1 RP-0+RP-2)",                     startSec: 3.4, cps: 32 },
+  { text: "- system.md 改写为 Claude Code 11 段框架",                   startSec: 4.6, cps: 32 },
+  { text: "",                                                          startSec: 5.6 },
+  { text: "## 推进点 (2)",                                             startSec: 5.7, cps: 24 },
+  { text: "- 先生成 prompt 改写标准清单 (Skill 候选)",                  startSec: 6.2, cps: 32 },
+  { text: "- 用清单扫 system.md 1846 字符 → 标缺口",                   startSec: 7.0, cps: 32 },
 ];
 
 const STATS = [
-  { label: "本周累计", value: "23", unit: "件事" },
-  { label: "引用来源", value: "8", unit: "处" },
-  { label: "节省回顾", value: "47", unit: "分钟" },
+  { label: "今晚 commit", value: "13", unit: "个" },
+  { label: "改动文件", value: "47", unit: "个" },
+  { label: "新增工具", value: "3", unit: "个" },
 ];
 
 export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
@@ -37,13 +38,6 @@ export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
   const f = Math.max(0, localFrame);
 
   const captionOpacity = interpolate(f, [10, 30], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EASE,
-  });
-
-  // sync 状态
-  const syncOpacity = interpolate(f, [6.6 * fps, 6.6 * fps + 18], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: EASE,
@@ -69,7 +63,7 @@ export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
             color: COLORS.inkSoft,
           }}
         >
-          today-2026-05-27.md
+          today-2026-05-27-cozmio-next.md
         </span>
         <span style={{ flex: 1 }} />
         <span
@@ -146,7 +140,7 @@ export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
       >
         <StatusDot frame={f} size={6} />
         <span style={{ ...TYPE.bodyStrong, fontSize: 30, color: COLORS.ink }}>
-          它替你整理今天发生了什么。
+          它把今天的混乱，整理成下一步。
         </span>
       </div>
 
@@ -203,10 +197,10 @@ export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
             引用来源
           </div>
           {[
-            { name: "messages · 群聊「项目验收」", count: 3 },
-            { name: "editor · prd.md", count: 5 },
-            { name: "git · reactor.rs", count: 2 },
-            { name: "shell · cargo test", count: 1 },
+            { name: "git · src-tauri/agent_query_api/", count: 8 },
+            { name: "spec · world-anchor + critique", count: 4 },
+            { name: "prompt · system.md (1846 字符)", count: 1 },
+            { name: "shell · cargo test --no-run · PASS", count: 3 },
           ].map((src, i) => {
             const appear = 1.2 * fps + i * 8;
             const opacity = interpolate(f, [appear, appear + 14], [0, 1], {
@@ -244,48 +238,89 @@ export const Scene04Next: React.FC<SceneProps> = ({ localFrame }) => {
           })}
         </Card>
 
-        {/* 自动同步状态 */}
+        {/* 第三张：Skill 候选（轻量，不抢主线） */}
         <Card
           frame={f}
           appearAt={1.6 * fps}
           width={580}
           style={{
-            padding: "20px 26px",
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
+            padding: "22px 26px",
+            position: "relative",
           }}
         >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: "#7C5CFF",
+                background: "#7C5CFF1A",
+                padding: "3px 8px",
+                borderRadius: 4,
+                letterSpacing: 1,
+              }}
+            >
+              SKILL 候选
+            </span>
+            <span style={{ ...TYPE.small, color: COLORS.inkMute }}>
+              发现 1 条可沉淀
+            </span>
+          </div>
+
           <div
             style={{
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              background: `${COLORS.ok}1F`,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: COLORS.ok,
-              fontSize: 20,
-              fontWeight: 700,
+              fontSize: 22,
+              fontWeight: 600,
+              color: COLORS.ink,
+              letterSpacing: -0.3,
+              marginBottom: 8,
             }}
           >
-            ✓
+            Prompt 改写复盘
           </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ ...TYPE.body, fontSize: 18, color: COLORS.ink, fontWeight: 500 }}>
-              已同步到 Notion · daily / 2026-05-27
+          <div style={{ ...TYPE.small, color: COLORS.inkSoft, lineHeight: 1.6, marginBottom: 14 }}>
+            来源 · 今晚 3 次重复回退同一处 + 5 次资料切换
+          </div>
+
+          <div style={{ display: "flex", gap: 10 }}>
+            <div
+              style={{
+                flex: 1,
+                padding: "10px 14px",
+                background: COLORS.accent,
+                color: "#FFFFFF",
+                fontSize: 14,
+                fontWeight: 600,
+                textAlign: "center",
+                borderRadius: 6,
+                opacity: interpolate(f, [2.0 * fps, 2.0 * fps + 14], [0, 1], {
+                  extrapolateLeft: "clamp",
+                  extrapolateRight: "clamp",
+                  easing: EASE,
+                }),
+              }}
+            >
+              保存为 Skill
             </div>
             <div
               style={{
-                opacity: syncOpacity,
-                ...TYPE.small,
+                flex: 1,
+                padding: "10px 14px",
+                background: COLORS.surface,
+                color: COLORS.inkSoft,
                 fontSize: 14,
-                color: COLORS.inkMute,
-                marginTop: 4,
+                fontWeight: 500,
+                textAlign: "center",
+                borderRadius: 6,
+                border: `1px solid ${COLORS.hairline}`,
+                opacity: interpolate(f, [2.1 * fps, 2.1 * fps + 14], [0, 1], {
+                  extrapolateLeft: "clamp",
+                  extrapolateRight: "clamp",
+                  easing: EASE,
+                }),
               }}
             >
-              下次回到工位前自动重写一次
+              暂不保存
             </div>
           </div>
         </Card>

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, ListChecks, Users, Settings, ShieldAlert, BookOpen } from "lucide-react";
+import { LayoutDashboard, ListChecks, Users, Settings, ShieldAlert, BookOpen, Megaphone } from "lucide-react";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 
 const menuItems = [
   { label: "仪表盘", href: "/admin", icon: LayoutDashboard },
   { label: "内容管理", href: "/admin/cms", icon: BookOpen },
+  { label: "宣传/兴趣", href: "/admin/interest", icon: Megaphone },
   { label: "任务管理", href: "/admin/tasks", icon: ListChecks },
   { label: "Agent 管理", href: "/admin/agents", icon: ShieldAlert },
   { label: "用户管理", href: "/admin/users", icon: Users },
@@ -17,7 +18,7 @@ const menuItems = [
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isLoginPage = pathname?.includes("/admin/login");
-  
+
   if (isLoginPage) {
     return <>{children}</>;
   }

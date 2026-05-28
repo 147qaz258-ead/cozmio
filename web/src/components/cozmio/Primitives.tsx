@@ -19,12 +19,14 @@ export function CozButton({
   variant = "dark",
   className = "",
   type = "button",
+  onClick,
 }: {
   children: ReactNode;
   href?: string;
   variant?: "dark" | "light";
   className?: string;
   type?: "button" | "submit";
+  onClick?: () => void;
 }) {
   const classes = `coz-button ${variant === "dark" ? "coz-btn-dark" : "coz-btn-light"} ${className}`;
   if (href) {
@@ -41,7 +43,7 @@ export function CozButton({
       </Link>
     );
   }
-  return <button type={type} className={classes}>{children}</button>;
+  return <button type={type} className={classes} onClick={onClick}>{children}</button>;
 }
 
 export function CozBadge({ children, className = "" }: { children: ReactNode; className?: string }) {

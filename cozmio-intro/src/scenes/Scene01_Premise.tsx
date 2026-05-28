@@ -1,55 +1,22 @@
 import React from "react";
-import { AbsoluteFill, interpolate, useVideoConfig } from "remotion";
+import { AbsoluteFill, Img, interpolate, staticFile, useVideoConfig } from "remotion";
 import { CARD_SHADOW, COLORS, EASE, FONT_FAMILY, MONO_FAMILY, TYPE } from "../theme";
 import { StatusDot } from "../components/StatusDot";
 import { SceneProps } from "../Composition";
 
-// 场景 01 — 痛点：散落的"今天我都做了什么"
+// 场景 01 — 痛点：散落的"今晚我都做了什么"
 //
-// 左边大字痛点。右边一片散落的桌面碎片：通知 / 截图 / IM 消息 / 终端片段，
-// 让人感受到"信息四处都是、但拼不起来"。
+// 左：大字痛点（中文，留白）
+// 右：散落的真实工作截图（用真 cozmio repo 截图） + 2 张真 commit/spec 的小卡片
+//
+// 用真实截图（asset-08 / 09 / 10 / 12）+ 小型 commit / spec 卡片混排
 
-const SnippetCard: React.FC<{
-  appearAt: number;
-  frame: number;
-  fps: number;
-  rotate?: number;
-  width: number;
-  style: React.CSSProperties;
-  children: React.ReactNode;
-}> = ({ appearAt, frame, fps, rotate = 0, width, style, children }) => {
-  const opacity = interpolate(
-    frame,
-    [appearAt, appearAt + 18],
-    [0, 1],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: EASE },
-  );
-  const lift = interpolate(
-    frame,
-    [appearAt, appearAt + 18],
-    [10, 0],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: EASE },
-  );
-  return (
-    <div
-      style={{
-        position: "absolute",
-        opacity,
-        transform: `translateY(${lift}px) rotate(${rotate}deg)`,
-        background: COLORS.surface,
-        border: `1px solid ${COLORS.hairline}`,
-        borderRadius: 12,
-        boxShadow: CARD_SHADOW,
-        width,
-        padding: "14px 18px",
-        fontFamily: FONT_FAMILY,
-        ...style,
-      }}
-    >
-      {children}
-    </div>
-  );
-};
+const IMG_TILES: { file: string; appear: number; rotate: number; left: number; top: number; width: number }[] = [
+  { file: "asset-12.png", appear: 0.6, rotate: -2.5, left: 1080, top: 110, width: 360 },
+  { file: "asset-09.png", appear: 0.9, rotate:  1.5, left: 1500, top: 150, width: 360 },
+  { file: "asset-10.png", appear: 1.5, rotate: -1.0, left: 1140, top: 720, width: 320 },
+  { file: "asset-08.png", appear: 1.8, rotate:  1.0, left: 1490, top: 700, width: 340 },
+];
 
 export const Scene01Premise: React.FC<SceneProps> = ({ localFrame }) => {
   const { fps } = useVideoConfig();
@@ -70,6 +37,20 @@ export const Scene01Premise: React.FC<SceneProps> = ({ localFrame }) => {
     extrapolateRight: "clamp",
     easing: EASE,
   });
+
+  // 两个真实 fact 卡片
+  const factCardOpacity = (start: number) =>
+    interpolate(f, [start, start + 18], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: EASE,
+    });
+  const factCardLift = (start: number) =>
+    interpolate(f, [start, start + 18], [12, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: EASE,
+    });
 
   return (
     <AbsoluteFill
@@ -120,7 +101,7 @@ export const Scene01Premise: React.FC<SceneProps> = ({ localFrame }) => {
             color: COLORS.ink,
           }}
         >
-          今天，
+          今晚，
           <br />
           你都做了什么？
         </div>
@@ -134,113 +115,76 @@ export const Scene01Premise: React.FC<SceneProps> = ({ localFrame }) => {
             lineHeight: 1.7,
           }}
         >
-          切了几个窗口，跑了几次测试，
+          重构了几个工具，写了几份 spec，
           <br />
-          回了几条消息——
+          翻了 N 次仓库——
           <br />
           完成了什么、卡在哪、下一步呢？
         </div>
       </div>
 
-      {/* 右侧散落的桌面碎片：让人感觉信息散得到处都是 */}
-      <SnippetCard
-        appearAt={0.6 * fps}
-        frame={f}
-        fps={fps}
-        rotate={-2}
-        width={340}
-        style={{ left: 1080, top: 140 }}
-      >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
-          messages · 群聊「项目验收」
-        </div>
-        <div style={{ ...TYPE.body, fontSize: 18, color: COLORS.ink, lineHeight: 1.5 }}>
-          @你 3.2 这块怎么验收？
-          <br />
-          下午要给客户演示
-        </div>
-        <div style={{ marginTop: 8, ...TYPE.small, color: COLORS.accent }}>
-          1 条未读
-        </div>
-      </SnippetCard>
+      {/* 右侧：4 张真实工作截图（散落） */}
+      {IMG_TILES.map((s) => {
+        const appearF = s.appear * fps;
+        const opacity = interpolate(f, [appearF, appearF + 18], [0, 1], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: EASE,
+        });
+        const lift = interpolate(f, [appearF, appearF + 18], [12, 0], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: EASE,
+        });
+        return (
+          <div
+            key={s.file}
+            style={{
+              position: "absolute",
+              left: s.left,
+              top: s.top,
+              width: s.width,
+              opacity,
+              transform: `translateY(${lift}px) rotate(${s.rotate}deg)`,
+              background: COLORS.surface,
+              borderRadius: 10,
+              border: `1px solid ${COLORS.hairline}`,
+              boxShadow: CARD_SHADOW,
+              overflow: "hidden",
+            }}
+          >
+            <Img
+              src={staticFile(`images/${s.file}`)}
+              style={{
+                width: "100%",
+                display: "block",
+                aspectRatio: "16 / 10",
+                objectFit: "cover",
+                objectPosition: "top",
+              }}
+            />
+          </div>
+        );
+      })}
 
-      <SnippetCard
-        appearAt={0.9 * fps}
-        frame={f}
-        fps={fps}
-        rotate={1.5}
-        width={380}
-        style={{ left: 1490, top: 200 }}
+      {/* 真 git 卡片 */}
+      <div
+        style={{
+          position: "absolute",
+          left: 1100,
+          top: 430,
+          width: 380,
+          opacity: factCardOpacity(1.2 * fps),
+          transform: `translateY(${factCardLift(1.2 * fps)}px) rotate(0.5deg)`,
+          background: COLORS.surface,
+          borderRadius: 10,
+          border: `1px solid ${COLORS.hairline}`,
+          boxShadow: CARD_SHADOW,
+          padding: "14px 18px",
+        }}
       >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
-          terminal · cargo test
-        </div>
-        <div
-          style={{
-            fontFamily: MONO_FAMILY,
-            fontSize: 14,
-            color: COLORS.inkSoft,
-            lineHeight: 1.6,
-          }}
-        >
-          $ cargo test recall_agent
-          <br />
-          <span style={{ color: COLORS.inkMute }}>running 12 tests</span>
-          <br />
-          <span style={{ color: COLORS.ok }}>test result: ok. 12 passed</span>
-        </div>
-      </SnippetCard>
-
-      <SnippetCard
-        appearAt={1.2 * fps}
-        frame={f}
-        fps={fps}
-        rotate={-1}
-        width={360}
-        style={{ left: 1100, top: 470 }}
-      >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
-          editor · prd.md
-        </div>
-        <div style={{ fontSize: 16, fontWeight: 600, color: COLORS.ink, marginBottom: 8 }}>
-          3.2 验收标准
-        </div>
-        <div style={{ fontSize: 13, color: COLORS.inkSoft, lineHeight: 1.6 }}>
-          一、recall_agent 必须能从一句话出发，
-          <br />
-          调用 4 个工具，给出带 [frame_id] 的引用…
-        </div>
-      </SnippetCard>
-
-      <SnippetCard
-        appearAt={1.5 * fps}
-        frame={f}
-        fps={fps}
-        rotate={2}
-        width={300}
-        style={{ left: 1530, top: 540 }}
-      >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
-          calendar · 14:00
-        </div>
-        <div style={{ ...TYPE.body, fontSize: 17, color: COLORS.ink }}>
-          客户演示
-        </div>
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginTop: 6 }}>
-          还有 3 小时
-        </div>
-      </SnippetCard>
-
-      <SnippetCard
-        appearAt={1.8 * fps}
-        frame={f}
-        fps={fps}
-        rotate={-1.5}
-        width={310}
-        style={{ left: 1240, top: 760 }}
-      >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
-          browser · github
+        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6, fontFamily: MONO_FAMILY }}>
+          git · cozmio
         </div>
         <div
           style={{
@@ -250,27 +194,39 @@ export const Scene01Premise: React.FC<SceneProps> = ({ localFrame }) => {
             lineHeight: 1.5,
           }}
         >
-          reactor.rs +18 -7
+          <span style={{ color: COLORS.accent }}>f6078f88</span> refactor(agent_query_api)
           <br />
-          <span style={{ color: COLORS.accent }}>commit a1f9c2d</span>
+          <span style={{ color: COLORS.accent }}>272d22c8</span> prompt(recall_agent)
+          <br />
+          <span style={{ color: COLORS.accent }}>10b2b6fb</span> chore(flywheel) RP-3
         </div>
-      </SnippetCard>
+      </div>
 
-      <SnippetCard
-        appearAt={2.0 * fps}
-        frame={f}
-        fps={fps}
-        rotate={1}
-        width={240}
-        style={{ left: 1600, top: 820 }}
+      {/* 真 spec 卡片 */}
+      <div
+        style={{
+          position: "absolute",
+          left: 1500,
+          top: 460,
+          width: 340,
+          opacity: factCardOpacity(1.5 * fps),
+          transform: `translateY(${factCardLift(1.5 * fps)}px) rotate(-1.5deg)`,
+          background: COLORS.surface,
+          borderRadius: 10,
+          border: `1px solid ${COLORS.hairline}`,
+          boxShadow: CARD_SHADOW,
+          padding: "14px 18px",
+        }}
       >
-        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 4 }}>
-          notes
+        <div style={{ ...TYPE.small, color: COLORS.inkMute, marginBottom: 6 }}>
+          docs/superpowers/specs/
         </div>
-        <div style={{ fontSize: 15, color: COLORS.ink, lineHeight: 1.5 }}>
-          记得改 3.2 节 的口径
+        <div style={{ fontSize: 14, color: COLORS.ink, lineHeight: 1.6, fontFamily: MONO_FAMILY }}>
+          world-anchor.md
+          <br />
+          <span style={{ color: COLORS.inkMute }}>event-projection-and-curated-notes-spec.md</span>
         </div>
-      </SnippetCard>
+      </div>
     </AbsoluteFill>
   );
 };

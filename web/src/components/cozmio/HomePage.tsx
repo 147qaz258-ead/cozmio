@@ -4,10 +4,12 @@ import { ArrowRight, CheckCircle2, Download, Monitor, Shield, ShieldCheck, Spark
 import { cozmioAssets } from "@/lib/cozmio-assets";
 import { siteConfig } from "@/lib/site-config";
 import { agentItems } from "@/lib/cozmio-data";
+import { loadCurrentEntry } from "@/lib/journal";
 import { CozBadge, CozButton, CozCard, CozIconOrb, CozSection, CozStatus } from "./Primitives";
 import { caseItems, CtaBand, MiniCaseCard, FlowRail } from "./VisualPanels";
 import { CozPageShell } from "./Shell";
 import { StageHero } from "./StageHero";
+import { DailyJournalStrip } from "./DailyJournalStrip";
 
 /* ──────────────────────────────────────────────────────────────
    Hero section
@@ -185,9 +187,12 @@ function FlowSection() {
    ────────────────────────────────────────────────────────────── */
 
 export function HomePage() {
+  const currentEntry = loadCurrentEntry();
+
   return (
     <CozPageShell>
       <HeroSection />
+      <DailyJournalStrip entry={currentEntry} />
       <WhatSection />
       <DesktopStage />
       <AgentShowcase />
