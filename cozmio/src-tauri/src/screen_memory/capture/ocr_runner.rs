@@ -26,6 +26,12 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -566,13 +572,14 @@ fn probe_python_ocr_backend(candidate: &OcrBackendCandidate) -> Result<(), Strin
 }
 
 fn run_probe_with_timeout(python: &Path, args: &[String], timeout: Duration) -> ProbeOutcome {
-    let mut child = match Command::new(python)
-        .args(args)
+    let mut cmd = Command::new(python);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return ProbeOutcome {
@@ -964,7 +971,15 @@ impl OcrRunner {
     /// If OCR is unavailable, immediately marks the frame as "failed" and
     /// sends the updated frame via the writer channel.
     pub fn enqueue(&mut self, mut frame: FrameFact) {
+        log::debug!("[OcrRunner] enqueue called for frame {}", frame.frame_id);
+
         if !self.is_available() {
+            log::warn!(
+                "[OcrRunner] enqueue rejected for frame {}: OCR backend unavailable (python_path={:?} script_path={:?})",
+                frame.frame_id,
+                self.python_path,
+                self.script_path
+            );
             frame.ocr_status = "failed".to_string();
             let _ = self.writer_tx.send(WriteRequest::AppendFrames(vec![frame]));
             if let Ok(mut status) = self.status.lock() {
@@ -976,6 +991,7 @@ impl OcrRunner {
 
         let skip_threshold = OCR_QUEUE_CAPACITY * OCR_SKIP_THRESHOLD_NUM / OCR_SKIP_THRESHOLD_DEN;
 
+        let frame_id_for_log = frame.frame_id.clone();
         let mut dropped = None;
         let queue_len = {
             let mut state = self.queue.state.lock().unwrap();
@@ -1000,6 +1016,11 @@ impl OcrRunner {
                 state.pending.push_back(frame);
                 let len = state.pending.len();
                 self.queue.wake.notify_one();
+                log::debug!(
+                    "[OcrRunner] frame {} enqueued, queue_len={}",
+                    frame_id_for_log,
+                    len
+                );
                 len
             }
         };
@@ -1134,13 +1155,16 @@ impl OcrWorkerCore {
             script.display()
         );
 
-        let mut child = Command::new(python)
-            .arg("-u") // unbuffered stdio so READY appears promptly
+        let mut cmd = Command::new(python);
+        cmd.arg("-u") // unbuffered stdio so READY appears promptly
             .arg(script)
             .args(self.backend_config.daemon_args())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn paddle_ocr_daemon: {e}"))?;
 
@@ -1390,7 +1414,8 @@ impl OcrWorkerCore {
                 let tmp_path = tmp_dir.join(format!("{}.jpg", frame.frame_id));
 
                 let offset_secs = frame.offset_ms as f64 / 1000.0;
-                let child = Command::new("ffmpeg")
+                let mut ffmpeg_cmd = Command::new("ffmpeg");
+                ffmpeg_cmd
                     .args([
                         "-y",
                         "-ss",
@@ -1405,8 +1430,10 @@ impl OcrWorkerCore {
                     ])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
+                    .stderr(Stdio::null());
+                #[cfg(windows)]
+                ffmpeg_cmd.creation_flags(CREATE_NO_WINDOW);
+                let child = ffmpeg_cmd.spawn()
                     .map_err(|e| format!("ffmpeg failed to spawn: {e}"))?;
 
                 let status = wait_with_timeout(child, FFMPEG_EXTRACT_TIMEOUT);
@@ -1478,11 +1505,35 @@ fn run_worker_loop(
     queue: Arc<OcrQueue>,
     status: Arc<Mutex<OcrRunnerStatus>>,
 ) {
+    log::info!("[OcrRunner] worker thread started");
+    let mut processed_count = 0u64;
+    let mut last_heartbeat = Instant::now();
+
     loop {
+        // Heartbeat every 10 seconds so Phase 2 can see if the worker is
+        // alive but starved (queue empty) vs. dead (thread exited/panicked).
+        if last_heartbeat.elapsed() >= Duration::from_secs(10) {
+            let queue_len = queue.state.lock().unwrap().pending.len();
+            log::info!(
+                "[OcrRunner] worker heartbeat: processed={} queue_len={}",
+                processed_count,
+                queue_len
+            );
+            last_heartbeat = Instant::now();
+        }
+
         let frame = match pop_next_worker_frame(&queue, &status, &core.writer_tx) {
             Some(frame) => frame,
-            None => return,
+            None => {
+                log::info!(
+                    "[OcrRunner] worker thread exiting (shutdown requested or queue closed), processed={} frames total",
+                    processed_count
+                );
+                return;
+            }
         };
+
+        processed_count += 1;
 
         // ── Change detection: skip OCR if screen content hasn't changed ──
         let image_path = match core.resolve_image_path(&frame) {
