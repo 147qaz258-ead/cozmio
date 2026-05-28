@@ -110,7 +110,7 @@ return (
 
 特殊 case（rate limit / context overflow / API timeout / token revoked / credit too low / org disabled / user abort）走专门组件 `RateLimitMessage` / `InvalidApiKeyMessage` / `InterruptedByUser` 等——**不是裸 dump 错误字段**。
 
-### 2.2 AssistantThinkingMessage —— 默认折叠成一行
+### 2.2 AssistantThinkingMessage —— 视觉弱化显示
 
 ```tsx
 const shouldShowFullThinking = isTranscriptMode || verbose
@@ -136,15 +136,13 @@ return (
 )
 ```
 
-默认状态用户**只看到一行灰色斜体**：
+Claude Code 的默认状态用户**只看到一行灰色斜体**：
 
 ```
 ∴ Thinking [Ctrl+O to expand]
 ```
 
-Thinking 是模型的程序化内部独白——**默认就该藏起来**。要看 thinking 全文用户必须主动展开（按 Ctrl+O，或点击 summary——视终端 / Web）。
-
-这与用户 2026-05-28 原话"我是不希望暴露程序化的内容的"完全对齐。
+**Cozmio 的差异**：Thinking 是模型推理过程，虽然是"程序化的内容"，但 Cozmio 选择**默认展开但视觉弱化**——用灰色 + 斜体 + `∴` 符号标识，让用户能看到模型在想什么，但不喧宾夺主。用户可通过设置项选择折叠或隐藏。
 
 ### 2.3 AssistantToolUseMessage —— polymorphic tool registry
 
@@ -292,9 +290,12 @@ A 约束**内容字符的来源**（必须是 raw bytes）；B 约束**chrome �
   你还记得我们之前看过什么
 
 Cozmio
-  ∴ Thinking [Ctrl+O 展开]
-  ●  Grep(2026-05-28.*active_window_changed)
-     ⎿  0 matches in 2 files
+  ∴ 我准备先 grep 一下窗口切换记录，看看用户最近活跃的应用是
+    什么。grep_screen 工具应该可以做这件事。pattern 用日期前缀
+    + active_window_changed 应该能命中。
+    
+  ● Grep(2026-05-28.*active_window_changed)
+     ⎿ 0 matches in 2 files
 
   根据目前的检索结果，我看到今天 (2026-05-28) 你主要在处理与
   "上周看了什么" 和 "今天用了哪些 app" 相关的查询。在更早的
@@ -309,9 +310,9 @@ Cozmio
 数一下屏幕字符：
 
 - `∴` `●` `⎿` 是静态 chrome
-- `Thinking` `Ctrl+O 展开` 是 §2.2 #2 静态 chrome 文案
+- `∴` 后的 thinking 内容用**灰色 + 斜体**显示（视觉弱化，但默认可见）
 - `Grep` 是 grep_screen tool 的 `userFacingName`（registry 注册）
-- `2026-05-28.*active_window_changed` 是 `args.pattern` 的字面字面字符
+- `2026-05-28.*active_window_changed` 是 `args.pattern` 的字面字符
 - `0 matches in 2 files` 是 grep_screen 的 `renderResultSummary` 机械计数（来自 response_json 的 `matches` 数组长度 + `files_searched` 字段）
 - 中文正文是模型 ContentDelta 累积后通过 markdown 渲染
 
@@ -324,16 +325,17 @@ Cozmio
   你还记得我们之前看过什么
 
 Cozmio
-  ▸ ∴ Thinking
-  ●  Grep(2026-05-28.*active_window_changed)
-     ⎿  0 matches in 2 files
-     ▸  Tool response (2.1 KB)
-  ▸  Provider stream (8 lines)
+  ∴ 我准备先 grep 一下窗口切换记录...
+  
+  ● Grep(2026-05-28.*active_window_changed)
+     ⎿ 0 matches in 2 files
+     ▸ Tool response (2.1 KB)
+  ▸ Provider stream (8 lines)
 
   根据目前的检索结果，我看到今天…
 ```
 
-`▸` 是 `<details>` 折叠标记。Thinking 全文 / Tool response JSON 全文 / Provider 每行 NDJSON 都在折叠节点里，用户点开才看到。
+`▸` 是 `<details>` 折叠标记。Tool response JSON 全文 / Provider 每行 NDJSON 都在折叠节点里，用户点开才看到。Thinking 在 verbose 模式下与 quiet 模式显示相同（默认展开，视觉弱化）。
 
 期望屏幕（**debug 模式**，仅开发者）：
 
@@ -342,24 +344,24 @@ Cozmio
   你还记得我们之前看过什么
 
 Cozmio
-  ▾ ∴ Thinking
-    我准备先 grep 一下窗口切换记录，看看用户最近活跃的应用是
+  ∴ 我准备先 grep 一下窗口切换记录，看看用户最近活跃的应用是
     什么。grep_screen 工具应该可以做这件事。pattern 用日期前缀
     + active_window_changed 应该能命中。
-  ●  Grep(2026-05-28.*active_window_changed)
-     ⎿  0 matches in 2 files
-     ▾  Tool response
+    
+  ● Grep(2026-05-28.*active_window_changed)
+     ⎿ 0 matches in 2 files
+     ▾ Tool response
         {"output":"(grep pattern=\"2026-05-28.*active_window_changed\"
                    mode=\"files_with_matches\" root=\"\\\\\\\\?\\\\C:\\\\Users\\\\…\")"
         }
-  ▾  Provider stream (8 lines)
+  ▾ Provider stream (8 lines)
         {"id":"03ANxe6QAzrs694PIvxgwQI","object":"chat.completion.chunk",
          "created":1779904720,"model":"gemini-3-flash-preview",
          "choices":[{"index":0,"delta":{"role":"assistant","content":"根"}}],
          "reasoning_content":null,"tool_calls":null,"finish_reason":null,
          "native_finish_reason":null,"usage":{"prompt_tokens":0}}
         … 7 more
-  ▾  Provider end
+  ▾ Provider end
         finish_reason: stop
         prompt_tokens: 1566
         completion_tokens: 181
@@ -368,7 +370,7 @@ Cozmio
   根据目前的检索结果…
 ```
 
-debug 模式下连 ProviderEnded 也展示（折叠起来）——但仍然不是裸 enum tag，是机械键值对。
+debug 模式下连 ProviderEnded 也展示（折叠起来）——但仍然不是裸 enum tag，是机械键值对。Thinking 在所有模式下都默认展开显示。
 
 ### 4.2 RawChunk → UI 渲染表
 
@@ -377,7 +379,7 @@ debug 模式下连 ProviderEnded 也展示（折叠起来）——但仍然不�
 | RawChunk variant | quiet（默认） | verbose | debug |
 |---|---|---|---|
 | `ContentDelta` | 累积到 turn-scoped 字符串 → markdown 渲染，**无 label** | 同 quiet | 同 quiet |
-| `ThinkingDelta` | 累积到 turn-scoped 字符串 → `<details>` 折叠，summary `∴ Thinking`，**默认 closed** | 同 quiet | `<details open>` |
+| `ThinkingDelta` | 累积到 turn-scoped 字符串 → 灰色斜体 markdown 渲染，`∴` 符号标识，**默认展开可见** | 同 quiet | 同 quiet |
 | `ToolCallStarted` | tool registry → `● {userFacingName}({renderInput})` 一行 | 同 quiet | 同 quiet |
 | `ToolCallReturned` | tool registry → `⎿ {renderResultSummary}` 一行 | quiet + 折叠 `Tool response` 显示 response_json | 同 verbose（默认 open） |
 | `ProviderRawLine` | **完全不渲染** | 折叠 `Provider stream (N lines)` | `<details open>` 显示每行 |
@@ -388,7 +390,7 @@ debug 模式下连 ProviderEnded 也展示（折叠起来）——但仍然不�
 **核心不变量**：
 
 - ContentDelta 的多个 delta 必须**合并到同一个 markdown 块**——不是每个 delta 一个独立段落。
-- ThinkingDelta 同理合并，但塞进 `<details>` 节点。
+- ThinkingDelta 同理合并，渲染为灰色斜体 markdown，`∴` 符号在 thinking 区域开始处标识。
 - 一个 turn 内多次 ToolCallStarted / ToolCallReturned 各自独立成行，按到达顺序排列。
 - ProviderRawLine / ProviderEnded 在 quiet 模式不消耗任何屏幕行（也不留空行）。
 - 错误**永远**不和 content 混在同一段——错误是独立 turn-trailing 元素。
@@ -489,18 +491,20 @@ export function fallbackRenderer(name) {
 
 不在 registry 的 tool 走 fallback，UI 出现 `Unknown(args_first_80_chars)`，开发者会立刻发现并补 registry——这是 design 的**有意失败模式**，不是 bug。
 
-### 4.4 Thinking 默认折叠
+### 4.4 Thinking 视觉弱化与设置项
 
-DOM 层契约：
+**默认行为（quiet / verbose / debug 模式共通）**：
+
+Thinking 内容**默认展开可见**，但通过视觉样式弱化：
 
 ```html
 <div class="msg-assistant">
-  <details class="thinking" open="false">
-    <summary><span class="chrome">∴ Thinking</span></summary>
+  <div class="thinking">
+    <span class="chrome">∴</span>
     <div class="thinking-body markdown dim italic">
       <!-- ThinkingDelta 累积后 markdown 渲染 -->
     </div>
-  </details>
+  </div>
   <div class="content markdown">
     <!-- ContentDelta 累积后 markdown 渲染 -->
   </div>
@@ -508,14 +512,37 @@ DOM 层契约：
 </div>
 ```
 
-交互：
+CSS 样式：
+- `.thinking-body` 使用灰色（`color: #888` 或 `opacity: 0.6`）
+- `.thinking-body` 使用斜体（`font-style: italic`）
+- `∴` 符号标识 thinking 区域开始
+- thinking 与 content 之间有适当间距（`margin-bottom: 0.5em`）
 
-- 默认 closed
-- 用户点击 summary 行展开 / 折叠
-- 键盘快捷键 Ctrl+O 展开 / 折叠当前 turn 的 thinking（仿 Claude Code 的 `<CtrlOToExpand />`）
-- 全局设置项 "始终展开 thinking" → 等价于 verbose 模式（影响所有 turn 的默认 open 状态）
+**设置项**：用户可在 Settings 面板选择 Thinking 显示模式：
 
-**禁止**：thinking 在 quiet 模式下以任何方式默认可见（包括 truncate 显示前 N 字符 / 渐变 fade out / hover 悬浮预览——这些都属于"暴露程序化的内容"）。
+| 模式 | 行为 | 默认 |
+|---|---|---|
+| **视觉弱化**（推荐） | thinking 展开可见，灰色斜体 | ✓ 是 |
+| **折叠** | thinking 包在 `<details>` 内，summary 显示 `∴ Thinking`，用户需点击展开 | 否 |
+| **隐藏** | thinking 完全不渲染（`display: none`） | 否 |
+| **正常显示** | thinking 展开可见，与 content 相同样式（无灰色/斜体） | 否 |
+
+设置项路径：Settings → "聊天显示" → "Thinking 显示模式"
+
+切换后所有 turn 实时重渲染（不需要刷新页面）。
+
+**设计理由**：
+
+- Thinking 是模型推理过程，属于"程序化的内容"，但 Cozmio 选择**透明化而非隐藏**
+- 视觉弱化（灰色斜体）让 thinking 不喧宾夺主，用户一眼能区分"模型在想"和"模型在答"
+- 设置项让不同偏好的用户都能找到适合自己的模式
+- 默认"视觉弱化"是信息透明与视觉清晰的平衡点
+
+**禁止**：
+
+- thinking 在任何模式下显示 truncate 前 N 字符 + "..." 的半截形态（要么全显示，要么折叠，要么隐藏）
+- thinking 在 quiet 模式下以任何方式与 content 混在同一段落（必须视觉区分）
+- 用 in-chat 命令（如 `/hide-thinking`）切换模式（设置项是唯一入口）
 
 ### 4.5 Error 路由（按 ErrorKind）
 
@@ -615,11 +642,13 @@ DOM：
 
 通过设置项切换，**不通过 in-chat 命令**：
 
-| 模式 | 受众 | 默认 |
-|---|---|---|
-| quiet | 普通用户 | 是 |
-| verbose | power user / 写文章 / debug 别人提供的 reproducible 现象 | 否 |
-| debug | 开发者 / 自查 | 否 |
+| 模式 | 受众 | 影响范围 | 默认 |
+|---|---|---|---|
+| quiet | 普通用户 | ProviderRawLine / ProviderEnded 不渲染；Tool response 只显示 summary | 是 |
+| verbose | power user / 写文章 / debug 别人提供的 reproducible 现象 | Tool response / Provider stream / Provider end 折叠可展开 | 否 |
+| debug | 开发者 / 自查 | 所有折叠节点默认 open | 否 |
+
+**注意**：Thinking 的显示行为**不受** quiet / verbose / debug 模式影响，由独立的"Thinking 显示模式"设置项控制（§4.4）。
 
 切换路径：Settings 面板 → "聊天显示模式" → 三选一。切换后所有 turn 实时重渲染（不需要刷新）。
 
@@ -633,8 +662,8 @@ DOM：
 模型流式输出时（ContentDelta / ThinkingDelta 一段段到达），UI 必须做到：
 
 - ContentDelta 在同一个 markdown 容器内**增量追加**（不是每段独立段落），用户看到的是文字一段段流出
+- ThinkingDelta 在同一个 thinking 容器内**增量追加**，灰色斜体样式实时应用
 - markdown 渲染器必须支持 partial input（最后一段可能停在 `**bold** unfini` 这种半截位置——渲染器要么 graceful 降级到 plain text，要么显示半截 markdown 标记，**不许整段空白**）
-- ThinkingDelta 在 quiet 模式不可见，所以不需要流式视觉
 - ToolCallStarted 一到达就立刻渲染整个 `● {name}({input})` 行，不等 ToolCallReturned
 - ToolCallReturned 渲染时把对应行的 `⎿ {summary}` 补上
 
@@ -642,6 +671,7 @@ DOM：
 
 - 流式期间显示一个旋转 spinner + "thinking…" 文字盖住整个 turn（这是合成提示，不是模型在说"thinking"）
 - 流式 token 计数 `(15 tokens)` 显示在屏幕上（机械事实可入 cozmio.log，但 UI 不显示）
+- ThinkingDelta 流式期间显示 loading 状态或占位符（直接增量追加即可）
 
 ### 4.8 一个 turn 的"完成态"
 
@@ -665,7 +695,7 @@ turn 完成的判定来自后端 `RecallChatReply.steps_used / abstained`，UI �
 | §4.1 完整 turn 视觉 | ❌ 否 | markdown / thinking / tool_calls 都是模型已有能力 |
 | §4.2 RawChunk → UI 渲染表 | ❌ 否 | 所有渲染规则都是前端单方面实施 |
 | §4.3 Tool Registry | ❌ 否 | registry 从 `args_json` / `response_json` 机械提取字段，模型只需输出标准 tool_calls |
-| §4.4 Thinking 默认折叠 | ❌ 否 | 折叠是 DOM `<details>` 行为，模型无感知 |
+| §4.4 Thinking 视觉弱化与设置项 | ❌ 否 | 视觉弱化（灰色斜体）是 CSS 样式，设置项是前端行为，模型无感知 |
 | §4.5 Error 路由 | ❌ 否 | 错误来自 HTTP / 协议层，模型不参与 |
 | §4.6 显示模式切换 | ❌ 否 | 设置项纯前端，模型无感知 |
 | §4.7 流式视觉 | ❌ 否 | 增量追加是前端 DOM 操作，模型只管输出 delta |
@@ -713,15 +743,24 @@ turn 完成的判定来自后端 `RecallChatReply.steps_used / abstained`，UI �
 
 CSS class name 可以用 `chat-thinking` `chat-tool-call` 这类——属 DOM 内部约定，用户 textContent 看不到。
 
-### Property 3: thinking 默认 hidden
+### Property 3: thinking 默认展开且视觉弱化
 
 **Validates**: 本 design §4.4
 
-DOM 里所有 `.thinking` 容器节点必须满足：
+DOM 里所有 `.thinking` 容器节点必须满足（默认"视觉弱化"模式）：
 
-- 是 `<details>` 元素
-- 默认 `open` 属性 false（quiet 模式）
-- 内部 thinking-body 文本只有用户主动展开（点击 summary / 按 Ctrl+O / 切换设置）才进入可见视口
+- thinking-body 文本默认可见（不在 `<details>` 内，或 `<details open>`）
+- thinking-body 应用灰色样式（`color: #888` 或 `opacity: 0.6`）
+- thinking-body 应用斜体样式（`font-style: italic`）
+- `∴` 符号在 thinking 区域开始处标识
+
+用户选择"折叠"模式时：
+- thinking 包在 `<details>` 元素内
+- 默认 `open` 属性 false
+- summary 显示 `∴ Thinking`
+
+用户选择"隐藏"模式时：
+- thinking 容器 `display: none`
 
 ### Property 4: 模型 content 走 markdown
 
@@ -747,7 +786,7 @@ quiet 模式下 DOM 不存在任何对应 `RawChunk::ProviderEnded` / `RawChunk:
 
 ```
 ●     U+25CF   tool/action 标识
-∴     U+2234   thinking 折叠 summary 标识
+∴     U+2234   thinking 区域标识
 ⎿     U+23BF   tool result 缩进
 ▸ ▾   U+25B8 / U+25BE   折叠展开标识
 ↻     U+21BB   retry 标识
@@ -757,8 +796,6 @@ quiet 模式下 DOM 不存在任何对应 `RawChunk::ProviderEnded` / `RawChunk:
 文字 chrome：
 
 ```
-"Thinking"           — thinking summary
-"Ctrl+O 展开"        — thinking summary 提示
 "Tool response"      — tool 结果折叠 summary
 "Provider stream"    — verbose 模式 provider 折叠 summary
 "Provider end"       — verbose 模式 provider end 折叠 summary
@@ -775,6 +812,8 @@ quiet 模式下 DOM 不存在任何对应 `RawChunk::ProviderEnded` / `RawChunk:
 "⚠ Step budget reached"
 "⚠ Error"
 ```
+
+**注意**：移除了 `"Thinking"` / `"Ctrl+O 展开"` 文案，因为 Thinking 默认展开不需要这些提示文字。`∴` 符号本身就是 thinking 标识。
 
 新增 chrome 字符 / 文案需要在 plan 阶段加入白名单文件并由用户单独 approve（仿 anchor §7 现行流程）。
 
@@ -851,4 +890,4 @@ quiet 模式下 DOM 不存在任何对应 `RawChunk::ProviderEnded` / `RawChunk:
 
 ## 9. 一句话标准
 
-> 改完之后用户问"你还记得我们之前看过什么"。屏幕上看到的是：一行折叠的 `∴ Thinking [Ctrl+O 展开]`、一行 `● Grep(2026-05-28.*active_window_changed) ⎿ 0 matches in 2 files`、然后是一段 markdown 渲染的中文回答。**屏幕上 0 个字符是后端字段名**——`raw` `kind` `provider_ended` `thinking_delta` `content_delta` `tool_call_started` `[DONE]` 全部消失。要看 thinking 原文需要主动展开；要看 NDJSON raw line 需要切到 verbose；要看 token 计数需要切到 debug。
+> 改完之后用户问"你还记得我们之前看过什么"。屏幕上看到的是：一段灰色斜体的 thinking（`∴` 符号标识，默认展开可见）、一行 `● Grep(2026-05-28.*active_window_changed) ⎿ 0 matches in 2 files`、然后是一段 markdown 渲染的中文回答。**屏幕上 0 个字符是后端字段名**——`raw` `kind` `provider_ended` `thinking_delta` `content_delta` `tool_call_started` `[DONE]` 全部消失。用户可通过设置项选择折叠或隐藏 thinking；要看 NDJSON raw line 需要切到 verbose；要看 token 计数需要切到 debug。

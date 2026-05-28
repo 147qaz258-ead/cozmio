@@ -10,13 +10,25 @@
  * Every byte that ends up on screen is one of:
  *   1. Verbatim model / tool / HTTP output, carried through a `RawChunk` from
  *      the backend (anchor §2.1).
- *   2. Static UI chrome (panel labels, glyphs ※/●/⎿, CSS) — anchor §2.2 #2.
+ *   2. Static UI chrome (panel labels, glyphs ∴/●/⎿, CSS) — anchor §2.2 #2.
  *   3. The user's own input echoed in their bubble — anchor §2.2 #3.
  *
  * No code-synthesized phrases like "调用失败", "思考完成 (step N, Mtok)",
  * "model 出错: ...", "EmptyCompletion: ..." are allowed in this file.
  * The CI scan `verification/scan_no_synthesized_language.ps1` rejects them.
  */
+
+import { getToolRenderer } from './tool_registry.js';
+import { getErrorRenderer } from './error_registry.js';
+
+// Display mode: quiet (default) / verbose / debug
+// Read from localStorage, synced by Settings.js
+let displayMode = 'quiet';
+try { displayMode = localStorage.getItem('cozmio_chat_display_mode') || 'quiet'; } catch (_) {}
+
+// Thinking display mode: dim (default) / fold / hide / normal
+let thinkingMode = 'dim';
+try { thinkingMode = localStorage.getItem('cozmio_thinking_display_mode') || 'dim'; } catch (_) {}
 
 const tauriCore = window.__TAURI__ && window.__TAURI__.core;
 const tauriEvent = window.__TAURI__ && window.__TAURI__.event;
@@ -284,7 +296,7 @@ function handleProgress(panel, payload) {
 
 /**
  * Append one RawChunk to the stream. The chunk's only synthesized chrome
- * is glyph characters (`※`, `●`, `⎿`) which are anchor §2.2 #2 static UI
+ * is glyph characters (`∴`, `●`, `⎿`) which are anchor §2.2 #2 static UI
  * chrome — they have no semantic meaning, only visual structure.
  */
 function renderChunk(stream, chunk, turn) {
@@ -304,61 +316,90 @@ function renderChunk(stream, chunk, turn) {
         return;
     }
     if (k === 'tool_call_started') {
+        const tool = getToolRenderer(String(chunk.name || ''));
+        let inputStr = '';
+        try {
+            const args = JSON.parse(String(chunk.args_json || '{}'));
+            inputStr = tool.renderInput(args);
+        } catch (_) {
+            inputStr = String(chunk.args_json || '').slice(0, 80);
+        }
         const node = document.createElement('div');
         node.className = 'rc-tool-call';
-        // `name(args_json)` — both fields verbatim from the model.
         node.innerHTML =
             `<span class="rc-glyph">●</span> ` +
-            `<span class="rc-tool-name">${escapeHtml(String(chunk.name || ''))}</span>` +
+            `<span class="rc-tool-name">${escapeHtml(tool.userFacingName)}</span>` +
             `<span class="rc-paren">(</span>` +
-            `<span class="rc-args">${escapeHtml(String(chunk.args_json || ''))}</span>` +
+            `<span class="rc-args">${escapeHtml(inputStr)}</span>` +
             `<span class="rc-paren">)</span>`;
         stream.appendChild(node);
         return;
     }
     if (k === 'tool_call_returned') {
-        const node = document.createElement('details');
-        node.className = 'rc-tool-result';
-        const body = String(chunk.response_json || '');
-        node.open = body.length < 400; // short responses default open
-        node.innerHTML =
-            `<summary><span class="rc-glyph-indent">⎿</span> <span class="rc-tool-name">${escapeHtml(String(chunk.name || ''))}</span></summary>` +
-            `<pre class="rc-raw">${escapeHtml(body)}</pre>`;
-        stream.appendChild(node);
+        const tool = getToolRenderer(String(chunk.name || ''));
+        const summary = tool.renderResultSummary(chunk.response_json || '');
+        if (displayMode === 'quiet') {
+            const node = document.createElement('div');
+            node.className = 'rc-tool-result-summary';
+            node.innerHTML =
+                `<span class="rc-glyph-indent">⎿</span> ` +
+                `<span class="rc-tool-summary">${escapeHtml(summary)}</span>`;
+            stream.appendChild(node);
+        } else {
+            const node = document.createElement('details');
+            node.className = 'rc-tool-result';
+            node.open = displayMode === 'debug';
+            const body = String(chunk.response_json || '');
+            node.innerHTML =
+                `<summary><span class="rc-glyph-indent">⎿</span> <span class="rc-tool-summary">${escapeHtml(summary)}</span></summary>` +
+                `<pre class="rc-raw">${escapeHtml(body)}</pre>`;
+            stream.appendChild(node);
+        }
         return;
     }
     if (k === 'provider_raw_line') {
+        if (displayMode === 'quiet') return;
         const node = document.createElement('details');
         node.className = 'rc-provider-raw';
+        node.open = displayMode === 'debug';
         node.innerHTML =
-            `<summary><span class="rc-glyph-dim">▸</span> raw</summary>` +
+            `<summary><span class="rc-glyph-dim">▸</span> Provider stream</summary>` +
             `<pre class="rc-raw rc-dim">${escapeHtml(String(chunk.raw || ''))}</pre>`;
         stream.appendChild(node);
         return;
     }
     if (k === 'provider_ended') {
-        // Mechanical fact, kept folded by default — useful for audits but
-        // not a primary UI element.
+        if (displayMode === 'quiet') return;
         const node = document.createElement('details');
         node.className = 'rc-provider-ended';
+        node.open = displayMode === 'debug';
         const fr = String(chunk.finish_reason || '');
         const pt = chunk.prompt_tokens != null ? String(chunk.prompt_tokens) : '';
         const ct = chunk.completion_tokens != null ? String(chunk.completion_tokens) : '';
         node.innerHTML =
-            `<summary><span class="rc-glyph-dim">▸</span> provider_ended</summary>` +
-            `<pre class="rc-raw rc-dim">finish_reason=${escapeHtml(fr)}\nprompt_tokens=${escapeHtml(pt)}\ncompletion_tokens=${escapeHtml(ct)}</pre>`;
+            `<summary><span class="rc-glyph-dim">▸</span> Provider end</summary>` +
+            `<pre class="rc-raw rc-dim">finish_reason: ${escapeHtml(fr)}\nprompt_tokens: ${escapeHtml(pt)}\ncompletion_tokens: ${escapeHtml(ct)}</pre>`;
         stream.appendChild(node);
         return;
     }
     if (k === 'error') {
-        const node = document.createElement('details');
-        node.className = 'rc-error';
-        node.open = true;
-        const ek = String(chunk.error_kind || 'unknown');
-        node.innerHTML =
-            `<summary><span class="rc-glyph-error">●</span> <span class="rc-error-kind">${escapeHtml(ek)}</span></summary>` +
-            `<pre class="rc-raw">${escapeHtml(String(chunk.raw || ''))}</pre>`;
-        stream.appendChild(node);
+        const errRenderer = getErrorRenderer(String(chunk.error_kind || 'unknown'));
+        if (displayMode === 'quiet') {
+            const node = document.createElement('div');
+            node.className = 'rc-error';
+            node.innerHTML =
+                `<span class="rc-glyph-error">⚠</span> ` +
+                `<span class="rc-error-chrome">${escapeHtml(errRenderer.chrome)}</span>`;
+            stream.appendChild(node);
+        } else {
+            const node = document.createElement('details');
+            node.className = 'rc-error';
+            node.open = displayMode === 'debug';
+            node.innerHTML =
+                `<summary><span class="rc-glyph-error">⚠</span> <span class="rc-error-chrome">${escapeHtml(errRenderer.chrome)}</span></summary>` +
+                `<pre class="rc-raw">${escapeHtml(String(chunk.raw || ''))}</pre>`;
+            stream.appendChild(node);
+        }
         return;
     }
     if (k === 'retry') {
@@ -368,7 +409,7 @@ function renderChunk(stream, chunk, turn) {
         const node = document.createElement('div');
         node.className = 'rc-retry';
         node.innerHTML =
-            `<span class="rc-retry-glyph">⟳</span> ` +
+            `<span class="rc-retry-glyph">↻</span> ` +
             `<span class="rc-retry-text">retry ${attempt}/${max}</span>` +
             `<span class="rc-retry-wait"> ${wait}s</span>`;
         stream.appendChild(node);
@@ -379,19 +420,15 @@ function renderChunk(stream, chunk, turn) {
 
 function appendDelta(stream, byStep, cssKind, delta) {
     if (!delta) return;
-    // Group deltas of the same kind into one paragraph; new node when no
-    // current span exists. We use a simple "current run" pattern keyed by
-    // `cssKind` rather than `step` because the new RawChunk shape doesn't
-    // carry step on each chunk — the reactor emits them in order and the UI
-    // simply concatenates contiguous deltas of the same kind.
     let span = stream.lastElementChild;
     if (!span || !span.classList || !span.classList.contains(`rc-${cssKind}`)) {
         const wrap = document.createElement('div');
         wrap.className = `rc-${cssKind}`;
         if (cssKind === 'thinking') {
-            wrap.innerHTML = `<span class="rc-thinking-prefix">※ Thinking…</span><span class="rc-thinking-body"></span>`;
+            wrap.innerHTML = '<span class="rc-thinking-prefix">∴</span><span class="rc-thinking-body"></span>';
+            applyThinkingMode(wrap);
         } else {
-            wrap.innerHTML = `<span class="rc-content-body"></span>`;
+            wrap.innerHTML = '<span class="rc-content-body"></span>';
         }
         stream.appendChild(wrap);
         span = wrap;
@@ -400,6 +437,36 @@ function appendDelta(stream, byStep, cssKind, delta) {
         ? span.querySelector('.rc-thinking-body')
         : span.querySelector('.rc-content-body');
     if (body) body.textContent += delta;
+}
+
+function applyThinkingMode(container) {
+    const body = container.querySelector('.rc-thinking-body');
+    const prefix = container.querySelector('.rc-thinking-prefix');
+    if (!body) return;
+
+    switch (thinkingMode) {
+        case 'dim':
+            container.classList.add('rc-thinking-dim');
+            break;
+        case 'fold': {
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = '∴ Thinking';
+            summary.className = 'rc-thinking-summary';
+            if (prefix) container.removeChild(prefix);
+            container.removeChild(body);
+            details.appendChild(summary);
+            details.appendChild(body);
+            container.appendChild(details);
+            break;
+        }
+        case 'hide':
+            container.style.display = 'none';
+            break;
+        case 'normal':
+            container.classList.add('rc-thinking-normal');
+            break;
+    }
 }
 
 function scrollToBottom(panel) {
@@ -431,9 +498,39 @@ function createAssistantTurn(messagesEl) {
 function finalizeAssistantTurn(turn, outcome) {
     if (!turn || !turn.isConnected) return;
     turn.classList.remove('chat-msg-loading');
-    // CSS reflects state via class; no synthesized "已完成" / "调用失败"
-    // text is written into the DOM.
     turn.classList.add(outcome === 'success' ? 'chat-progress-complete' : 'chat-progress-failed');
+
+    // Convert content textContent to markdown HTML on finalization
+    const contentBodies = turn.querySelectorAll('.rc-content-body');
+    for (const body of contentBodies) {
+        const raw = body.textContent;
+        if (raw) {
+            body.innerHTML = renderMarkdown(raw);
+        }
+    }
+}
+
+function renderMarkdown(text) {
+    if (!text) return '';
+    let html = escapeHtml(text);
+    // Code blocks ```...```
+    html = html.replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code>$2</code></pre>');
+    // Inline code `...`
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    // Bold **...**
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    // Italic *...*
+    html = html.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
+    // Links [text](url)
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // Unordered list items - xxx or * xxx
+    html = html.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>[\s\S]*?<\/li>\n?)+/g, '<ul>$&</ul>');
+    // Paragraphs (double newline)
+    html = html.replace(/\n\n/g, '</p><p>');
+    // Single newlines
+    html = html.replace(/\n/g, '<br>');
+    return '<p>' + html + '</p>';
 }
 
 function escapeHtml(text) {

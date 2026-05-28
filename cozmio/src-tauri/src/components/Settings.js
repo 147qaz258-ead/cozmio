@@ -27,6 +27,7 @@ export function createSettings() {
                 <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="execute">执行</button>
                 <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="memory">记忆</button>
                 <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="update">更新</button>
+                <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="chat">聊天</button>
                 <button class="settings-category-tab" type="button" role="tab" aria-selected="false" data-settings-tab="appearance">外观</button>
             </div>
 
@@ -224,6 +225,27 @@ export function createSettings() {
                         <button class="btn btn-primary" id="check-update-btn" type="button">检查更新</button>
                         <button class="btn btn-secondary" id="restart-update-btn" type="button">重启安装</button>
                         <button class="btn btn-secondary" id="dismiss-update-btn" type="button">稍后</button>
+                    </div>
+                </div>
+
+                <div class="config-section settings-section" data-settings-section="chat" role="tabpanel" hidden>
+                    <div class="section-title">聊天显示</div>
+                    <div class="form-group">
+                        <label class="form-label" for="thinking-display-mode">Thinking 显示模式</label>
+                        <select id="thinking-display-mode" class="form-input">
+                            <option value="dim">视觉弱化（推荐）</option>
+                            <option value="fold">折叠</option>
+                            <option value="hide">隐藏</option>
+                            <option value="normal">正常显示</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="chat-display-mode">聊天显示模式</label>
+                        <select id="chat-display-mode" class="form-input">
+                            <option value="quiet">简洁（推荐）</option>
+                            <option value="verbose">详细</option>
+                            <option value="debug">调试</option>
+                        </select>
                     </div>
                 </div>
 
@@ -539,6 +561,11 @@ export async function loadSettings(panel, reset = false) {
         const updateChannelSelect = panel.querySelector('#update-channel');
         if (updateChannelSelect) updateChannelSelect.value = config.update_channel || 'stable';
 
+        const thinkingDisplayModeSelect = panel.querySelector('#thinking-display-mode');
+        const chatDisplayModeSelect = panel.querySelector('#chat-display-mode');
+        if (thinkingDisplayModeSelect) thinkingDisplayModeSelect.value = config.thinking_display_mode || 'dim';
+        if (chatDisplayModeSelect) chatDisplayModeSelect.value = config.chat_display_mode || 'quiet';
+
         refreshSettingsSummary(panel, config, updateState, appVersion);
 
     } catch (err) {
@@ -591,10 +618,14 @@ async function saveSettings(panel) {
             cloud_api_key: panel.querySelector('#cloud-api-key')?.value || '',
             cloud_model: panel.querySelector('#cloud-model')?.value || '',
             model_timeout_secs: parseInt(panel.querySelector('#model-timeout-secs')?.value, 10) || 600,
-            text_model_timeout_secs: parseInt(panel.querySelector('#cloud-timeout-secs')?.value, 10) || 60
+            text_model_timeout_secs: parseInt(panel.querySelector('#cloud-timeout-secs')?.value, 10) || 60,
+            thinking_display_mode: panel.querySelector('#thinking-display-mode')?.value || 'dim',
+            chat_display_mode: panel.querySelector('#chat-display-mode')?.value || 'quiet'
         };
 
         await invoke('save_config', { config });
+        localStorage.setItem('cozmio_thinking_display_mode', config.thinking_display_mode);
+        localStorage.setItem('cozmio_chat_display_mode', config.chat_display_mode);
         alert('设置已保存');
     } catch (err) {
         console.error('Failed to save settings:', err);

@@ -2427,12 +2427,59 @@ body {
     white-space: pre-wrap;
 }
 
+/* Thinking display mode variants */
+.rc-thinking-dim {
+    color: #888;
+    font-style: italic;
+}
+.rc-thinking-dim .rc-thinking-prefix {
+    color: #aaa;
+    font-style: italic;
+    margin-right: 6px;
+}
+.rc-thinking-normal {
+    color: inherit;
+    font-style: normal;
+}
+.rc-thinking-summary {
+    cursor: pointer;
+    user-select: none;
+    color: #888;
+    font-style: italic;
+}
+
 .rc-content {
     margin: 6px 0;
     color: #2a2a2a;
 }
 .rc-content-body {
     white-space: pre-wrap;
+}
+
+/* Markdown content styling */
+.rc-content-body code {
+    background: #f0ebe3;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 0.9em;
+}
+.rc-content-body pre {
+    background: #f5f1eb;
+    padding: 8px;
+    border-radius: 4px;
+    overflow-x: auto;
+}
+.rc-content-body pre code {
+    background: none;
+    padding: 0;
+}
+.rc-content-body ul {
+    margin: 4px 0;
+    padding-left: 20px;
+}
+.rc-content-body a {
+    color: #8b6914;
+    text-decoration: underline;
 }
 
 .rc-tool-call {
@@ -2446,6 +2493,17 @@ body {
     font-weight: 600;
     color: #c89c3f;
 }
+
+/* Tool result summary (quiet mode) */
+.rc-tool-result-summary {
+    margin: 0 0 8px 14px;
+    color: #6a6a63;
+}
+.rc-tool-summary {
+    color: #6a6a63;
+    font-size: 13px;
+}
+
 .rc-paren {
     color: #5a5a55;
 }
@@ -2526,6 +2584,13 @@ body {
     color: #a32020;
     font-weight: 600;
 }
+
+/* Error chrome label (replaces error_kind display) */
+.rc-error-chrome {
+    color: #c0392b;
+    font-weight: 600;
+}
+
 .rc-error summary {
     cursor: pointer;
     list-style: none;

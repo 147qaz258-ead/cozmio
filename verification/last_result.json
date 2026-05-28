@@ -1,42 +1,41 @@
 {
-  "eval_name": "phase1_bugs_and_diagnostics_2026-05-28",
-  "generated_at": "2026-05-28T20:00:00+08:00",
+  "eval_name": "phase2_ocr_worker_diagnostics_2026-05-28",
+  "generated_at": "2026-05-28T16:15:00+08:00",
   "status": "pass_static_runtime_pending",
-  "scope": "RP-1..RP-4 of plan 2026-05-28-phase1-bugs-and-diagnostics-plan.md",
-  "summary": "4 RPs static-complete on master. RP-1 §1 致命修: tools/glob/mod.rs 加 expand_tilde_to_data_dir 让 glob 行为与 read/grep 一致, 模型传 ~/.cozmio/world/days/*.md 不再 file_not_found. 新增 2 单测 (Unix form + Windows form), 旧 4 单测保留. RP-2 §4 设计错修: video_recorder.rs check_ffmpeg + start_mp4_recording 两处 spawn 加 #[cfg(windows)] CREATE_NO_WINDOW=0x08000000 抑制控制台闪窗 (用户每 5 分钟 segment 滚动 ~17 段/天 = ~34 闪 与体感一致). 现有 7 测试不变. RP-3 §2 OCR 链路诊断: writer.rs flush_pending 拆 5 个分桶 counter 后打 [ScreenMemoryWriter] flushed frames=X ocr_hits=Y ... 一行/次, 外部签名不变. ocr_runner.rs OCR 成功路径 silent let _ = send 改成显式日志: hits empty info, send fail warn. main.rs 加 log_screen_memory_startup_stats helper, 启动时打 [Startup] db_size=... wal_size=... frames=N ocr_text=M ocr_done=K. RP-4 §3 模型不说话诊断: reactor.rs RecallStreamSink 加 content_chunk_count/thinking_chunk_count/raw_line_count, on_provider_ended 一行 [RecallStreamSink] step=N finish=X completion_tokens=N content_chunks=N thinking_chunks=N raw_lines=N 让 Phase 2 能交叉对照上游 token 与实际 sink 收到的 delta. 新增 1 单测 recall_stream_sink_counts_content_and_thinking_chunks. cargo build -p cozmio --bin cozmio: 0 errors. cargo test -p cozmio --lib --no-run: PASS (test runtime 受预存 Windows STATUS_ENTRYPOINT_NOT_FOUND cozmio_memory dep 阻塞, 与此前 RP 一致, 不影响验收). M3 待用户实跑.",
+  "scope": "RP-1..RP-3 of plan 2026-05-28-phase2-ocr-worker-heartbeat-and-diagnostics-plan.md",
+  "summary": "3 RPs static-complete on master. RP-1: run_worker_loop 开头加 worker thread started log + 10 秒心跳 log(processed count + queue_len)+ 退出时 exiting log。RP-2: enqueue 开头加 debug log(每次调用 + rejected 原因)+ 入队成功后 debug log(frame_id + queue_len)。RP-3: supervisor.rs tick 方法在 enqueue 前加 trace log。cargo build -p cozmio --bin cozmio: 0 errors. M3 待用户实跑:重启 cozmio.exe + 跑 5 分钟,检查 cozmio.log 是否出现 4 类新 log。",
   "rp_summary": {
-    "rp_1_glob_tilde_expansion": "PASS — tools/glob/mod.rs:25 改 absolute_pattern 计算逻辑用 expand_tilde_to_data_dir(ctx, pattern) 替换 Path::new(pattern). 新 2 单测 glob_expands_tilde_unix_form_to_data_dir / glob_expands_tilde_windows_form_to_data_dir 加在 mod tests 内. import 加 expand_tilde_to_data_dir, Path import 移到 mod tests (因为新代码不再用). cargo build 0 errors. commit fdaf20da",
-    "rp_2_ffmpeg_no_window": "PASS — video_recorder.rs 顶部加 #[cfg(windows)] use std::os::windows::process::CommandExt; #[cfg(windows)] const CREATE_NO_WINDOW: u32 = 0x08000000; check_ffmpeg() 改 chained Command::new 为可变 Command + 条件 creation_flags. start_mp4_recording() 改 chained Command::new(ffmpeg).args(...).spawn() match 为 Command::new(ffmpeg) + .args(...).stdin/stdout/stderr().creation_flags(CREATE_NO_WINDOW) + match ffmpeg_cmd.spawn(). args 数组完全保留. 现有 7 video_recorder 测试不变. cargo build 0 errors. commit 8918b9a9",
-    "rp_3_ocr_chain_diagnostics": "PASS — 三文件: (1) writer.rs flush_pending 内部加 frames_n/ocr_hits_n/window_events_n/segments_n/url_visits_n 分桶, tx.commit()? 后 log::info 一行 [ScreenMemoryWriter] flushed ..., 返回 total = 5 桶之和; 6 现有单测 (insert_1000_frames_and_count 等) 行为不变. (2) ocr_runner.rs OCR 成功分支 (line ~1545) 改 silent let _ = send 为 log::warn (send err) + log::info (hits empty) + log::debug (hits sent). frame_id_for_log/hits_count 在 frame move 前 clone. (3) main.rs 加 log_screen_memory_startup_stats 顶级 fn (read-only open, unwrap_or(-1) 兜底, 不 panic), 在 ensure_schema + run_migrations 之后调. cargo build 0 errors. commit 068dd19a",
-    "rp_4_recall_stream_sink_counters": "PASS — reactor.rs RecallStreamSink 加 3 计数字段 + on_chunk match 对应 kind 累加 + on_raw_line raw_line_count += 1 + on_provider_ended log::info 一行带计数. 两处构造点 (run_react line ~389 + test line ~933) 补 3 字段 (默认 0). 新单测 recall_stream_sink_counts_content_and_thinking_chunks 加在 tests 模块. cargo build 0 errors. commit a2439726"
+    "rp_1_worker_heartbeat": "PASS — run_worker_loop 开头加 log::info worker thread started + processed_count/last_heartbeat 变量 + loop 内每 10 秒 heartbeat log + pop_next_worker_frame 返回 None 时 exiting log。commit 16456da5",
+    "rp_2_enqueue_log": "PASS — enqueue 开头加 log::debug enqueue called + is_available() false 分支加 log::warn rejected + 入队成功后(push_back + notify_one 之后)加 log::debug enqueued(需 clone frame_id 因为 frame 已 move)。commit 16456da5",
+    "rp_3_supervisor_tick_log": "PASS — supervisor.rs tick 方法在 self.ocr_runner.enqueue 前加 log::trace about to enqueue。commit ca655e7e"
   },
   "static_scans": [
-    {"path": "cargo build -p cozmio --bin cozmio", "status": "PASS (RP-1..RP-4 全部 0 errors)"},
-    {"path": "cargo test -p cozmio --lib --no-run", "status": "PASS (test runtime 受预存 Windows STATUS_ENTRYPOINT_NOT_FOUND 阻塞)"}
+    {"path": "cargo build -p cozmio --bin cozmio", "status": "PASS"}
   ],
   "files_touched": [
-    "cozmio/src-tauri/src/agent_query_api/tools/glob/mod.rs (RP-1)",
-    "cozmio/src-tauri/src/screen_memory/capture/video_recorder.rs (RP-2)",
-    "cozmio/src-tauri/src/screen_memory/storage/writer.rs (RP-3)",
-    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs (RP-3)",
-    "cozmio/src-tauri/src/main.rs (RP-3)",
-    "cozmio/src-tauri/src/recall_agent/reactor.rs (RP-4)",
-    "verification/last_result.json (RP-E flywheel)",
-    "feature_list.json (RP-E flywheel)",
-    "claude-progress.txt (RP-E flywheel)"
+    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs (RP-1 + RP-2)",
+    "cozmio/src-tauri/src/screen_memory/capture/supervisor.rs (RP-3)",
+    "verification/last_result.json (RP-4)",
+    "feature_list.json (RP-4)"
   ],
   "m3_runtime_pending": {
-    "instructions": "1) 用户停掉旧 cozmio.exe (任务管理器或托盘); 2) cd cozmio; cargo build -p cozmio --bin cozmio (或 release); 3) 启动 cozmio.exe 让它跑 ~5 分钟以触发至少 1 次 segment 滚动; 4) 打开 chat panel 问 1 句 '我刚才在做什么' 让 RecallStreamSink 跑一轮; 5) 检查 cozmio.log 找以下证据.",
+    "instructions": "用户重启 cozmio.exe + 跑 5 分钟,检查 cozmio.log 是否出现以下 4 类新 log",
     "expected_log_evidence": [
-      "[Startup] db_size=N wal_size=N frames=N ocr_text=N ocr_done=N (启动一次, db 状态基线)",
-      "[ScreenMemoryWriter] flushed frames=X ocr_hits=Y window_events=Z segments=W url_visits=0 (每秒一次, 当 OCR 工作时 ocr_hits 应 > 0)",
-      "[OcrRunner] hits empty for frame ... (高频 — 当某帧 OCR 返回 0 boxes 时) 或 [OcrRunner] AppendOcrHits send failed for frame ... (channel 满/关) 或 (debug log) AppendOcrHits sent for frame ...",
-      "[RecallStreamSign] step=N finish=stop|tool_calls|... completion_tokens=N content_chunks=N thinking_chunks=N raw_lines=N (每 step 一行, chat 至少跑过一轮)",
-      "Windows 端: 5 分钟 segment 滚动期间不再有 ffmpeg 控制台闪窗 (主观验证, 非 log)",
-      "chat 中模型如果传 ~/.cozmio/world/... 模式 glob, 不再 file_not_found (trace 里 glob tool result ok=true)"
+      "[OcrRunner] worker thread started (启动时一次)",
+      "[OcrRunner] worker heartbeat: processed=N queue_len=M (每 10 秒一次)",
+      "[OcrRunner] enqueue called for frame ... (每秒 ~1 次,debug 级别)",
+      "[OcrRunner] frame ... enqueued, queue_len=N (每秒 ~1 次,debug 级别)",
+      "[CaptureSupervisor] tick: about to enqueue frame ... (每秒 ~1 次,trace 级别,需 RUST_LOG=trace)",
+      "如果 worker 退出:[OcrRunner] worker thread exiting ..."
     ],
-    "phase2_decision_table_§2_ocr": "见 plan 文末决策表; ocr_text=N(N 与累计帧数比例 ~30%) AND 持续 ocr_hits>0 AND 几乎无 hits empty → WAL bloat (修 reader); OR ocr_text=N(N 远小于 frames) AND 持续 ocr_hits=0 AND 大量 hits empty → 修 daemon/GPU/OCR 模型; OR 偶发 ocr_hits>0 AND 大量 send failed → channel 丢消息 (改 unbounded); OR ocr_hits>0 但下次启动 ocr_text 没涨 → transaction rollback (检查 ocr_text 表约束)",
-    "phase2_decision_table_§3_model_silence": "completion_tokens=0 AND content_chunks=0 thinking_chunks=0 raw_lines>0 → gemini tool_call 后停 (修 prompt Phase 3); OR completion_tokens=0 AND content_chunks>0 → sink 收到 delta 但 trace 没记 (修 trace writer); OR completion_tokens>0 AND content_chunks=0 → provider 报有 token 但 sink 没收到 (修 provider stream parser)"
+    "phase3_decision_table": {
+      "case_1": "有 worker started + 有 heartbeat + processed=0 + queue_len=0 → worker 在跑但队列空 → 检查 enqueue log",
+      "case_2": "有 worker started + 无 heartbeat → worker 启动后立即退出/panic → 检查 panic backtrace",
+      "case_3": "无 worker started → start_worker() 返回 false 或线程 spawn 失败 → 检查 is_available() 返回值",
+      "case_4": "有 enqueue called + 无 enqueued → enqueue 内部 rejected → 看 rejected log 原因",
+      "case_5": "有 enqueued + queue_len 持续增长 + processed=0 → worker 不消费 → 检查 pop_next_worker_frame 是否卡住",
+      "case_6": "有 enqueued + queue_len=0 + processed>0 → worker 正常工作 → 回到 Phase 1 的 WAL bloat / channel 丢消息假设"
+    }
   },
-  "next_session_handoff": "Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户重启 cozmio.exe + chat 一次后, 日志里出现上面 expected_log_evidence 的至少 4 条 (启动 + flush + ocr_runner + RecallStreamSink). 用户实跑后把数据贴给主 agent → 进入 Phase 2 按决策表精确定位, 不再猜. §1 §4 不需要 Phase 2, 用户可立即主观验证 (glob 调用成功 + ffmpeg 不闪)."
+  "next_session_handoff": "Phase 2 完成 = 用户实跑后,日志里出现上面 expected_log_evidence 的至少 3 条(worker started + heartbeat + enqueue called)。拿到数据后按 phase3_decision_table 精确定位 Phase 3 修哪一层。"
 }
