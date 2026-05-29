@@ -11,13 +11,24 @@ export async function loadShadowProposals(panel) {
         ]);
         target.innerHTML = renderShadowProposals(state, proposals || []);
     } catch (err) {
-        target.innerHTML = `
-            <div class="module-header">
-                <span class="module-name">影子提案</span>
-                <span class="module-tag">不可用</span>
-            </div>
-            <div class="empty-state">影子提案读取失败：${escapeHtml(String(err))}</div>
-        `;
+        const msg = String(err);
+        if (msg.includes('not found')) {
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">影子提案</span>
+                    <span class="module-tag">已退役</span>
+                </div>
+                <div class="empty-state">影子提案模块已退役。</div>
+            `;
+        } else {
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">影子提案</span>
+                    <span class="module-tag">不可用</span>
+                </div>
+                <div class="empty-state">影子提案读取失败：${escapeHtml(msg)}</div>
+            `;
+        }
     }
 }
 

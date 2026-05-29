@@ -23,14 +23,27 @@ export async function loadDecisions(panel) {
             ${decisions.map(renderDecisionCard).join('')}
         `;
     } catch (err) {
-        console.error('Failed to load decisions:', err);
-        target.innerHTML = `
-            <div class="module-header">
-                <span class="module-name">决策队列</span>
-                <span class="module-tag">Error</span>
-            </div>
-            <div class="empty-state">读取决策失败：${escapeHtml(String(err))}</div>
-        `;
+        const msg = String(err);
+        // Command was archived behind legacy_popup_loop feature flag.
+        // Show a quiet placeholder instead of spamming console errors.
+        if (msg.includes('not found')) {
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">决策队列</span>
+                    <span class="module-tag">已退役</span>
+                </div>
+                <div class="empty-state">决策队列模块已退役。</div>
+            `;
+        } else {
+            console.error('Failed to load decisions:', err);
+            target.innerHTML = `
+                <div class="module-header">
+                    <span class="module-name">决策队列</span>
+                    <span class="module-tag">Error</span>
+                </div>
+                <div class="empty-state">读取决策失败：${escapeHtml(msg)}</div>
+            `;
+        }
     }
 }
 
