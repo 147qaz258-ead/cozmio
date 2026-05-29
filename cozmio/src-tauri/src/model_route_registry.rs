@@ -269,7 +269,14 @@ pub fn build_legacy_registry(config: &Config) -> ValidatedRouteRegistry {
         "openai_compatible" => (
             "openai_compatible",
             config.cloud_endpoint.clone(),
-            std::env::var("COZMIO_CLOUD_API_KEY").ok().filter(|s| !s.is_empty()),
+            // Legacy config stores the API key directly in config.json
+            // (cloud_api_key field), not via env var. Prefer the config
+            // value; fall back to env var for backwards compat.
+            if !config.cloud_api_key.is_empty() {
+                Some(config.cloud_api_key.clone())
+            } else {
+                std::env::var("COZMIO_CLOUD_API_KEY").ok().filter(|s| !s.is_empty())
+            },
         ),
         _ => (
             "ollama",
