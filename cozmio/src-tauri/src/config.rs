@@ -1,6 +1,56 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// A registered provider — describes "how to connect" (endpoint + auth).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProviderConfig {
+    /// "ollama" or "openai_compatible"
+    pub provider_type: String,
+    /// Base URL (e.g. "http://localhost:11434" or "http://127.0.0.1:8317/v1")
+    pub endpoint: String,
+    /// Name of the environment variable that holds the API key.
+    /// None for providers that don't need a key (e.g. local ollama).
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+/// A model route — combines provider + model + timeout into a reusable template.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ModelRouteConfig {
+    /// Key into the `providers` map.
+    pub provider: String,
+    /// Model name to send to the provider (e.g. "qwen3-vl:4b", "gemini-3-flash-preview").
+    pub model: String,
+    /// Per-request timeout in seconds.
+    #[serde(default = "default_route_timeout")]
+    pub timeout_secs: u64,
+}
+
+fn default_route_timeout() -> u64 {
+    600
+}
+
+/// Agent-to-route mapping + default route.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentRoutesConfig {
+    /// Explicit per-agent route assignments: agent_name → route_name.
+    #[serde(default)]
+    pub routes: HashMap<String, String>,
+    /// Fallback route for agents not in `routes`.
+    #[serde(default)]
+    pub default_route: Option<String>,
+}
+
+impl Default for AgentRoutesConfig {
+    fn default() -> Self {
+        Self {
+            routes: HashMap::new(),
+            default_route: None,
+        }
+    }
+}
 
 /// Configuration structure for cozmio application
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +113,19 @@ pub struct Config {
     /// None = use DEFAULT_NIGHTLY_HOUR (3 = 03:00 local).
     #[serde(default)]
     pub curator_nightly_hour: Option<u32>,
+
+    // ── Unified model routing (RP-1, 2026-05-29) ──────────────────────
+    /// Registered providers: name → connection details.
+    /// When empty, the system falls back to legacy flat fields
+    /// (provider_type / ollama_url / cloud_*).
+    #[serde(default)]
+    pub providers: HashMap<String, ProviderConfig>,
+    /// Registered model routes: name → provider + model + timeout.
+    #[serde(default)]
+    pub model_routes: HashMap<String, ModelRouteConfig>,
+    /// Which agent uses which route, plus a default fallback.
+    #[serde(default)]
+    pub agent_routes: AgentRoutesConfig,
 }
 
 fn default_true() -> bool {
@@ -146,6 +209,9 @@ impl Default for Config {
             cloud_api_key: String::new(),
             cloud_model: String::new(),
             curator_nightly_hour: None,
+            providers: HashMap::new(),
+            model_routes: HashMap::new(),
+            agent_routes: AgentRoutesConfig::default(),
         }
     }
 }
@@ -345,6 +411,9 @@ mod tests {
             cloud_api_key: String::new(),
             cloud_model: String::new(),
             curator_nightly_hour: None,
+            providers: HashMap::new(),
+            model_routes: HashMap::new(),
+            agent_routes: AgentRoutesConfig::default(),
         };
 
         // Save to temp path
@@ -414,6 +483,78 @@ mod tests {
         assert!(!changed, "must not change values already above floor");
         assert_eq!(config.model_timeout_secs, 900);
         assert_eq!(config.text_model_timeout_secs, 800);
+    }
+
+    #[test]
+    fn config_loads_old_format_without_new_fields() {
+        // Simulates a user config.json that predates the unified routing
+        // fields. serde(default) must produce empty providers/routes.
+        let json = r#"{
+            "ollama_url": "http://localhost:11434",
+            "model_name": "qwen3-vl:4b",
+            "poll_interval_secs": 3,
+            "window_change_detection": true,
+            "execute_auto": true,
+            "request_use_native_dialog": false,
+            "execute_delay_secs": 1,
+            "provider_type": "ollama"
+        }"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        assert!(config.providers.is_empty());
+        assert!(config.model_routes.is_empty());
+        assert!(config.agent_routes.routes.is_empty());
+        assert!(config.agent_routes.default_route.is_none());
+        // Old fields still work
+        assert_eq!(config.provider_type, "ollama");
+        assert_eq!(config.ollama_url, "http://localhost:11434");
+    }
+
+    #[test]
+    fn config_round_trip_with_new_fields() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "local_ollama".to_string(),
+            ProviderConfig {
+                provider_type: "ollama".to_string(),
+                endpoint: "http://localhost:11434".to_string(),
+                api_key_env: None,
+            },
+        );
+        config.model_routes.insert(
+            "default_fast".to_string(),
+            ModelRouteConfig {
+                provider: "cloud_openai_compat".to_string(),
+                model: "gemini-3-flash-preview".to_string(),
+                timeout_secs: 120,
+            },
+        );
+        config
+            .agent_routes
+            .routes
+            .insert("recall_agent".to_string(), "local_vision".to_string());
+        config.agent_routes.default_route = Some("default_fast".to_string());
+
+        let json = serde_json::to_string(&config).unwrap();
+        let parsed: Config = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(parsed.providers.len(), 1);
+        assert_eq!(
+            parsed.providers.get("local_ollama").unwrap().provider_type,
+            "ollama"
+        );
+        assert_eq!(parsed.model_routes.len(), 1);
+        assert_eq!(
+            parsed.model_routes.get("default_fast").unwrap().model,
+            "gemini-3-flash-preview"
+        );
+        assert_eq!(
+            parsed.agent_routes.routes.get("recall_agent").unwrap(),
+            "local_vision"
+        );
+        assert_eq!(
+            parsed.agent_routes.default_route.as_deref(),
+            Some("default_fast")
+        );
     }
 
     #[test]

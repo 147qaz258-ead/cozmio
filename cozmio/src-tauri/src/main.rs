@@ -21,6 +21,7 @@ mod memory_curator;
 mod mini_window;
 mod model_call_coordinator;
 mod model_client;
+mod model_route_registry;
 mod notification_manager;
 mod protocol_handler;
 mod recall_agent;
@@ -681,9 +682,11 @@ mod cozmio {
                         sm_paths.db_path.clone(),
                     );
                     supervisor.start();
+                    let health = supervisor.health();
                     log::info!(
-                        "Screen memory capture started (mode={})",
-                        supervisor.health().capture_mode
+                        "Screen memory capture started (mode={} ocr_runner={})",
+                        health.capture_mode,
+                        health.ocr_runner_status
                     );
                     loop {
                         supervisor.tick();

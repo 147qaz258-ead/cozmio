@@ -389,6 +389,42 @@ pub fn create_provider_with_source(
     }
 }
 
+/// Create a boxed `ChatProvider` from a [`ResolvedRouteSnapshot`].
+///
+/// This is the **preferred** factory path for all agents.  The snapshot
+/// carries every fact the provider needs (endpoint, model, timeout, api_key)
+/// so callers never have to re-derive them from flat config fields.
+///
+/// `request_source` must be a `&'static str` because the
+/// `ModelCallCoordinator` uses it as a long-lived classifier key.
+/// Callers should pass a string literal matching their agent name.
+pub fn create_provider_from_snapshot(
+    snapshot: &crate::model_route_registry::ResolvedRouteSnapshot,
+    request_source: &'static str,
+) -> Result<Box<dyn ChatProvider>, String> {
+    match snapshot.provider_type.as_str() {
+        "ollama" => Ok(Box::new(OllamaChatProvider::new_with_source(
+            &snapshot.endpoint,
+            &snapshot.model,
+            snapshot.timeout_secs,
+            request_source,
+        ))),
+        "openai_compatible" => {
+            let api_key = snapshot
+                .api_key
+                .as_deref()
+                .ok_or("api_key missing for openai_compatible provider")?;
+            let _ = (snapshot.timeout_secs, request_source);
+            Ok(Box::new(OpenAICompatibleProvider::new(
+                &snapshot.endpoint,
+                api_key,
+                &snapshot.model,
+            )))
+        }
+        other => Err(format!("unknown provider type: {}", other)),
+    }
+}
+
 pub struct OllamaChatProvider {
     ollama_url: String,
     model: String,
