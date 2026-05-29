@@ -859,6 +859,11 @@ struct OpenAIChatRequest<'a> {
     messages: &'a [serde_json::Value],
     tools: &'a [serde_json::Value],
     stream: bool,
+    /// Maximum tokens the model may generate. Without this, some proxies
+    /// (especially Gemini-compatible ones) default to 0 or a very low cap,
+    /// causing the model to return `finish_reason=stop` with
+    /// `completion_tokens=0` on the turn after tool calls.
+    max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<serde_json::Value>,
 }
@@ -1059,6 +1064,10 @@ impl ChatProvider for OpenAICompatibleProvider {
             messages: &openai_messages,
             tools,
             stream: true,
+            // Match Ollama's num_predict=8192 budget. Without this,
+            // Gemini-compatible proxies may default to 0 or a tiny cap,
+            // producing empty completions on multi-turn tool-call loops.
+            max_tokens: 8192,
             stream_options: Some(serde_json::json!({"include_usage": true})),
         };
 
