@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_model_router;
 mod agent_query_api;
 mod app_running;
 mod archive;
@@ -719,38 +720,52 @@ mod cozmio {
                     }
 
                     let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());
-                    // WIRE-02 (mainline-wiring-anchor §3.1): build the provider
-                    // through the trait factory so when the user switches
-                    // provider_type to "openai_compatible", curator follows.
-                    // The factory tags this provider with request_source
-                    // = "memory_curator" so the global ModelCallCoordinator
-                    // routes its calls to Low priority + allow_wait=false:
-                    // curator must yield to user-driven recall_agent /
-                    // chat_with_memory requests instead of queuing behind
-                    // them. If the factory rejects (cloud config invalid),
-                    // we log and skip spawning — never silently fall back
-                    // to ollama (mainline-wiring-fixes-design §4.2).
+                    // Build the router from config.  If explicit routing config
+                    // has validation errors, log and skip — never silently fall
+                    // back (mainline-wiring-fixes-design §4.2).
+                    let router = match crate::agent_model_router::AgentModelRouter::new(&cfg) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            log::error!(
+                                "[memory_curator] model route validation failed: {} — \
+                                 curator will not start",
+                                e
+                            );
+                            return;
+                        }
+                    };
+                    let snapshot = match router.resolve("memory_curator") {
+                        Some(s) => s.clone(),
+                        None => {
+                            log::error!(
+                                "[memory_curator] no route found — curator will not start"
+                            );
+                            return;
+                        }
+                    };
+                    router.log_route("memory_curator");
+
                     let provider: Arc<dyn crate::recall_agent::provider::ChatProvider> =
-                        match crate::recall_agent::provider::create_provider_with_source(
-                            &cfg,
+                        match crate::recall_agent::provider::create_provider_from_snapshot(
+                            &snapshot,
                             "memory_curator",
                         ) {
                             Ok(p) => Arc::from(p),
                             Err(e) => {
                                 log::error!(
-                                    "[memory_curator] create_provider failed: {} — \
+                                    "[memory_curator] create_provider_from_snapshot failed: {} — \
                                      curator will not start",
                                     e
                                 );
                                 return;
                             }
                         };
-                    let effective_model_arc = Arc::new(RwLock::new(effective_model.clone()));
+                    let effective_model_arc = Arc::new(RwLock::new(snapshot.model.clone()));
                     let cozmio_version = env!("CARGO_PKG_VERSION").to_string();
 
                     log::info!(
-                        "[memory_curator] starting trigger loop (model={}, ollama={})",
-                        effective_model, cfg.ollama_url
+                        "[memory_curator] starting trigger loop (model={}, route={}, source={:?})",
+                        snapshot.model, snapshot.route_name, snapshot.source
                     );
                     let handle = crate::memory_curator::trigger_monitor::spawn_trigger_loop(
                         curator_paths,

@@ -1,20 +1,20 @@
 {
-  "current_task_id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
+  "current_task_id": "UNIFIED-MODEL-ROUTING-2026-05-29",
   "completed_task": {
-    "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
-    "title": "Claude Code 风格消息渲染 — tool/error registry + display modes + thinking dimming",
-    "type": "traditional_software",
+    "id": "MEMORY-COMPRESSION-FLYWHEEL-2026-05-28",
+    "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
+    "type": "agent_system",
     "status": "pass_static_runtime_pending",
-    "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js; pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_chat_no_field_names.ps1",
+    "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio",
     "last_verification": {
       "status": "pass_static_runtime_pending",
       "timestamp": "2026-05-28",
-      "summary": "4 RPs complete on master (commit 6098b9a7). All JS syntax checks PASS, cargo check 0 errors, static scan PASS. M3 runtime pending."
+      "summary": "5 RPs static-complete. RP-1: world_reader.rs (cursor + read_world_projection). RP-2: TriggerReason::WorldProjection + IDLE_TRIGGER_SECS=600 + WORLD_EVENTS_THRESHOLD=100. RP-3: CURATOR_ALLOWED_TOOLS read_trace→read_world + dispatch 适配. RP-4: system.md 重写（屏幕活动事实替代聊天日志）。RP-5: flywheel 同步. cargo check lib+bin 0 errors. M3 runtime pending."
     },
-    "notes": "Design: docs/superpowers/specs/2026-05-28-claudecode-style-message-rendering-design.md. Plan: docs/superpowers/plans/2026-05-28-claudecode-style-message-rendering-plan.md."
+    "notes": "Spec: docs/superpowers/specs/2026-05-28-memory-compression-flywheel-design.md. Plan: docs/superpowers/plans/2026-05-28-memory-compression-flywheel-plan.md."
   },
   "previous_completed_task": {
-    "id": "PHASE1-BUGS-AND-DIAGNOSTICS-2026-05-28",
+    "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
     "title": "Phase 1 — 4 直接修(§1 glob tilde + §4 ffmpeg 闪窗) + 2 反馈缺口诊断 log(§2 OCR 链路 + §3 模型不说话)",
     "type": "fix + diagnostics + reliable_feedback_loop",
     "status": "pass_static_runtime_pending",
@@ -27,6 +27,32 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "UNIFIED-MODEL-ROUTING-2026-05-29",
+      "title": "统一模型路由 — providers/model_routes/agent_routes registry + ResolvedRouteSnapshot 单一事实源",
+      "type": "agent_system",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_model_route_registry.ps1; cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-29",
+        "summary": "7 RPs static-complete. RP-1: config.rs 新增 ProviderConfig/ModelRouteConfig/AgentRoutesConfig + Config 新字段(providers/model_routes/agent_routes) 全部 #[serde(default)] 向后兼容. RP-2: model_route_registry.rs (build_registry + build_legacy_registry + ValidatedRouteRegistry + ResolvedRouteSnapshot + 8 单测). RP-3: provider.rs create_provider_from_snapshot + agent_model_router.rs (AgentModelRouter::new/resolve/log_route). RP-4: [model_route] 日志格式. RP-5: legacy 兼容(空 providers → synthetic registry). RP-6: session.rs/main.rs curator spawn/warmup 统一走 AgentModelRouter. RP-7: scan_model_route_registry.ps1 12 项全 PASS. cargo check lib+bin 0 errors. M3 runtime pending: 用户重启 cozmio.exe + chat 1 句, cozmio.log 出现 [model_route] agent=recall_agent + [model_route] agent=memory_curator."
+      },
+      "notes": "Spec: docs/superpowers/specs/2026-05-29-unified-agent-model-routing-design.md. Plan: docs/superpowers/plans/2026-05-29-unified-agent-model-routing-plan.md. 消灭 '日志显示 qwen/ollama 实际请求走 gemini/openai-compatible' 的事实源分裂. 所有 agent 通过 AgentModelRouter.resolve(agent_name) → ResolvedRouteSnapshot → create_provider_from_snapshot 链路构造 provider. 旧 config.json 无 providers/model_routes 字段时自动走 build_legacy_registry 合成路径."
+    },
+    {
+      "id": "MEMORY-COMPRESSION-FLYWHEEL-2026-05-28",
+      "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
+      "type": "agent_system",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-28",
+        "summary": "5 RPs static-complete. RP-1: world_reader.rs (cursor + read_world_projection). RP-2: TriggerReason::WorldProjection + IDLE_TRIGGER_SECS=600 + WORLD_EVENTS_THRESHOLD=100. RP-3: CURATOR_ALLOWED_TOOLS read_trace→read_world + dispatch 适配. RP-4: system.md 重写（屏幕活动事实替代聊天日志）。RP-5: flywheel 同步. cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Spec: docs/superpowers/specs/2026-05-28-memory-compression-flywheel-design.md. Plan: docs/superpowers/plans/2026-05-28-memory-compression-flywheel-plan.md."
+    },
     {
       "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
       "title": "Claude Code 风格消息渲染 — tool/error registry + display modes + thinking dimming",

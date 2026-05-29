@@ -1,3 +1,4 @@
+pub mod agent_model_router;
 pub mod agent_query_api;
 pub mod config;
 pub mod fact_stream;

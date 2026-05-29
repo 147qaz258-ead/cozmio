@@ -12,7 +12,7 @@ use ulid::Ulid;
 
 use crate::config::Config;
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider, create_provider};
+use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider, create_provider, create_provider_from_snapshot};
 use crate::recall_agent::reactor::{
     run_react, NoopSink, ProgressSink, ReactorResult, RecallProgressEvent, MAX_STEPS,
 };
@@ -110,21 +110,16 @@ impl RecallSession {
         let trace_path = paths.session_trace_path(&today, &session_id);
 
         let tool_client = RecallToolClient::new(data_dir)?;
-        // RP-W (2026-05-25): 240s → 600s.
-        // Why: ollama num_ctx=16384 (set in OllamaChatOptions for the chat
-        // path) requires re-allocating KV cache when the model first switches
-        // to that context size. On a 6 GiB VRAM single-GPU box running
-        // qwen3-vl:4b, the user's first chat after cozmio start hit
-        // ~240s exactly (13:12:30 → 13:16:31, observed 2026-05-25) — i.e.
-        // the timeout fired right as ollama was finishing the reload. The
-        // RP-X warmup (separate sub-agent) should make the user-visible
-        // first-message reload cost vanish, but we keep a wider safety net
-        // here so reload / large-context / network-jitter cases don't
-        // surface as `error sending request for url` to the user. Do NOT
-        // raise above 1200s without evidence — see plan §RP-W fallback.
-        // We deliberately do NOT use config.model_timeout_secs — that value is owned by the
-        // main_loop /api/generate path and is independent from the recall agent's /api/chat path.
-        let provider = create_provider(config)?;
+
+        // Resolve the recall_agent route from the registry.
+        let router = crate::agent_model_router::AgentModelRouter::new(config)
+            .map_err(|e| format!("model route validation failed: {}", e))?;
+        let snapshot = router.resolve("recall_agent")
+            .ok_or("no route found for recall_agent")?
+            .clone();
+        router.log_route("recall_agent");
+
+        let provider = create_provider_from_snapshot(&snapshot, "recall_agent")?;
 
         // Health check — fail fast (spec §3.4)
         provider.health_check().await?;
@@ -133,7 +128,7 @@ impl RecallSession {
         let _ = trace.append(&TraceEvent::SessionStart {
             ts_ms: TraceWriter::now_ms(),
             session_id: &session_id,
-            model: &config.model_name,
+            model: &snapshot.model,
             provider: provider.provider_type(),
             cozmio_version: env!("CARGO_PKG_VERSION"),
         });
@@ -143,11 +138,7 @@ impl RecallSession {
 
         Ok(Self {
             session_id,
-            model: if config.provider_type == "openai_compatible" && !config.cloud_model.is_empty() {
-                config.cloud_model.clone()
-            } else {
-                config.model_name.clone()
-            },
+            model: snapshot.model.clone(),
             history: Vec::new(),
             tool_client,
             provider,
@@ -270,18 +261,37 @@ pub fn sessions() -> &'static Mutex<HashMap<String, RecallSession>> {
 /// the global SESSIONS map. It pokes the provider directly. RP-X
 /// (2026-05-25 plan).
 pub async fn warmup_ollama(config: Config) {
+    // Resolve the recall_agent route from the registry.
+    let router = match crate::agent_model_router::AgentModelRouter::new(&config) {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("[recall_agent::warmup] route validation failed: {}", e);
+            return;
+        }
+    };
+    let snapshot = match router.resolve("recall_agent") {
+        Some(s) => s.clone(),
+        None => {
+            log::warn!("[recall_agent::warmup] no route found for recall_agent");
+            return;
+        }
+    };
     // Cloud providers don't need warmup (no KV cache loading).
-    if config.provider_type != "ollama" {
-        log::info!("[recall_agent::warmup] skipping warmup for provider_type={}", config.provider_type);
+    if snapshot.provider_type != "ollama" {
+        log::info!(
+            "[recall_agent::warmup] skipping warmup for provider_type={}",
+            snapshot.provider_type
+        );
         return;
     }
     log::info!(
-        "[recall_agent::warmup] starting ollama warmup: model={} url={}",
-        config.model_name,
-        config.ollama_url
+        "[recall_agent::warmup] starting ollama warmup: model={} endpoint={} route={}",
+        snapshot.model,
+        snapshot.endpoint,
+        snapshot.route_name
     );
     let start = std::time::Instant::now();
-    let provider = OllamaChatProvider::new(&config.ollama_url, &config.model_name, 600);
+    let provider = OllamaChatProvider::new(&snapshot.endpoint, &snapshot.model, snapshot.timeout_secs);
 
     // Health check first — fast path if ollama is down so we don't burn
     // time on a doomed chat request (which would otherwise sit through the
