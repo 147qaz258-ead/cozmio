@@ -301,14 +301,7 @@ pub trait ChatChunkSink: Send + Sync {
     /// (first retry = attempt 2). `max_retries` is the configured cap.
     /// `error` is the verbatim error string from the failed attempt.
     /// `wait_secs` is how long the provider will sleep before the next try.
-    fn on_retry(
-        &mut self,
-        _attempt: u32,
-        _max_retries: u32,
-        _error: &str,
-        _wait_secs: u64,
-    ) {
-    }
+    fn on_retry(&mut self, _attempt: u32, _max_retries: u32, _error: &str, _wait_secs: u64) {}
 }
 
 /// No-op sink for callers that just want the aggregated `ChatResponse` and
@@ -566,10 +559,10 @@ impl ChatProvider for OllamaChatProvider {
             options: OllamaChatOptions {
                 temperature: 0.2,
                 top_p: 0.8,
-                // 8192: thinking-mode models (qwen3-vl) need a much larger token
-                // budget; 2048 caused finish_reason="length" before content was
-                // emitted, producing empty answers.
-                num_predict: 8192,
+                // 32768: multi-round tool-call loops need a large output budget.
+                // 8192 caused the model to stop after ~4 rounds when accumulated
+                // output tokens hit the cap. Let it grow freely.
+                num_predict: 32768,
                 // 8192: see OllamaChatOptions::num_ctx doc — 6 GiB 单卡上
                 // 16384 太大（KV cache 占 ~1 GB 让 OCR 抢不到 GPU 互相 swap）；
                 // 4096 太小（多轮 ReAct + 工具结果回灌会被 ollama 截断）。
@@ -588,7 +581,7 @@ impl ChatProvider for OllamaChatProvider {
             messages.len(),
             tools.len(),
             8192,
-            8192,
+            32768,
         );
         // Anchor `2026-05-27-no-code-synthesized-language-anchor.md` §5
         // 修复契约 #2: the verbatim request body (clipped to 8 KB) must
@@ -654,11 +647,8 @@ impl ChatProvider for OllamaChatProvider {
             // while a model is genuinely producing tokens. If 60s pass with
             // no chunk, the upstream is wedged — abort rather than make the
             // user stare at "thinking..." forever.
-            let chunk_result = tokio::time::timeout(
-                HEARTBEAT_TIMEOUT,
-                response_stream.chunk(),
-            )
-            .await;
+            let chunk_result =
+                tokio::time::timeout(HEARTBEAT_TIMEOUT, response_stream.chunk()).await;
 
             let bytes = match chunk_result {
                 Err(_) => {
@@ -692,7 +682,8 @@ impl ChatProvider for OllamaChatProvider {
                     Err(e) => {
                         log::warn!(
                             "[recall_agent::provider] chat stream line not utf8: {} (model={})",
-                            e, self.model
+                            e,
+                            self.model
                         );
                         continue;
                     }
@@ -754,8 +745,8 @@ impl ChatProvider for OllamaChatProvider {
                         // the parsed `Value` is faithful to the upstream
                         // bytes modulo key order.
                         for tc in tcs {
-                            let args_json = serde_json::to_string(&tc.function.arguments)
-                                .unwrap_or_default();
+                            let args_json =
+                                serde_json::to_string(&tc.function.arguments).unwrap_or_default();
                             sink.on_tool_call_started(&tc.function.name, &args_json);
                         }
                     }
@@ -1064,10 +1055,10 @@ impl ChatProvider for OpenAICompatibleProvider {
             messages: &openai_messages,
             tools,
             stream: true,
-            // Match Ollama's num_predict=8192 budget. Without this,
-            // Gemini-compatible proxies may default to 0 or a tiny cap,
-            // producing empty completions on multi-turn tool-call loops.
-            max_tokens: 8192,
+            // 65536: cloud models have large context windows (128k+).
+            // 8192 was causing the model to stop after ~4 tool-call rounds
+            // because accumulated output tokens hit the cap. Let it grow.
+            max_tokens: 65536,
             stream_options: Some(serde_json::json!({"include_usage": true})),
         };
 
@@ -1117,7 +1108,9 @@ impl ChatProvider for OpenAICompatibleProvider {
                         sink.on_retry(attempt + 1, MAX_RETRIES, &raw, wait);
                         log::info!(
                             "[recall_agent::provider] retry: attempt={}/{} wait={}s",
-                            attempt + 1, MAX_RETRIES, wait,
+                            attempt + 1,
+                            MAX_RETRIES,
+                            wait,
                         );
                         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                         continue;
@@ -1157,7 +1150,10 @@ impl ChatProvider for OpenAICompatibleProvider {
                 sink.on_retry(attempt + 1, MAX_RETRIES, &err_str, wait);
                 log::info!(
                     "[recall_agent::provider] retry: attempt={}/{} wait={}s status={}",
-                    attempt + 1, MAX_RETRIES, wait, status_code,
+                    attempt + 1,
+                    MAX_RETRIES,
+                    wait,
+                    status_code,
                 );
                 tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                 continue;
@@ -1288,16 +1284,19 @@ impl ChatProvider for OpenAICompatibleProvider {
                     // Tool calls (incremental — name in first chunk, arguments streamed).
                     if let Some(tc_deltas) = &choice.delta.tool_calls {
                         for delta in tc_deltas {
-                            let entry =
-                                tool_call_accum.entry(delta.index).or_insert_with(|| {
-                                    (String::new(), String::new())
-                                });
-                            if let Some(name) = &delta.function.as_ref().and_then(|f| f.name.as_deref()) {
+                            let entry = tool_call_accum
+                                .entry(delta.index)
+                                .or_insert_with(|| (String::new(), String::new()));
+                            if let Some(name) =
+                                &delta.function.as_ref().and_then(|f| f.name.as_deref())
+                            {
                                 if !name.is_empty() {
                                     entry.0 = name.to_string();
                                 }
                             }
-                            if let Some(args) = &delta.function.as_ref().and_then(|f| f.arguments.as_deref()) {
+                            if let Some(args) =
+                                &delta.function.as_ref().and_then(|f| f.arguments.as_deref())
+                            {
                                 entry.1.push_str(args);
                             }
                         }
@@ -1350,10 +1349,8 @@ impl ChatProvider for OpenAICompatibleProvider {
             .iter()
             .filter_map(|idx| {
                 tool_call_accum.get(idx).map(|(name, args)| {
-                    let arguments: serde_json::Value =
-                        serde_json::from_str(args).unwrap_or_else(|_| {
-                            serde_json::Value::String(args.clone())
-                        });
+                    let arguments: serde_json::Value = serde_json::from_str(args)
+                        .unwrap_or_else(|_| serde_json::Value::String(args.clone()));
                     ToolCallRequest {
                         function: ToolCallFunction {
                             name: name.clone(),
@@ -1464,11 +1461,9 @@ mod tests {
             .iter()
             .map(|s| (s["function"]["name"].as_str().unwrap().to_string(), s))
             .collect();
-        for (name, expected_required) in [
-            ("read", "path"),
-            ("grep", "pattern"),
-            ("glob", "pattern"),
-        ] {
+        for (name, expected_required) in
+            [("read", "path"), ("grep", "pattern"), ("glob", "pattern")]
+        {
             let s = by_name
                 .get(name)
                 .unwrap_or_else(|| panic!("missing {} tool spec", name));
@@ -1496,9 +1491,7 @@ mod tests {
         assert!(params.get("from_ts").is_some());
         assert!(params.get("to_ts").is_some());
         assert!(params.get("limit").is_some());
-        let required = g["function"]["parameters"]["required"]
-            .as_array()
-            .unwrap();
+        let required = g["function"]["parameters"]["required"].as_array().unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0], "query");
     }

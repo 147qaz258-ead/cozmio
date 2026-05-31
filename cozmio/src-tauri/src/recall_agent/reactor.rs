@@ -25,7 +25,7 @@ use crate::recall_agent::trace::{TraceEvent, TraceWriter};
 
 /// Maximum tool-call steps per user question. Exposed publicly so SYSTEM_PROMPT
 /// in RP-7 can inject this as `{{MAX_STEPS}}`.
-pub const MAX_STEPS: u32 = 8;
+pub const MAX_STEPS: u32 = 32;
 
 /// Progress event mirrored to the UI alongside `TraceEvent` writes.
 ///
@@ -166,9 +166,7 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         // hand-crafting their own description.
         self.last_raw_line.clear();
         self.last_raw_line.push_str(raw);
-        let rc = RawChunk::ProviderRawLine {
-            raw: clip_8kb(raw),
-        };
+        let rc = RawChunk::ProviderRawLine { raw: clip_8kb(raw) };
         self.progress.emit_chunks(std::slice::from_ref(&rc));
         self.chunks.push(rc);
         self.raw_line_count += 1;
@@ -208,13 +206,7 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         );
     }
 
-    fn on_retry(
-        &mut self,
-        attempt: u32,
-        max_retries: u32,
-        error: &str,
-        wait_secs: u64,
-    ) {
+    fn on_retry(&mut self, attempt: u32, max_retries: u32, error: &str, wait_secs: u64) {
         let rc = RawChunk::Retry {
             attempt,
             max_retries,
@@ -340,12 +332,6 @@ pub async fn run_react(
     // `2026-05-27-no-code-synthesized-language-fix-plan.md` RP-6/RP-7
     // and is what the UI renders directly.
     let mut all_chunks: Vec<RawChunk> = Vec::new();
-    // Most-recent raw NDJSON / SSE line observed by the stream sink.
-    // Cleared at the start of each step; consumed by abstain paths
-    // (EmptyCompletion / MaxStepsExceeded) so the user-visible Error
-    // chunk carries verbatim upstream evidence rather than blank space.
-    let mut last_raw_line: String = String::new();
-
     loop {
         if step >= MAX_STEPS {
             // Anchor `2026-05-27-no-code-synthesized-language-anchor.md`
@@ -395,70 +381,67 @@ pub async fn run_react(
             thinking_chunk_count: 0,
             raw_line_count: 0,
         };
-        let chat_result = match provider
-            .chat_with_chunks(messages, &tools, &mut sink)
-            .await
-        {
-            Ok(r) => {
-                // Drop the sink's borrow on `all_chunks` before any
-                // post-stream pushes; cache the last raw NDJSON / SSE
-                // line in case a subsequent abstain (EmptyCompletion /
-                // LengthLimit) needs to quote it as upstream evidence.
-                let _last_raw = std::mem::take(&mut sink.last_raw_line);
-                drop(sink);
-                last_raw_line = _last_raw;
-                r
-            }
-            Err(e) => {
-                // Anchor §2.1 #4: transport / SSE errors travel to the
-                // user as raw upstream evidence (the `Err` payload is
-                // already verbatim — `reqwest::Error::to_string()` or
-                // `<status>\n<body>`). No "TransportError:" prefix —
-                // that would be code prose disguised as agent voice.
-                let _last_raw = std::mem::take(&mut sink.last_raw_line);
-                drop(sink);
-                last_raw_line = _last_raw;
-                let ts = TraceWriter::now_ms();
-                log::error!(
-                    "[recall_agent::reactor] step {} chat failed, abstaining: {}",
-                    step, e
-                );
-                let _ = trace.append(&TraceEvent::Error {
-                    ts_ms: ts,
-                    layer: "model",
-                    message: &e,
-                });
-                progress.emit(&RecallProgressEvent {
-                    kind: "error",
-                    step: Some(step),
-                    ts_ms: ts,
-                    data: serde_json::json!({
-                        "layer": "model",
-                        "message": clip(&e, 500),
-                    }),
-                });
-                // Classify the error by sniffing the leading bytes of
-                // the verbatim payload — the Ollama / OpenAI providers
-                // use `<status_code>\n<body>` for HTTP non-2xx, plain
-                // string for transport errors, plain seconds for
-                // heartbeat. This is mechanical inspection of the raw
-                // payload (anchor §2.2 #1), not synthesis: we don't add
-                // any text to `e`, only assign a kind tag.
-                let kind = classify_provider_error(&e);
-                let err_chunk = RawChunk::Error {
-                    kind,
-                    raw: clip_8kb(&e),
-                };
-                progress.emit_chunks(std::slice::from_ref(&err_chunk));
-                all_chunks.push(err_chunk);
-                return ReactorResult {
-                    chunks: all_chunks,
-                    no_evidence_warning: false,
-                    abstained: true,
-                    steps_used: step,
-                };
-            }
-        };
+        let (chat_result, last_raw_line) =
+            match provider.chat_with_chunks(messages, &tools, &mut sink).await {
+                Ok(r) => {
+                    // Drop the sink's borrow on `all_chunks` before any
+                    // post-stream pushes; cache the last raw NDJSON / SSE
+                    // line in case a subsequent abstain (EmptyCompletion /
+                    // LengthLimit) needs to quote it as upstream evidence.
+                    let _last_raw = std::mem::take(&mut sink.last_raw_line);
+                    drop(sink);
+                    (r, Some(_last_raw))
+                }
+                Err(e) => {
+                    // Anchor §2.1 #4: transport / SSE errors travel to the
+                    // user as raw upstream evidence (the `Err` payload is
+                    // already verbatim — `reqwest::Error::to_string()` or
+                    // `<status>\n<body>`). No "TransportError:" prefix —
+                    // that would be code prose disguised as agent voice.
+                    let _last_raw = std::mem::take(&mut sink.last_raw_line);
+                    drop(sink);
+                    let ts = TraceWriter::now_ms();
+                    log::error!(
+                        "[recall_agent::reactor] step {} chat failed, abstaining: {}",
+                        step,
+                        e
+                    );
+                    let _ = trace.append(&TraceEvent::Error {
+                        ts_ms: ts,
+                        layer: "model",
+                        message: &e,
+                    });
+                    progress.emit(&RecallProgressEvent {
+                        kind: "error",
+                        step: Some(step),
+                        ts_ms: ts,
+                        data: serde_json::json!({
+                            "layer": "model",
+                            "message": clip(&e, 500),
+                        }),
+                    });
+                    // Classify the error by sniffing the leading bytes of
+                    // the verbatim payload — the Ollama / OpenAI providers
+                    // use `<status_code>\n<body>` for HTTP non-2xx, plain
+                    // string for transport errors, plain seconds for
+                    // heartbeat. This is mechanical inspection of the raw
+                    // payload (anchor §2.2 #1), not synthesis: we don't add
+                    // any text to `e`, only assign a kind tag.
+                    let kind = classify_provider_error(&e);
+                    let err_chunk = RawChunk::Error {
+                        kind,
+                        raw: clip_8kb(&e),
+                    };
+                    progress.emit_chunks(std::slice::from_ref(&err_chunk));
+                    all_chunks.push(err_chunk);
+                    return ReactorResult {
+                        chunks: all_chunks,
+                        no_evidence_warning: false,
+                        abstained: true,
+                        steps_used: step,
+                    };
+                }
+            };
 
         let ts_step_end = TraceWriter::now_ms();
         let _ = trace.append(&TraceEvent::ModelStreamEnd {
@@ -489,20 +472,11 @@ pub async fn run_react(
         // and content paths fall through to the existing logic below.
         match &chat_result.status {
             ChatResponseStatus::EmptyCompletion => {
-                // Anchor §2.1: no synthesized banner, no extra Error
-                // chunk on top of the upstream evidence. The user
-                // already sees `RawChunk::ProviderRawLine` (verbatim
-                // NDJSON last line, with `done_reason`, `eval_count`,
-                // `prompt_eval_count`) and `RawChunk::ProviderEnded`
-                // (mechanical token counts). That IS the root-cause
-                // evidence — adding a coloured "EmptyCompletion"
-                // chunk on top would be code interpreting upstream
-                // bytes for the user, which the anchor forbids.
-                //
-                // We still log to cozmio.log + write a trace event
-                // (mechanical reason="empty_completion", ASCII enum
-                // tag — anchor §2.2 #1) so an auditor / Curator can
-                // tell the abstain happened.
+                // EmptyCompletion is not a successful terminal answer.
+                // Surface a mechanical error chunk so quiet-mode UI never
+                // leaves the assistant turn blank. The raw payload remains
+                // upstream evidence: the latest provider line when present,
+                // otherwise a stable ASCII enum.
                 let ts = TraceWriter::now_ms();
                 log::error!(
                     "[recall_agent::reactor] step {} empty_completion (finish_reason={}, completion_tokens={}, thinking={}ch)",
@@ -525,6 +499,17 @@ pub async fn run_react(
                         "reason": "empty_completion",
                     }),
                 });
+                let raw = last_raw_line
+                    .as_deref()
+                    .filter(|raw| !raw.trim().is_empty())
+                    .map(clip_8kb)
+                    .unwrap_or_else(|| "empty_completion".to_string());
+                let err_chunk = RawChunk::Error {
+                    kind: ErrorKind::EmptyCompletion,
+                    raw,
+                };
+                progress.emit_chunks(std::slice::from_ref(&err_chunk));
+                all_chunks.push(err_chunk);
                 return ReactorResult {
                     chunks: all_chunks,
                     no_evidence_warning: false,
@@ -550,8 +535,7 @@ pub async fn run_react(
                     message: "finish_reason=length: model output was truncated",
                 });
             }
-            ChatResponseStatus::ToolCallsRequested
-            | ChatResponseStatus::Complete => {
+            ChatResponseStatus::ToolCallsRequested | ChatResponseStatus::Complete => {
                 // Fall through to the existing tool_calls / final-answer split below.
             }
         }
@@ -676,9 +660,10 @@ pub async fn run_react(
                     tool_calls: Some(vec![tc.clone()]),
                     images: None,
                 });
+                let tool_content = serde_json::to_string(&result_val).unwrap_or_default();
                 messages.push(ChatMessage {
                     role: "tool".to_string(),
-                    content: serde_json::to_string(&result_val).unwrap_or_default(),
+                    content: clip_8kb(&tool_content),
                     thinking: None,
                     tool_calls: None,
                     images: None,
@@ -711,8 +696,19 @@ pub async fn run_react(
             step: Some(step),
             ts_ms: ts_final,
             data: serde_json::json!({
-                "text": raw_text,
+                "text": raw_text.clone(),
             }),
+        });
+        messages.push(ChatMessage {
+            role: "assistant".to_string(),
+            content: raw_text,
+            thinking: if chat_result.thinking.trim().is_empty() {
+                None
+            } else {
+                Some(chat_result.thinking.clone())
+            },
+            tool_calls: None,
+            images: None,
         });
 
         return ReactorResult {
@@ -750,6 +746,8 @@ pub fn extract_evidence_refs(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recall_agent::provider::ChatResponse;
+    use crate::recall_agent::trace::TraceWriter;
 
     #[test]
     fn extract_evidence_refs_finds_frame_and_segment() {
@@ -776,7 +774,7 @@ mod tests {
 
     #[test]
     fn max_steps_constant_is_eight() {
-        assert_eq!(MAX_STEPS, 8);
+        assert_eq!(MAX_STEPS, 32);
     }
 
     #[test]
@@ -813,14 +811,8 @@ mod tests {
             classify_provider_error("500\nUpstream blew up"),
             ErrorKind::HttpStatus
         );
-        assert_eq!(
-            classify_provider_error("404\n"),
-            ErrorKind::HttpStatus
-        );
-        assert_eq!(
-            classify_provider_error("60"),
-            ErrorKind::StreamHeartbeat
-        );
+        assert_eq!(classify_provider_error("404\n"), ErrorKind::HttpStatus);
+        assert_eq!(classify_provider_error("60"), ErrorKind::StreamHeartbeat);
         assert_eq!(
             classify_provider_error("error sending request: connection refused"),
             ErrorKind::HttpTransport
@@ -1160,6 +1152,161 @@ mod tests {
             "trace must contain Error event, got: {}",
             trace_text
         );
+    }
+
+    struct StaticProvider {
+        response: ChatResponse,
+        raw_line: Option<&'static str>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatProvider for StaticProvider {
+        async fn chat_with_chunks(
+            &self,
+            _messages: &[ChatMessage],
+            _tools: &[serde_json::Value],
+            sink: &mut dyn ChatChunkSink,
+        ) -> Result<ChatResponse, String> {
+            if let Some(raw) = self.raw_line {
+                sink.on_raw_line(raw);
+            }
+            if !self.response.content.is_empty() {
+                sink.on_chunk(ChatChunk {
+                    kind: ChatChunkKind::Content,
+                    text: &self.response.content,
+                });
+            }
+            sink.on_provider_ended(
+                &self.response.finish_reason,
+                self.response.prompt_tokens,
+                self.response.completion_tokens,
+            );
+            Ok(ChatResponse {
+                status: self.response.status.clone(),
+                content: self.response.content.clone(),
+                tool_calls: self.response.tool_calls.clone(),
+                finish_reason: self.response.finish_reason.clone(),
+                prompt_tokens: self.response.prompt_tokens,
+                completion_tokens: self.response.completion_tokens,
+                thinking: self.response.thinking.clone(),
+                raw_content: self.response.raw_content.clone(),
+            })
+        }
+
+        async fn health_check(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn provider_type(&self) -> &'static str {
+            "static"
+        }
+    }
+
+    fn complete_response(content: &str) -> ChatResponse {
+        ChatResponse {
+            status: ChatResponseStatus::Complete,
+            content: content.to_string(),
+            tool_calls: Vec::new(),
+            finish_reason: "stop".to_string(),
+            prompt_tokens: 1,
+            completion_tokens: 1,
+            thinking: String::new(),
+            raw_content: content.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_react_appends_final_assistant_message_to_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trace_path = tmp.path().join("final.jsonl");
+        let mut trace = TraceWriter::open(trace_path).unwrap();
+        let cache_dir = tmp.path().join("cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let mut tool_client = crate::recall_agent::tool_client::RecallToolClient::with_base_url(
+            "http://127.0.0.1:1".to_string(),
+            "fake".to_string(),
+            tmp.path().to_path_buf(),
+        );
+        let provider = StaticProvider {
+            response: complete_response("这是最终回答。"),
+            raw_line: None,
+        };
+        let mut messages = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "问题".to_string(),
+            thinking: None,
+            tool_calls: None,
+            images: None,
+        }];
+
+        let result = run_react(
+            &mut messages,
+            &mut tool_client,
+            &provider,
+            &mut trace,
+            &cache_dir,
+            &NoopSink,
+        )
+        .await;
+
+        assert!(!result.abstained);
+        let last = messages.last().expect("final assistant message");
+        assert_eq!(last.role, "assistant");
+        assert_eq!(last.content, "这是最终回答。");
+        assert!(last.tool_calls.is_none());
+    }
+
+    #[tokio::test]
+    async fn run_react_empty_completion_returns_error_chunk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trace_path = tmp.path().join("empty.jsonl");
+        let mut trace = TraceWriter::open(trace_path).unwrap();
+        let cache_dir = tmp.path().join("cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let mut tool_client = crate::recall_agent::tool_client::RecallToolClient::with_base_url(
+            "http://127.0.0.1:1".to_string(),
+            "fake".to_string(),
+            tmp.path().to_path_buf(),
+        );
+        let provider = StaticProvider {
+            response: ChatResponse {
+                status: ChatResponseStatus::EmptyCompletion,
+                content: String::new(),
+                tool_calls: Vec::new(),
+                finish_reason: "stop".to_string(),
+                prompt_tokens: 9,
+                completion_tokens: 0,
+                thinking: String::new(),
+                raw_content: String::new(),
+            },
+            raw_line: Some(r#"{"done":true,"done_reason":"stop","eval_count":0}"#),
+        };
+        let mut messages = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "问题".to_string(),
+            thinking: None,
+            tool_calls: None,
+            images: None,
+        }];
+
+        let result = run_react(
+            &mut messages,
+            &mut tool_client,
+            &provider,
+            &mut trace,
+            &cache_dir,
+            &NoopSink,
+        )
+        .await;
+
+        assert!(result.abstained);
+        assert!(result.chunks.iter().any(|chunk| matches!(
+            chunk,
+            RawChunk::Error {
+                kind: ErrorKind::EmptyCompletion,
+                raw
+            } if raw.contains("\"eval_count\":0")
+        )));
     }
 }
 
