@@ -1,5 +1,5 @@
 {
-  "current_task_id": "RECALL-CHAT-AGENT-LOOP-CLOSURE-2026-05-31",
+  "current_task_id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
   "completed_task": {
     "id": "MEMORY-COMPRESSION-FLYWHEEL-2026-05-28",
     "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
@@ -27,6 +27,58 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
+      "title": "Stage 1 Plan 06: Recall 主循环锚定 + 项目记忆",
+      "type": "agent_system",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; node --check cozmio/src-tauri/src/components/Chat.js",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "4 RPs static-complete. RP-1: stage1_report.rs (report writer with mechanical fields). RP-2: project_memory.rs (CRUD + path validation + 12 tests). RP-3: context_bundle.rs Project Memory consumption (<=8KB full, >8KB path+meta). RP-4: context_view.md artifact writer. Gate-0 PASS. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-06-main-loop-anchor-and-project-memory-plan.md"
+    },
+    {
+      "id": "STAGE1-CONTEXT-COMPRESSION-WORLD-AGENT-REDESIGN-2026-05-31",
+      "title": "Stage 1 重新设计 — 通用工具、上下文压缩、子 Agent 隔离",
+      "type": "agent_system + design_audit + implementation_plan",
+      "status": "plan02_pass_static_runtime_partial",
+      "verification_script": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_world_session.ps1; cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify.ps1",
+      "last_verification": {
+        "status": "plan02_pass_static_runtime_partial",
+        "timestamp": "2026-06-01",
+        "summary": "Plan 02 executed: Context Spine + Consumption Ladder + Budget Gate. 8 RPs. RP-0: context_spine.rs (15 tests). RP-1: context_bundle.rs Consumption Ladder (18 tests). RP-2: context_budget_gate.rs + session.rs wiring (5 tests). RP-3: cold source selection. RP-4: already done. RP-5: daily collect_daily_sources. RP-6: already done. RP-7: verification scripts. Runtime: context_spine.md created (502 bytes), verify.ps1 PASS. compact/session summaries pending (no budget overflow yet). cargo check lib+bin 0 errors."
+      },
+      "notes": "Docs: cozmio_stage1_targets.md; docs/superpowers/specs/2026-05-31-stage1-context-compression-and-world-agent-design.md; docs/superpowers/specs/2026-05-31-legacy-module-activation-design.md; docs/superpowers/plans/2026-05-31-stage1-00-targets-and-gates-plan.md through 2026-05-31-stage1-05-legacy-extraction-and-bench-plan.md; docs/superpowers/plans/2026-06-01-stage1-06-main-loop-anchor-and-project-memory-plan.md. Gate-0 script: verification/scan_stage1_no_field_protocols.ps1. Plan 02: context_spine.rs + context_bundle.rs Consumption Ladder + context_budget_gate.rs + session.rs budget gate. Next: execute Plan 03 (subagent/task runtime) or Plan 04 (markdown skill/profile)."
+    },
+    {
+      "id": "STAGE1-PLAN04-MARKDOWN-SKILL-AND-PROFILE-2026-06-01",
+      "title": "Stage 1 Plan 04: Runtime Markdown Skill 与单文件个人画像",
+      "type": "agent_system + storage + ui",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; node --check cozmio/src-tauri/src/components/Chat.js",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "4 RPs static-complete. RP-1: skill_profile_store.rs (7 Tauri commands + path validation + slug sanitization + 10 unit tests). RP-2: Model proposes skills in natural text; user confirms via Chat.js save button. RP-3: memory/profile.md single file, migrated from human_context.md on first run. RP-4: context_bundle L4 already wired, system.md updated with profile/skills paths + proposal guidance. Gate-0 PASS. cargo check lib+bin 0 errors. node --check PASS. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-31-stage1-04-markdown-skill-and-profile-plan.md. Runtime layout: memory/profile.md + memory/skills/<slug>.md. Commands: save_skill, list_skills, delete_skill, get_profile, read_profile, update_profile, delete_profile. No new tools added (uses existing read/grep/glob). Chat.js detects skill proposal patterns and shows save button. human_context.md migrated to memory/profile.md on first startup."
+    },
+    {
+      "id": "STAGE1-PLAN03-SUBAGENT-TASK-RUNTIME-2026-05-31",
+      "title": "Stage 1 Plan 03: Subagent / Task Runtime 与 Message Stream UI",
+      "type": "agent_system + tool_surface + ui_rendering",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "pwsh -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1; cargo check --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio --lib; cargo check --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio --bin cozmio; node --check cozmio/src-tauri/src/components/Chat.js",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-05-31",
+        "summary": "4 RPs static-complete. RP-1: agent tool schema (subagent/prompt.rs SPEC in recall_tool_specs, 4 tools total). RP-2: subagent transcript store (agents/subagents/<parent>/agent-<id>.jsonl, 7 tests). RP-3: task output file (agents/tasks/<id>.output.md with frontmatter, 7 tests). RP-4: Chat.js renders subagent_started/subagent_completed/task_output_path/compact_boundary + CSS styles. Gate-0 PASS. cargo check lib+bin 0 errors. node --check PASS. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-05-31-stage1-03-subagent-task-runtime-plan.md. Subagent module: subagent/{mod.rs,prompt.rs,transcript.rs,output.rs,types.rs}. Agent tool is handled locally by reactor (not via HTTP). RawChunk enum extended with SubagentStarted/SubagentCompleted/TaskOutputPath/CompactBoundary. Follow-up: wire actual subagent ReAct loop execution."
+    },
     {
       "id": "RECALL-CHAT-AGENT-LOOP-CLOSURE-2026-05-31",
       "title": "Recall 聊天页 Agent 主循环闭环 — final assistant history + EmptyCompletion 可见 + session 保持",

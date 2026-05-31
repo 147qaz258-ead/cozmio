@@ -9,9 +9,14 @@ mod chat_commands;
 mod claude_code_observer;
 mod commands;
 mod config;
+mod context_budget;
+mod context_budget_gate;
+mod context_compactor;
+mod daily_context_summary;
 mod eval_commands;
 mod evaluation;
 mod experience_recorder;
+mod external_task_trace;
 mod fact_stream;
 mod logging;
 #[cfg(feature = "legacy_popup_loop")]
@@ -24,13 +29,20 @@ mod model_call_coordinator;
 mod model_client;
 mod model_route_registry;
 mod notification_manager;
+mod permission_budget;
 mod protocol_handler;
 mod recall_agent;
 mod relay_bridge;
 mod resource_probe;
 mod run_guide;
+mod runtime;
 mod runtime_state;
 mod screen_memory;
+mod skill_profile_store;
+mod stage1_report;
+mod subagent;
+mod project_memory;
+mod trace_journal;
 mod trace_ledger;
 mod tray;
 mod types;
@@ -507,6 +519,13 @@ mod cozmio {
                 crate::recall_agent::commands::recall_start_session,
                 crate::recall_agent::commands::recall_send_message,
                 crate::recall_agent::commands::recall_close_session,
+                crate::skill_profile_store::save_skill,
+                crate::skill_profile_store::list_skills,
+                crate::skill_profile_store::delete_skill,
+                crate::skill_profile_store::get_profile,
+                crate::skill_profile_store::read_profile,
+                crate::skill_profile_store::update_profile,
+                crate::skill_profile_store::delete_profile,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");
@@ -717,6 +736,17 @@ mod cozmio {
                     if let Err(e) = recall_paths.ensure_dirs() {
                         log::warn!("[memory_curator] recall ensure_dirs failed: {}", e);
                         // Continue — recall may not have written any trace yet.
+                    }
+
+                    // Ensure memory/skills/ directory exists and migrate
+                    // human_context.md -> memory/profile.md on first run.
+                    if let Err(e) = crate::skill_profile_store::ensure_skills_dir(&curator_data_dir) {
+                        log::warn!("[skill_profile_store] ensure_skills_dir failed: {}", e);
+                    }
+                    match crate::skill_profile_store::migrate_human_context_to_profile(&curator_data_dir) {
+                        Ok(true) => log::info!("[skill_profile_store] migrated human_context.md -> memory/profile.md"),
+                        Ok(false) => {}
+                        Err(e) => log::warn!("[skill_profile_store] profile migration failed: {}", e),
                     }
 
                     let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());

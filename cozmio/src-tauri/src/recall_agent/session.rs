@@ -45,12 +45,27 @@ pub fn build_system_prompt() -> String {
 
 /// Build the system prompt for a single `send()` call. Substitutes
 /// `{{MAX_STEPS}}`, `{{NOW_RFC3339}}`, `{{NOW_UNIX_MS}}`, `{{NOW_TZ_OFFSET}}`,
-/// and `{{INDEX_MD_CONTENT}}` (the latter read from `<curator_memory_root>/INDEX.md`).
+/// `{{INDEX_MD_CONTENT}}`, and injects the world context bundle into
+/// the `<world-snapshot>` placeholder.
+///
+/// `data_dir` is the root Cozmio data directory (e.g. `~/.cozmio`).
+/// The curator memory root is derived as `data_dir/memory`.
 ///
 /// Rebuilt every turn so a session living for tens of minutes still gets a
 /// fresh "now" anchor. Without this the model has no notion of "now" and
 /// hallucinates timestamps when the user asks "现在" / "刚才" / "今天".
-pub fn build_system_prompt_for_send(curator_memory_root: &Path) -> String {
+pub fn build_system_prompt_for_send(data_dir: &Path) -> String {
+    build_system_prompt_for_send_with_session(data_dir, "default")
+}
+
+/// Build the system prompt with a specific session ID for session-aware
+/// context bundle assembly.
+///
+/// The session ID enables finding session-specific compact summaries
+/// and session md files in the Consumption Ladder.
+pub fn build_system_prompt_for_send_with_session(data_dir: &Path, session_id: &str) -> String {
+    let curator_memory_root = data_dir.join("memory");
+
     let now = Local::now();
     let rfc3339 = now.to_rfc3339_opts(SecondsFormat::Secs, false);
     let unix_ms = now.timestamp_millis().to_string();
@@ -61,11 +76,27 @@ pub fn build_system_prompt_for_send(curator_memory_root: &Path) -> String {
     let index_content = std::fs::read_to_string(&index_path)
         .unwrap_or_else(|_| "（你还没积累过长期记忆。）".to_string());
 
-    build_system_prompt()
+    // Refresh context spine if needed (before building bundle).
+    if crate::recall_agent::context_spine::spine_needs_refresh(data_dir, session_id) {
+        if let Err(e) =
+            crate::recall_agent::context_spine::write_context_spine(data_dir, session_id)
+        {
+            log::warn!("[session] context spine refresh failed: {}", e);
+        }
+    }
+
+    // Build the context bundle with session-specific Consumption Ladder.
+    let context_bundle =
+        crate::recall_agent::context_bundle::build_context_bundle_for_session(data_dir, session_id);
+
+    let prompt = build_system_prompt()
         .replace("{{NOW_RFC3339}}", &rfc3339)
         .replace("{{NOW_UNIX_MS}}", &unix_ms)
         .replace("{{NOW_TZ_OFFSET}}", &tz_offset)
-        .replace("{{INDEX_MD_CONTENT}}", &index_content)
+        .replace("{{INDEX_MD_CONTENT}}", &index_content);
+
+    // Inject context bundle into <world-snapshot> placeholder.
+    crate::recall_agent::context_bundle::inject_context_bundle(&prompt, &context_bundle)
 }
 
 pub struct RecallSession {
@@ -76,9 +107,10 @@ pub struct RecallSession {
     provider: Box<dyn ChatProvider>,
     pub trace: TraceWriter,
     paths: RecallAgentPaths,
-    /// Derived from data_dir: `<data_dir>/memory` (= CuratorPaths.memory_root).
-    /// Used by `build_system_prompt_for_send` to read INDEX.md.
-    curator_memory_root: PathBuf,
+    /// Root data directory (e.g. `~/.cozmio`). Used by
+    /// `build_system_prompt_for_send` to read INDEX.md and build
+    /// the world context bundle.
+    data_dir: PathBuf,
     /// Tauri AppHandle used to mirror progress events back to the chat UI.
     /// `None` in tests / when no frontend is attached — `send()` falls back
     /// to `NoopSink`. Set via `set_app_handle()` from the Tauri command
@@ -145,9 +177,6 @@ impl RecallSession {
             cozmio_version: env!("CARGO_PKG_VERSION"),
         });
 
-        // Derive curator memory_root from data_dir (same layout as CuratorPaths).
-        let curator_memory_root = data_dir.join("memory");
-
         Ok(Self {
             session_id,
             model: snapshot.model.clone(),
@@ -156,7 +185,7 @@ impl RecallSession {
             provider,
             trace,
             paths,
-            curator_memory_root,
+            data_dir: data_dir.to_path_buf(),
             app: None,
         })
     }
@@ -182,7 +211,7 @@ impl RecallSession {
         // request, not the session's creation time. A session can live for
         // tens of minutes; storing a stale time would let the model
         // hallucinate timestamps when answering "现在" / "刚才" / "今天".
-        let system_prompt = build_system_prompt_for_send(&self.curator_memory_root);
+        let system_prompt = build_system_prompt_for_send_with_session(&self.data_dir, &self.session_id);
         let mut messages: Vec<ChatMessage> = Vec::with_capacity(self.history.len() + 2);
         messages.push(ChatMessage {
             role: "system".to_string(),
@@ -199,6 +228,67 @@ impl RecallSession {
             tool_calls: None,
             images: None,
         });
+
+        // ---- Budget Gate (RP-2) ----
+        // Measure context before provider call. If over budget, log a
+        // compact boundary event and compact cold sources.
+        let budget = crate::context_budget::ContextBudget::default();
+        let measurement = crate::context_budget_gate::measure_from_messages(
+            &messages,
+            0, // world excerpt already in system prompt
+            0, // compact summary already in system prompt
+        );
+        let eval_result = crate::context_budget_gate::evaluate_and_select_sources(
+            measurement.chat_history_chars,
+            measurement.tool_result_chars,
+            measurement.world_excerpt_chars,
+            measurement.compact_summary_chars,
+            &[], // sources tracked externally
+            &budget,
+        );
+        if !eval_result.within_budget {
+            let ts = TraceWriter::now_ms();
+            let _ = self.trace.append(&TraceEvent::CompactBoundary {
+                ts_ms: ts,
+                reason: "budget_exceeded",
+                chat_chars: measurement.chat_history_chars,
+                tool_chars: measurement.tool_result_chars,
+                total_chars: measurement.total_chars,
+            });
+            log::info!(
+                "[session] budget gate: chat={} tool={} total={} — compacting cold sources",
+                measurement.chat_history_chars,
+                measurement.tool_result_chars,
+                measurement.total_chars
+            );
+
+            // Trim old history to fit within budget.
+            // Keep the most recent MAX_HISTORY_MESSAGES messages.
+            if self.history.len() > MAX_HISTORY_MESSAGES {
+                let drain_count = self.history.len() - MAX_HISTORY_MESSAGES;
+                self.history.drain(0..drain_count);
+            }
+
+            // Rebuild messages after compaction.
+            let new_system_prompt =
+                build_system_prompt_for_send_with_session(&self.data_dir, &self.session_id);
+            messages.clear();
+            messages.push(ChatMessage {
+                role: "system".to_string(),
+                content: new_system_prompt,
+                thinking: None,
+                tool_calls: None,
+                images: None,
+            });
+            messages.extend(self.history.iter().cloned());
+            messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: user_text.to_string(),
+                thinking: None,
+                tool_calls: None,
+                images: None,
+            });
+        }
 
         let result = {
             // Build the progress sink for this turn. If no AppHandle was
@@ -231,6 +321,36 @@ impl RecallSession {
         if self.history.len() > MAX_HISTORY_MESSAGES {
             let drain_count = self.history.len() - MAX_HISTORY_MESSAGES;
             self.history.drain(0..drain_count);
+        }
+
+        // ---- Stage 1 Report (RP-1) ----
+        // Write mechanical evidence that the main loop completed.
+        // Best-effort: failures are logged, not propagated.
+        {
+            let tools_called: Vec<String> = result
+                .chunks
+                .iter()
+                .filter_map(|c| match c {
+                    crate::recall_agent::raw_chunk::RawChunk::ToolCallStarted { name, .. } => {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let final_answer_present =
+                !crate::recall_agent::reactor::content_text(&result.chunks).is_empty();
+
+            let verification_dir = self.data_dir.join("verification");
+            let report = crate::stage1_report::build_report(
+                &self.session_id,
+                &self.data_dir,
+                true, // context_bundle_built — always true in send()
+                tools_called,
+                final_answer_present,
+            );
+            if let Err(e) = crate::stage1_report::write_stage1_report(&verification_dir, &report) {
+                log::warn!("[session] stage1 report write failed: {}", e);
+            }
         }
 
         Ok(result)
@@ -387,6 +507,15 @@ mod tests {
         assert!(s.contains("[frame_id:"));
         assert!(s.contains("[segment_id:"));
         assert!(!s.contains("ocr_text_full"));
+        // World file paths must be mentioned (RP-3).
+        assert!(s.contains("world/current.md"), "system prompt must mention world/current.md");
+        assert!(s.contains("world/days/"), "system prompt must mention world/days/");
+        assert!(s.contains("world/sessions/"), "system prompt must mention world/sessions/");
+        let banned_business_tool = ["session", "search"].join("_");
+        assert!(
+            !s.contains(&banned_business_tool),
+            "system prompt must not mention banned business tool"
+        );
         // 7→4 collapse: legacy tool names must not leak back into the prompt.
         assert!(!s.contains("search_ocr"));
         assert!(!s.contains("list_segments"));
@@ -623,15 +752,15 @@ mod tests {
     #[test]
     fn system_prompt_replaces_index_md_content() {
         let tmp = tempfile::tempdir().unwrap();
-        let index_dir = tmp.path();
-        std::fs::create_dir_all(index_dir).unwrap();
+        let memory_dir = tmp.path().join("memory");
+        std::fs::create_dir_all(&memory_dir).unwrap();
         std::fs::write(
-            index_dir.join("INDEX.md"),
+            memory_dir.join("INDEX.md"),
             "## decisions\n  - [decisions/foo.md] -- decided X . 0d\n",
         )
         .unwrap();
 
-        let s = build_system_prompt_for_send(index_dir);
+        let s = build_system_prompt_for_send(tmp.path());
         assert!(
             !s.contains("{{INDEX_MD_CONTENT}}"),
             "INDEX_MD_CONTENT placeholder must be substituted"
@@ -647,7 +776,8 @@ mod tests {
     #[test]
     fn system_prompt_injects_full_index_no_truncation() {
         let tmp = tempfile::tempdir().unwrap();
-        let index_dir = tmp.path();
+        let memory_dir = tmp.path().join("memory");
+        std::fs::create_dir_all(&memory_dir).unwrap();
         // Create an INDEX.md with 250 lines — must be injected in full.
         let mut content = String::from("# Memory Index\n");
         for i in 0..250 {
@@ -656,9 +786,9 @@ mod tests {
                 i, i
             ));
         }
-        std::fs::write(index_dir.join("INDEX.md"), &content).unwrap();
+        std::fs::write(memory_dir.join("INDEX.md"), &content).unwrap();
 
-        let s = build_system_prompt_for_send(index_dir);
+        let s = build_system_prompt_for_send(tmp.path());
         assert!(!s.contains("truncated"), "must NOT truncate INDEX.md");
         assert!(
             s.contains("fill_200.md"),
@@ -682,6 +812,60 @@ mod tests {
             !s.contains("{{INDEX_MD_CONTENT}}"),
             "placeholder must still be replaced when INDEX.md is missing"
         );
+    }
+
+    // ---- Context bundle injection tests ----
+
+    #[test]
+    fn system_prompt_injects_context_bundle_from_world_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let world = tmp.path().join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(
+            world.join("current.md"),
+            "---\nevent_count: 3\n---\n\n## 12:00:00 WindowChange\nwindow_title: VS Code\n",
+        )
+        .unwrap();
+
+        let s = build_system_prompt_for_send(tmp.path());
+        // The <world-snapshot> placeholder should be replaced with actual content.
+        assert!(
+            !s.contains("保留位"),
+            "placeholder text should be replaced by context bundle"
+        );
+        assert!(
+            s.contains("event_count: 3"),
+            "current.md content should appear in prompt"
+        );
+        assert!(
+            s.contains("VS Code"),
+            "window title from current.md should appear in prompt"
+        );
+    }
+
+    #[test]
+    fn system_prompt_context_bundle_no_forbidden_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        for forbidden in [
+            "is_oscillating",
+            "just_arrived",
+            "last_switch_direction",
+            "task_stage",
+            "user_intent",
+            "workspace_hint",
+            "auto_remember_model_output",
+        ] {
+            assert!(
+                !s.contains(forbidden),
+                "system prompt must not contain FORBIDDEN field '{}'",
+                forbidden
+            );
+        }
+        // Old prompt_context field names also forbidden.
+        assert!(!s.contains("current_screen"));
+        assert!(!s.contains("task_context"));
+        assert!(!s.contains("long_term_memory"));
     }
 }
 

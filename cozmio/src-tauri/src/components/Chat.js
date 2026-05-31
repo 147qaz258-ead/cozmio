@@ -417,6 +417,72 @@ function renderChunk(stream, chunk, turn) {
         stream.appendChild(node);
         return;
     }
+    if (k === 'subagent_started') {
+        const agentId = String(chunk.agent_id || '').slice(0, 12);
+        const directive = String(chunk.directive || '');
+        const node = document.createElement('div');
+        node.className = 'rc-subagent-started';
+        node.innerHTML =
+            `<span class="rc-glyph">▶</span> ` +
+            `<span class="rc-subagent-label">Agent</span> ` +
+            `<span class="rc-subagent-id">${escapeHtml(agentId)}</span>` +
+            `<span class="rc-subagent-directive"> ${escapeHtml(directive.slice(0, 80))}</span>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'subagent_completed') {
+        const agentId = String(chunk.agent_id || '').slice(0, 12);
+        const success = chunk.success === true;
+        const steps = chunk.steps_used || '?';
+        const glyph = success ? '✓' : '✗';
+        const cssClass = success ? 'rc-subagent-success' : 'rc-subagent-failure';
+        const node = document.createElement('div');
+        node.className = `rc-subagent-completed ${cssClass}`;
+        node.innerHTML =
+            `<span class="rc-glyph">${glyph}</span> ` +
+            `<span class="rc-subagent-label">Agent</span> ` +
+            `<span class="rc-subagent-id">${escapeHtml(agentId)}</span>` +
+            `<span class="rc-subagent-steps"> ${steps} steps</span>`;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'task_output_path') {
+        const outputPath = String(chunk.output_path || '');
+        const taskId = String(chunk.task_id || '');
+        const node = document.createElement('div');
+        node.className = 'rc-task-output';
+        node.innerHTML =
+            `<span class="rc-glyph">📄</span> ` +
+            `<span class="rc-task-output-link">${escapeHtml(outputPath)}</span>`;
+        node.style.cursor = 'pointer';
+        node.title = outputPath;
+        stream.appendChild(node);
+        return;
+    }
+    if (k === 'compact_boundary') {
+        const compactId = String(chunk.compact_id || '');
+        const excerpt = String(chunk.summary_excerpt || '').slice(0, 200);
+        const node = document.createElement('div');
+        node.className = 'rc-compact-boundary';
+        node.innerHTML =
+            `<span class="rc-compact-glyph">───</span> ` +
+            `<span class="rc-compact-label">compact</span>` +
+            `<span class="rc-compact-id"> ${escapeHtml(compactId)}</span>`;
+        if (excerpt) {
+            const details = document.createElement('details');
+            details.className = 'rc-compact-details';
+            const summary = document.createElement('summary');
+            summary.textContent = '摘要';
+            const body = document.createElement('pre');
+            body.className = 'rc-raw rc-dim';
+            body.textContent = excerpt;
+            details.appendChild(summary);
+            details.appendChild(body);
+            node.appendChild(details);
+        }
+        stream.appendChild(node);
+        return;
+    }
     // Unknown kind — drop silently.
 }
 
@@ -502,14 +568,98 @@ function finalizeAssistantTurn(turn, outcome) {
     turn.classList.remove('chat-msg-loading');
     turn.classList.add(outcome === 'success' ? 'chat-progress-complete' : 'chat-progress-failed');
 
-    // Convert content textContent to markdown HTML on finalization
+    // Collect full text before HTML conversion for skill proposal detection
+    let fullText = '';
     const contentBodies = turn.querySelectorAll('.rc-content-body');
+    for (const body of contentBodies) {
+        fullText += body.textContent || '';
+    }
+
+    // Convert content textContent to markdown HTML on finalization
     for (const body of contentBodies) {
         const raw = body.textContent;
         if (raw) {
             body.innerHTML = renderMarkdown(raw);
         }
     }
+
+    // Detect skill proposal in the model's answer and attach a save button
+    if (outcome === 'success' && fullText) {
+        const proposal = detectSkillProposal(fullText);
+        if (proposal) {
+            attachSkillSaveButton(turn, proposal);
+        }
+    }
+}
+
+/**
+ * Detect if the model's text contains a skill proposal.
+ * Returns the proposed skill context or null.
+ *
+ * The model is instructed (in system.md) to naturally propose skills when
+ * it detects repeated patterns. We look for the key phrase patterns.
+ */
+function detectSkillProposal(text) {
+    // Match proposals like "保存成一个 Markdown 技能" or "保存为技能"
+    const patterns = [
+        /保存成.*技能/,
+        /保存为.*技能/,
+        /save.*skill/i,
+        /要不要.*保存/,
+    ];
+    for (const p of patterns) {
+        if (p.test(text)) {
+            return { detected: true };
+        }
+    }
+    return null;
+}
+
+/**
+ * Attach a "save as skill" button below the assistant turn content.
+ * When clicked, prompts for a slug and invokes save_skill.
+ */
+function attachSkillSaveButton(turn, _proposal) {
+    const stream = turn.querySelector('.chat-progress-stream');
+    if (!stream) return;
+
+    const btnWrap = document.createElement('div');
+    btnWrap.className = 'rc-skill-proposal';
+    btnWrap.style.cssText = 'margin-top: 8px; padding: 6px 0;';
+
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary btn-small';
+    btn.textContent = '保存为技能';
+    btn.addEventListener('click', async () => {
+        const slug = window.prompt('技能名称（英文 slug，如 coding-workflow）：');
+        if (!slug || !slug.trim()) return;
+
+        // Extract the content from the turn (the model's answer text)
+        const bodies = turn.querySelectorAll('.rc-content-body');
+        let content = '';
+        for (const body of bodies) {
+            content += (body.textContent || '') + '\n';
+        }
+        content = content.trim();
+        if (!content) {
+            alert('没有可保存的内容。');
+            return;
+        }
+
+        try {
+            const result = await invoke('save_skill', { slug: slug.trim(), content });
+            btn.textContent = '已保存';
+            btn.disabled = true;
+            btn.classList.remove('btn-primary');
+            btn.classList.add('btn-small');
+            console.log('[chat] skill saved:', result);
+        } catch (err) {
+            alert('保存失败: ' + (err && err.message ? err.message : err));
+        }
+    });
+
+    btnWrap.appendChild(btn);
+    stream.appendChild(btnWrap);
 }
 
 function renderMarkdown(text) {

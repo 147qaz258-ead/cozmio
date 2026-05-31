@@ -70,6 +70,13 @@ pub enum TraceEvent<'a> {
         layer: &'a str,
         message: &'a str,
     },
+    CompactBoundary {
+        ts_ms: i64,
+        reason: &'a str,
+        chat_chars: usize,
+        tool_chars: usize,
+        total_chars: usize,
+    },
 }
 
 pub struct TraceWriter {
@@ -173,6 +180,13 @@ pub enum TraceEventOwned {
         ts_ms: i64,
         layer: String,
         message: String,
+    },
+    CompactBoundary {
+        ts_ms: i64,
+        reason: String,
+        chat_chars: usize,
+        tool_chars: usize,
+        total_chars: usize,
     },
 }
 

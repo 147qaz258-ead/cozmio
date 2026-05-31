@@ -1,0 +1,32 @@
+﻿{
+    "profile_exists":  true,
+    "skill_files":  [
+
+                    ],
+    "final_answer_present":  false,
+    "generated_at":  "2026-06-01T02:27:47.5412933+08:00",
+    "world_current_path":  "C:\\Users\\29913\\AppData\\Local\\cozmio\\world\\current.md",
+    "context_spine_mtime":  "2026-05-31T18:17:06.2530213Z",
+    "context_spine_path":  "C:\\Users\\29913\\AppData\\Local\\cozmio\\memory\\context_spine.md",
+    "compact_summary_files":  [
+
+                              ],
+    "daily_summary_files":  [
+
+                            ],
+    "context_spine_size_bytes":  502,
+    "context_spine_exists":  true,
+    "world_session_files":  [
+                                {
+                                    "path":  "C:\\Users\\29913\\AppData\\Local\\cozmio\\world\\sessions\\01KSZKWTTKZDC2Q91KYNXP74QC.md",
+                                    "mtime":  "2026-05-31T18:27:24.9958296Z",
+                                    "size_bytes":  62902
+                                }
+                            ],
+    "tool_calls":  [
+
+                   ],
+    "world_current_mtime":  "2026-05-31T18:27:19.9275738Z",
+    "data_dir":  "C:\\Users\\29913\\AppData\\Local\\cozmio",
+    "world_current_exists":  true
+}

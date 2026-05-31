@@ -1,4 +1,6 @@
 pub mod commands;
+pub mod context_bundle;
+pub mod context_spine;
 pub mod paths;
 pub mod provider;
 pub mod raw_chunk;

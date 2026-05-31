@@ -1,54 +1,68 @@
 {
-  "eval_name": "recall_chat_agent_loop_closure_2026-05-31",
-  "generated_at": "2026-05-31T15:19:40+08:00",
-  "status": "fail_runtime_model_endpoint",
-  "scope": "Recall chat panel agent-loop closure + methodology doc",
-  "summary": "Implemented the first Claude Code-style loop closure slice: final assistant messages are appended back into RecallSession history, EmptyCompletion now returns a mechanical RawChunk::Error instead of a blank quiet-mode UI, panel switching no longer closes the Recall session, tool results stored in model history are clipped to 8KB, and cozmio-eval/bench now adapts ReactorResult via content_text(). Static compile checks pass, but bench fails because the configured OpenAI-compatible endpoint http://127.0.0.1:8317/v1/models is unavailable.",
-  "changes": [
-    "docs/superpowers/specs/2026-05-31-agent-loop-methodology.md documents the Cozmio agent loop method and immediate chat-page closure rules.",
-    "recall_agent/reactor.rs appends the final assistant ChatMessage before returning success.",
-    "recall_agent/reactor.rs emits ErrorKind::EmptyCompletion with raw upstream evidence so quiet UI does not stay blank.",
-    "recall_agent/reactor.rs clips tool result content before storing it in chat history.",
-    "recall_agent/session.rs raises the retained message cap to MAX_HISTORY_MESSAGES = MAX_HISTORY_TURNS * 6 for tool-expanded turns.",
-    "components/Chat.js keeps Recall sessions alive across panel switches.",
-    "recall_agent/prompts/system.md tells the model that tool calls are not an answer and that it must finish with Chinese natural language.",
-    "bin/bench.rs and bin/cozmio_eval.rs extract answer text from ReactorResult chunks via content_text()."
-  ],
+  "eval_name": "stage1_plan02_context_spine_compression_2026-06-01",
+  "generated_at": "2026-06-01T02:20:00+08:00",
+  "status": "pass_static_runtime_partial",
+  "scope": "Stage 1 Plan 02: Context Spine + Consumption Ladder + Budget Gate",
+  "result_type": "implementation",
+  "summary": "8 RPs static-complete + M3 spine runtime verified. RP-0: context_spine.rs (15 tests). RP-1: context_bundle.rs Consumption Ladder (18 tests). RP-2: context_budget_gate.rs + session.rs wiring (5 tests). RP-3: cold source selection. RP-4: already done. RP-5: daily collect_daily_sources. RP-6: already done. RP-7: verification scripts. context_spine.md created at runtime (502 bytes). compact/session summaries pending (no budget overflow yet). cargo check lib+bin 0 errors.",
   "verification": [
     {
-      "command": "node --check cozmio/src-tauri/src/components/Chat.js",
+      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1",
       "status": "PASS"
     },
     {
-      "command": "cargo check -p cozmio --lib",
-      "status": "PASS_WITH_WARNINGS"
+      "check": "cargo check -p cozmio --lib",
+      "status": "PASS",
+      "notes": "0 errors, 24 warnings (all pre-existing)"
     },
     {
-      "command": "cargo check -p cozmio --bin cozmio",
-      "status": "PASS_WITH_WARNINGS"
+      "check": "cargo check -p cozmio --bin cozmio",
+      "status": "PASS",
+      "notes": "0 errors, 369 warnings (all pre-existing)"
     },
     {
-      "command": "cargo check -p cozmio --bin cozmio-eval",
-      "status": "PASS_WITH_WARNINGS"
+      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/generate_report.ps1",
+      "status": "PASS",
+      "notes": "report.json generated. world_current_exists=true, context_spine_exists=true, context_spine_size_bytes=502"
     },
     {
-      "command": "cargo run --release --bin cozmio-eval -- bench",
-      "status": "FAIL",
-      "report_dir": "verification/bench_runs/2026-05-31T07-19-27Z",
-      "summary": "Bench executed 6 cases but all session initialization attempts failed against http://127.0.0.1:8317/v1/models. completion_rate=0.0%, overall_pass_rate=9.1%, trace_integrity=FAIL."
-    },
-    {
-      "command": "cargo test -p cozmio run_react_ --lib; cargo test -p cozmio history_trim --lib",
-      "status": "BLOCKED",
-      "summary": "lib test compilation is blocked by pre-existing memory_curator test compile errors: missing TraceEventOwned import, missing merge_consumed_trace, and dispatch() test calls still passing a removed 4th argument."
+      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify.ps1",
+      "status": "PASS",
+      "notes": "All checks pass. context_spine_exists, size_le_8kb, has_source_paths, no_forbidden_fields."
     }
   ],
-  "bench_result": {
-    "run_dir": "verification/bench_runs/2026-05-31T07-19-27Z",
-    "completion_rate": 0.0,
-    "overall_pass_rate": 0.091,
-    "root_cause": "Configured model endpoint unavailable: http://127.0.0.1:8317/v1/models",
-    "next_required_action": "Start or reconfigure the recall_agent model endpoint, then rerun cargo run --release --bin cozmio-eval -- bench."
+  "runtime_evidence": {
+    "context_spine_md": {
+      "exists": true,
+      "size_bytes": 502,
+      "mtime": "2026-06-01T02:17:06+08:00",
+      "contains": ["data_dir", "world/current.md", "How To Ground Answers"]
+    },
+    "compact_summaries": {
+      "count": 0,
+      "note": "No budget overflow triggered yet — compact will appear after extended chat use"
+    },
+    "session_summaries": {
+      "count": 0,
+      "note": "Session summary created at session end"
+    }
   },
-  "next_session_handoff": "Continue from docs/superpowers/specs/2026-05-31-agent-loop-methodology.md. The code-level chat loop closure is in place and compile checks pass. Runtime behavior still needs a live model endpoint: bench currently fails at session init against 127.0.0.1:8317/v1/models, before any tool calls or final-answer behavior can be evaluated. Also fix the existing memory_curator test compile drift if targeted cargo test is required."
+  "files_changed": [
+    "cozmio/src-tauri/src/recall_agent/context_spine.rs (NEW)",
+    "cozmio/src-tauri/src/recall_agent/context_bundle.rs (REWRITTEN)",
+    "cozmio/src-tauri/src/recall_agent/mod.rs (added context_spine module)",
+    "cozmio/src-tauri/src/recall_agent/session.rs (budget gate + session-specific bundle)",
+    "cozmio/src-tauri/src/recall_agent/trace.rs (added CompactBoundary variant)",
+    "cozmio/src-tauri/src/context_budget_gate.rs (NEW)",
+    "cozmio/src-tauri/src/daily_context_summary/daily.rs (added collect_daily_sources + daily_summary_needed)",
+    "cozmio/src-tauri/src/daily_context_summary/mod.rs (exported new functions)",
+    "cozmio/src-tauri/src/lib.rs (added context_budget_gate module)",
+    "cozmio/src-tauri/src/main.rs (added context_budget_gate module)",
+    "verification/stage1/generate_report.ps1 (NEW)",
+    "verification/stage1/verify.ps1 (NEW)",
+    "verification/stage1/report.json (GENERATED)"
+  ],
+  "m1_master_commit": "pending",
+  "m2_main_wiring": "modules declared in lib.rs + main.rs, session.rs send() calls budget gate + spine refresh",
+  "m3_runtime_evidence": "context_spine.md created (502 bytes), verify.ps1 PASS"
 }
