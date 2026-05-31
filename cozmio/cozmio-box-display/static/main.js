@@ -1,10 +1,19 @@
 import { buildExecutionPresence, agentVisualState, agentImageForVisualState } from './components/PresenceModel.js';
 import { updateStatusPanel, createKioskPanel } from './components/StatusPanel.js';
+import { createEyeScreen } from './components/EyeCanvas.js';
+import { deriveEyeEmotion } from './components/EmotionBridge.js';
+import { initSwipeManager } from './components/SwipeManager.js';
+import { KioskOrchestrator } from './components/KioskOrchestrator.js';
 
 let ws = null;
 let reconnectTimer = null;
 const RECONNECT_DELAY = 2000;
 const HEARTBEAT_DEGRADED_SECONDS = 90;
+
+// Eye screen, swipe manager, and orchestrator
+const eyeScreen = createEyeScreen(document.getElementById('eyeCanvas'));
+const swipe = initSwipeManager(document.getElementById('swipe-container'));
+const orchestrator = new KioskOrchestrator(swipe, eyeScreen.actor);
 
 function connect() {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -61,10 +70,23 @@ function setConnectionStatus(connected) {
 let panel = null;
 
 function applyState(displayState) {
+    // Update eye emotion
+    const emotion = deriveEyeEmotion(displayState);
+    eyeScreen.actor._emotionSource = 'ws';
+    eyeScreen.actor.setEmotion(emotion);
+
+    // If emotion is neutral, let idle wander take over again
+    if (emotion === 'neutral') {
+        setTimeout(() => { eyeScreen.actor._emotionSource = 'idle'; }, 3000);
+    }
+
+    // Notify orchestrator for auto-switch
+    orchestrator.onStateUpdate(emotion, displayState);
+
+    // Update status panel
     const body = document.getElementById('kiosk-body');
     if (!body) return;
 
-    // Create panel on first use
     if (!panel) {
         panel = createKioskPanel();
         body.innerHTML = '';

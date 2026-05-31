@@ -76,15 +76,14 @@ async fn flywheel_step_1_write_new_memory_from_trace() {
         ],
     );
 
-    // Simulate the model: Curator reads the trace, then writes a new decisions/ md.
+    // Simulate the model: Curator reads the world projection, then writes a new decisions/ md.
     let read_result = tools::dispatch(
-        "read_trace",
-        &json!({"session_id":"s_rk3588","from_event_idx":0,"limit":10}),
+        "read_world",
+        &json!({"date":"2026-05-28","from_event_idx":0,"limit":10}),
         &paths,
-        &recall_paths,
     )
     .await
-    .expect("read_trace should succeed");
+    .expect("read_world should succeed");
     assert_eq!(read_result["found"], true);
     assert!(
         read_result["events"]
@@ -102,7 +101,6 @@ async fn flywheel_step_1_write_new_memory_from_trace() {
             "operation": "create",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("write_memory should succeed");
@@ -162,7 +160,6 @@ async fn flywheel_step_2_update_existing_memory_with_new_evidence() {
         "grep_memory",
         &json!({"query":"Rust","type_filter":"preferences","limit":10}),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("grep_memory should succeed");
@@ -179,7 +176,6 @@ async fn flywheel_step_2_update_existing_memory_with_new_evidence() {
         "write_memory",
         &json!({"path": hit_path, "content": new_content, "operation": "update"}),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("write_memory update should succeed");
@@ -231,7 +227,6 @@ async fn flywheel_step_3_supersede_on_conflict() {
             "reason": "用户明确改主意,从 A 改 B",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("supersede should succeed");
@@ -282,7 +277,6 @@ async fn flywheel_step_4_upgrade_fact_to_procedure() {
             "operation": "create",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("write procedure should succeed");
@@ -338,7 +332,6 @@ async fn flywheel_step_5_self_correct_on_thumbs_down() {
             "reason": "用户明确否认,自纠错",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("self-correct supersede should succeed");
@@ -373,7 +366,6 @@ async fn flywheel_5_steps_in_sequence_compose_correctly() {
             "operation": "create",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("step1 create");
@@ -388,7 +380,6 @@ async fn flywheel_5_steps_in_sequence_compose_correctly() {
             "reason": "test compose",
         }),
         &paths,
-        &recall_paths,
     )
     .await
     .expect("step5 supersede");

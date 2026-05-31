@@ -16,6 +16,7 @@ pub mod storage;
 pub mod system_prompt;
 pub mod tools;
 pub mod trigger_monitor;
+pub mod world_reader;
 
 #[cfg(test)]
 mod integration_tests;

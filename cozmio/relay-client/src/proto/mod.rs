@@ -181,6 +181,24 @@ pub struct InferenceRequest {
 }
 
 #[derive(Clone, PartialEq, Eq, Message)]
+pub struct DisplayEventMsg {
+    #[prost(string, tag = "1")]
+    pub event_type: String,
+    #[prost(string, tag = "2")]
+    pub status: String,
+    #[prost(string, tag = "3")]
+    pub model_name: String,
+    #[prost(string, tag = "4")]
+    pub request_id: String,
+    #[prost(bool, tag = "5")]
+    pub success: bool,
+    #[prost(string, tag = "6")]
+    pub output_preview: String,
+    #[prost(uint64, tag = "7")]
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
 pub struct InferenceResponse {
     #[prost(bool, tag = "1")]
     pub success: bool,

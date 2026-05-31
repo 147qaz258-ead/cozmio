@@ -28,6 +28,25 @@ pub const WORKER_REGISTER: u8 = 100;
 pub const WORKER_HEARTBEAT: u8 = 101;
 pub const INFERENCE_REQUEST: u8 = 102;
 pub const INFERENCE_RESPONSE: u8 = 103;
+pub const DISPLAY_EVENT: u8 = 104;
+
+#[derive(Clone, PartialEq, Message)]
+pub struct DisplayEventMsg {
+    #[prost(string, tag = "1")]
+    pub event_type: String,
+    #[prost(string, tag = "2")]
+    pub status: String,
+    #[prost(string, tag = "3")]
+    pub model_name: String,
+    #[prost(string, tag = "4")]
+    pub request_id: String,
+    #[prost(bool, tag = "5")]
+    pub success: bool,
+    #[prost(string, tag = "6")]
+    pub output_preview: String,
+    #[prost(uint64, tag = "7")]
+    pub duration_ms: u64,
+}
 
 pub fn send_response(
     stream: &mut TcpStream,

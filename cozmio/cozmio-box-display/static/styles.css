@@ -1,11 +1,7 @@
 /* ========================================
-   COZMIO BOX — Kiosk Warm Paper Theme
-   Auto-adaptive layout via clamp() + vmin.
-   No per-panel hand-tuned breakpoints — every
-   dimension scales continuously with the
-   smaller viewport edge, clamped to a sane
-   min/max so it stays readable on 480x320
-   panels and never blows up on 1920x1080.
+   COZMIO BOX — Kiosk Dual-Screen Theme
+   Screen 1: Dark eye canvas
+   Screen 2: Warm paper status panel
    ======================================== */
 
 * {
@@ -17,22 +13,58 @@
 html, body {
     width: 100%;
     height: 100%;
+    overflow: hidden;
+    font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-body {
-    font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+/* ---- Swipe Container ---- */
+
+.swipe-container {
+    display: flex;
+    overflow-x: scroll;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
+    width: 100vw;
+    height: 100vh;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.swipe-container::-webkit-scrollbar {
+    display: none;
+}
+
+.swipe-screen {
+    scroll-snap-align: start;
+    min-width: 100vw;
+    min-height: 100vh;
+    flex-shrink: 0;
+}
+
+/* ---- Screen 1: Eye Canvas (Dark) ---- */
+
+.screen-eye {
+    background: #050505;
+    position: relative;
+    overflow: hidden;
+}
+
+.screen-eye canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* ---- Screen 2: Status Panel (Warm Paper) ---- */
+
+.screen-status {
     background: #faf8f3;
     color: #1f1f1f;
-    height: 100vh;
-    overflow: hidden;
-    font-size: clamp(11px, 2vmin, 14px);
-    line-height: 1.55;
-}
-
-#app {
-    height: 100%;
     display: flex;
     flex-direction: column;
+    font-size: clamp(11px, 2vmin, 14px);
+    line-height: 1.55;
 }
 
 .kiosk-header {
@@ -80,7 +112,76 @@ body {
     flex: 1;
     overflow-y: auto;
     padding: clamp(10px, 2vmin, 22px) clamp(12px, 2.4vmin, 24px) clamp(12px, 2.2vmin, 26px);
+    scrollbar-width: none;
 }
+
+.kiosk-body::-webkit-scrollbar {
+    display: none;
+}
+
+.empty-state {
+    text-align: center;
+    padding: 60px 0;
+    color: #8e8e93;
+}
+
+/* ---- Nav Dots ---- */
+
+.nav-dots {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 10px;
+    z-index: 10;
+}
+
+.nav-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(255, 255, 255, 0.4);
+    background: transparent;
+    cursor: pointer;
+    transition: all 0.3s;
+    padding: 0;
+    outline: none;
+}
+
+.nav-dot.active {
+    background: rgba(0, 255, 255, 0.6);
+    border-color: rgba(0, 255, 255, 0.8);
+}
+
+/* ---- Edge Click Zones ---- */
+
+.edge-zone {
+    position: fixed;
+    top: 0;
+    width: 40px;
+    height: 100vh;
+    z-index: 5;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s;
+}
+
+.edge-zone:hover {
+    opacity: 1;
+}
+
+.edge-left {
+    left: 0;
+    background: linear-gradient(to right, rgba(0, 255, 255, 0.15), transparent);
+}
+
+.edge-right {
+    right: 0;
+    background: linear-gradient(to left, rgba(0, 255, 255, 0.15), transparent);
+}
+
+/* ---- Status Panel Components ---- */
 
 .content-panel {
     min-height: 100%;
@@ -123,57 +224,13 @@ body {
     gap: clamp(10px, 2vmin, 18px);
 }
 
+/* Hero: single column, no character image */
 .home-hero {
-    display: grid;
-    grid-template-columns: clamp(96px, 22vmin, 320px) minmax(0, 1fr);
-    gap: clamp(14px, 2.6vmin, 24px);
-    align-items: center;
     padding: clamp(12px, 2.6vmin, 26px);
     border: 1px solid #eadfce;
     border-radius: clamp(10px, 2vmin, 16px);
     background: linear-gradient(135deg, #fffaf0 0%, #f9f4eb 100%);
     box-shadow: 0 8px 24px rgba(90, 80, 64, 0.08);
-}
-
-.home-hero-character {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.home-hero-character-stage {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 8 / 7;
-    max-width: 240px;
-}
-
-.home-hero-agent-img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    filter: drop-shadow(0 12px 18px rgba(54, 38, 24, 0.2));
-    animation: workstation-breathe 1.9s steps(2, end) infinite;
-}
-
-.home-hero[data-visual-state="executing"] .home-hero-agent-img,
-.home-hero[data-visual-state="analyzing"] .home-hero-agent-img {
-    animation: workstation-work 0.58s steps(2, end) infinite;
-}
-
-.home-hero[data-visual-state="confirm"] .home-hero-agent-img {
-    animation: workstation-alert 0.9s steps(2, end) infinite;
-}
-
-.home-hero[data-visual-state="error"] .home-hero-agent-img {
-    animation: workstation-glitch 0.42s steps(2, end) infinite;
-}
-
-.home-hero[data-visual-state="offline"] .home-hero-agent-img {
-    animation: workstation-sleep 2.8s steps(2, end) infinite;
-    opacity: 0.78;
 }
 
 .home-hero-copy {
@@ -408,6 +465,8 @@ body {
     overflow-x: auto;
 }
 
+/* ---- Tone Colors ---- */
+
 .tone-online,
 .tone-idle {
     --tone-accent: #7aaa5a;
@@ -438,43 +497,10 @@ body {
     color: color-mix(in srgb, var(--tone-accent, #6f624f) 70%, #4a3a25);
 }
 
-@keyframes workstation-breathe {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-2px); }
-}
+/* ---- Responsive ---- */
 
-@keyframes workstation-work {
-    0%, 100% { transform: translateY(0) scale(1); }
-    50% { transform: translateY(-3px) scale(1.015); }
-}
-
-@keyframes workstation-alert {
-    0%, 100% { transform: translateX(0); }
-    25% { transform: translateX(-2px); }
-    75% { transform: translateX(2px); }
-}
-
-@keyframes workstation-glitch {
-    0%, 100% { transform: translateX(0); }
-    20% { transform: translateX(-3px); }
-    40% { transform: translateX(3px); }
-    60% { transform: translateX(-2px); }
-    80% { transform: translateX(2px); }
-}
-
-@keyframes workstation-sleep {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(2px); }
-}
-
-/* Ultra-narrow safety net: when the panel is so small that even the clamped
-   two-column layout cannot fit (e.g. portrait phone-sized panels or 480x320
-   horizontal panels), collapse the hero and main grid to a single column.
-   This is a tripwire, not a primary breakpoint — clamp() above carries the
-   bulk of the responsive work for everything from 480 to 1920+. */
 @media (max-width: 480px) {
     .home-hero {
-        grid-template-columns: 1fr;
         text-align: center;
     }
 
@@ -482,11 +508,6 @@ body {
     .home-hero-presence,
     .home-footer-items {
         justify-content: center;
-    }
-
-    .home-hero-character-stage {
-        max-width: clamp(80px, 28vmin, 140px);
-        margin: 0 auto;
     }
 
     .home-main-grid {

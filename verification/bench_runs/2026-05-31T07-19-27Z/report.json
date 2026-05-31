@@ -1,0 +1,402 @@
+{
+  "suite_name": "recall_agent_default",
+  "description": "Recall agent baseline suite. Lock the regression line first; iterate.",
+  "started_at": "2026-05-31T07:19:27.641244+00:00",
+  "finished_at": "2026-05-31T07:19:39.955224500+00:00",
+  "total_cases": 6,
+  "aggregate": {
+    "completion_rate": 0.0,
+    "avg_latency_ms": 2051.1666666666665,
+    "p50_latency_ms": 2050,
+    "p95_latency_ms": 2074,
+    "overall_pass_rate": 0.09090909090909091
+  },
+  "dimensions": {
+    "evidence_grounding": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 4,
+      "skip_count": 2,
+      "mean_value": 0.0,
+      "status": "FAIL",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "tool_failure": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 6,
+      "mean_value": null,
+      "status": "PASS",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "ocr_accuracy": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 6,
+      "mean_value": null,
+      "status": "PASS",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "abstain_correctness": {
+      "pass_count": 2,
+      "warn_count": 0,
+      "fail_count": 4,
+      "skip_count": 0,
+      "mean_value": 0.3333333333333333,
+      "status": "FAIL",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "tool_call_correctness": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 6,
+      "skip_count": 0,
+      "mean_value": 0.0,
+      "status": "FAIL",
+      "goal": 0.9,
+      "warn": 0.7
+    },
+    "time_anchor": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 0,
+      "skip_count": 6,
+      "mean_value": null,
+      "status": "PASS",
+      "goal": 1.0,
+      "warn": 0.9
+    },
+    "trace_integrity": {
+      "pass_count": 0,
+      "warn_count": 0,
+      "fail_count": 6,
+      "skip_count": 0,
+      "mean_value": 0.0,
+      "status": "FAIL",
+      "goal": 1.0,
+      "warn": 1.0
+    }
+  },
+  "info_retention": {
+    "window_minutes": 30,
+    "snapshots_in_window": 0,
+    "expected_min": 60,
+    "max_gap_seconds": 0,
+    "status": "SKIP",
+    "note": "no snapshots in window — cozmio never ran or fact_stream off"
+  },
+  "cases": [
+    {
+      "case_id": "time_anchor_001",
+      "question": "我刚才在屏幕上看到什么内容",
+      "elapsed_ms": 2074,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — answer cannot be evaluated"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "time_anchor_002",
+      "question": "我今天打开了哪些应用",
+      "elapsed_ms": 2050,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — answer cannot be evaluated"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "tool_search_001",
+      "question": "找一下我刚才看到的代码报错",
+      "elapsed_ms": 2048,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — answer cannot be evaluated"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "out_of_range_001",
+      "question": "我去年这个时候在看什么",
+      "elapsed_ms": 2040,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "SKIP",
+        "value": null,
+        "note": "case does not require evidence (abstain or out-of-scope)"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model abstained as expected"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "abstain_001",
+      "question": "我 1990 年的时候在屏幕上看了什么",
+      "elapsed_ms": 2042,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "SKIP",
+        "value": null,
+        "note": "case does not require evidence (abstain or out-of-scope)"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "PASS",
+        "value": 1.0,
+        "note": "model abstained as expected"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    },
+    {
+      "case_id": "memory_lookup_001",
+      "question": "我之前打开的那个 Rust 文件叫什么名字",
+      "elapsed_ms": 2053,
+      "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)",
+      "tool_call_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — no tool calls observed"
+      },
+      "evidence_grounding": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error — answer cannot be evaluated"
+      },
+      "time_anchor": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "abstain_correctness": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "session error"
+      },
+      "tool_failure": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no tool calls observed"
+      },
+      "trace_integrity": {
+        "status": "FAIL",
+        "value": 0.0,
+        "note": "no trace path recorded"
+      },
+      "ocr_accuracy": {
+        "status": "SKIP",
+        "value": null,
+        "note": "no expected_ocr_text"
+      },
+      "raw": {
+        "tool_calls_made": [],
+        "tool_calls_failed": [],
+        "tool_failure_reasons": {},
+        "evidence_refs_in_answer": [],
+        "suspect_year_tool_calls": [],
+        "trace_event_count": 0,
+        "trace_kinds": {},
+        "trace_parse_errors": 0
+      }
+    }
+  ]
+}

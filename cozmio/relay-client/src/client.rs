@@ -22,6 +22,7 @@ const REQ_RESULT: u8 = 4;
 const REQ_INTERRUPT: u8 = 5;
 const REQ_SUBSCRIBE: u8 = 6;
 const REQ_INFERENCE: u8 = 7;
+const REQ_DISPLAY_EVENT: u8 = 8;
 
 pub struct RelayClient {
     address: String,
@@ -122,6 +123,35 @@ impl RelayClient {
             timeout_secs,
         };
         self.send_request::<crate::proto::InferenceResponse>(REQ_INFERENCE, req.encode_to_vec())
+    }
+
+    /// Send a display event to the relay, which forwards it to the box worker.
+    /// Fire-and-forget: the kiosk will reflect the event via WebSocket.
+    pub fn send_display_event(
+        &self,
+        event_type: &str,
+        status: &str,
+        model_name: &str,
+        request_id: &str,
+        success: bool,
+        output_preview: &str,
+        duration_ms: u64,
+    ) -> Result<()> {
+        let req = crate::proto::DisplayEventMsg {
+            event_type: event_type.to_string(),
+            status: status.to_string(),
+            model_name: model_name.to_string(),
+            request_id: request_id.to_string(),
+            success,
+            output_preview: output_preview.to_string(),
+            duration_ms,
+        };
+        // Fire-and-forget: send and ignore response
+        let _ = self.send_request::<crate::proto::DisplayEventMsg>(
+            REQ_DISPLAY_EVENT,
+            req.encode_to_vec(),
+        )?;
+        Ok(())
     }
 
     fn send_request<T: Message + Default>(&self, kind: u8, payload: Vec<u8>) -> Result<T> {

@@ -12,7 +12,9 @@ use ulid::Ulid;
 
 use crate::config::Config;
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::provider::{ChatMessage, ChatProvider, OllamaChatProvider, create_provider, create_provider_from_snapshot};
+use crate::recall_agent::provider::{
+    create_provider, create_provider_from_snapshot, ChatMessage, ChatProvider, OllamaChatProvider,
+};
 use crate::recall_agent::reactor::{
     run_react, NoopSink, ProgressSink, ReactorResult, RecallProgressEvent, MAX_STEPS,
 };
@@ -21,6 +23,15 @@ use crate::recall_agent::trace::{TraceEvent, TraceWriter};
 
 /// Maximum dialog turns retained in chat_history (each turn = ~2 messages).
 pub const MAX_HISTORY_TURNS: usize = 20;
+/// Hard cap on stored chat messages after tool expansion.
+///
+/// A single Recall turn can contain user + assistant tool call + tool result
+/// pairs before the final assistant answer. Claude Code keeps the full
+/// trajectory and applies compaction / tool-result budgeting before the next
+/// API call; Cozmio's first slice keeps the same trajectory shape and clips
+/// tool results in the reactor, then retains enough messages for real
+/// conversation continuity without unbounded prompt growth.
+pub const MAX_HISTORY_MESSAGES: usize = MAX_HISTORY_TURNS * 6;
 
 /// Inject MAX_STEPS into the SYSTEM_PROMPT template at runtime.
 /// The `{{NOW_RFC3339}}`, `{{NOW_UNIX_MS}}`, and `{{NOW_TZ_OFFSET}}`
@@ -114,7 +125,8 @@ impl RecallSession {
         // Resolve the recall_agent route from the registry.
         let router = crate::agent_model_router::AgentModelRouter::new(config)
             .map_err(|e| format!("model route validation failed: {}", e))?;
-        let snapshot = router.resolve("recall_agent")
+        let snapshot = router
+            .resolve("recall_agent")
             .ok_or("no route found for recall_agent")?
             .clone();
         router.log_route("recall_agent");
@@ -216,10 +228,8 @@ impl RecallSession {
         let new_history: Vec<ChatMessage> = messages.into_iter().skip(1).collect();
         self.history = new_history;
 
-        // Trim to MAX_HISTORY_TURNS (each turn ~= 2 messages, so 40 cap).
-        let max_msgs = MAX_HISTORY_TURNS * 2;
-        if self.history.len() > max_msgs {
-            let drain_count = self.history.len() - max_msgs;
+        if self.history.len() > MAX_HISTORY_MESSAGES {
+            let drain_count = self.history.len() - MAX_HISTORY_MESSAGES;
             self.history.drain(0..drain_count);
         }
 
@@ -291,7 +301,8 @@ pub async fn warmup_ollama(config: Config) {
         snapshot.route_name
     );
     let start = std::time::Instant::now();
-    let provider = OllamaChatProvider::new(&snapshot.endpoint, &snapshot.model, snapshot.timeout_secs);
+    let provider =
+        OllamaChatProvider::new(&snapshot.endpoint, &snapshot.model, snapshot.timeout_secs);
 
     // Health check first — fast path if ollama is down so we don't burn
     // time on a doomed chat request (which would otherwise sit through the
@@ -500,7 +511,7 @@ mod tests {
     /// Local helper: simulate a session with N pre-existing history messages.
     /// Verifies the trim logic in send() once we apply it without actually calling ollama.
     #[test]
-    fn history_trim_preserves_max_messages() {
+    fn history_trim_preserves_short_histories() {
         // We don't have a constructor that bypasses ollama, so test the trim
         // logic in isolation: simulate the same Vec<ChatMessage> drain that
         // RecallSession::send applies.
@@ -513,16 +524,38 @@ mod tests {
                 images: None,
             })
             .collect();
-        let max_msgs = MAX_HISTORY_TURNS * 2;
-        if history.len() > max_msgs {
-            let drain_count = history.len() - max_msgs;
+        if history.len() > MAX_HISTORY_MESSAGES {
+            let drain_count = history.len() - MAX_HISTORY_MESSAGES;
             history.drain(0..drain_count);
         }
-        assert_eq!(history.len(), max_msgs, "trimmed to exactly {}", max_msgs);
-        // Oldest message should now be msg 10 (50 - 40 = 10)
-        assert_eq!(history[0].content, "msg 10");
+        assert_eq!(history.len(), 50, "short history should be preserved");
+        assert_eq!(history[0].content, "msg 0");
         // Newest preserved
-        assert_eq!(history[max_msgs - 1].content, "msg 49");
+        assert_eq!(history[history.len() - 1].content, "msg 49");
+    }
+
+    #[test]
+    fn history_trim_caps_expanded_tool_histories() {
+        let total = MAX_HISTORY_MESSAGES + 15;
+        let mut history: Vec<ChatMessage> = (0..total)
+            .map(|i| ChatMessage {
+                role: "user".to_string(),
+                content: format!("msg {}", i),
+                thinking: None,
+                tool_calls: None,
+                images: None,
+            })
+            .collect();
+        if history.len() > MAX_HISTORY_MESSAGES {
+            let drain_count = history.len() - MAX_HISTORY_MESSAGES;
+            history.drain(0..drain_count);
+        }
+        assert_eq!(history.len(), MAX_HISTORY_MESSAGES);
+        assert_eq!(history[0].content, "msg 15");
+        assert_eq!(
+            history[history.len() - 1].content,
+            format!("msg {}", total - 1)
+        );
     }
 
     /// RP-X (2026-05-25 plan): warmup must be fail-fast when ollama is down
@@ -626,18 +659,12 @@ mod tests {
         std::fs::write(index_dir.join("INDEX.md"), &content).unwrap();
 
         let s = build_system_prompt_for_send(index_dir);
-        assert!(
-            !s.contains("truncated"),
-            "must NOT truncate INDEX.md"
-        );
+        assert!(!s.contains("truncated"), "must NOT truncate INDEX.md");
         assert!(
             s.contains("fill_200.md"),
             "entries beyond 200 lines must still appear"
         );
-        assert!(
-            s.contains("fill_000.md"),
-            "first entry must remain"
-        );
+        assert!(s.contains("fill_000.md"), "first entry must remain");
     }
 
     // 13

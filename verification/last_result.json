@@ -1,41 +1,54 @@
 {
-  "eval_name": "phase2_ocr_worker_diagnostics_2026-05-28",
-  "generated_at": "2026-05-28T16:15:00+08:00",
-  "status": "pass_static_runtime_pending",
-  "scope": "RP-1..RP-3 of plan 2026-05-28-phase2-ocr-worker-heartbeat-and-diagnostics-plan.md",
-  "summary": "3 RPs static-complete on master. RP-1: run_worker_loop 开头加 worker thread started log + 10 秒心跳 log(processed count + queue_len)+ 退出时 exiting log。RP-2: enqueue 开头加 debug log(每次调用 + rejected 原因)+ 入队成功后 debug log(frame_id + queue_len)。RP-3: supervisor.rs tick 方法在 enqueue 前加 trace log。cargo build -p cozmio --bin cozmio: 0 errors. M3 待用户实跑:重启 cozmio.exe + 跑 5 分钟,检查 cozmio.log 是否出现 4 类新 log。",
-  "rp_summary": {
-    "rp_1_worker_heartbeat": "PASS — run_worker_loop 开头加 log::info worker thread started + processed_count/last_heartbeat 变量 + loop 内每 10 秒 heartbeat log + pop_next_worker_frame 返回 None 时 exiting log。commit 16456da5",
-    "rp_2_enqueue_log": "PASS — enqueue 开头加 log::debug enqueue called + is_available() false 分支加 log::warn rejected + 入队成功后(push_back + notify_one 之后)加 log::debug enqueued(需 clone frame_id 因为 frame 已 move)。commit 16456da5",
-    "rp_3_supervisor_tick_log": "PASS — supervisor.rs tick 方法在 self.ocr_runner.enqueue 前加 log::trace about to enqueue。commit ca655e7e"
-  },
-  "static_scans": [
-    {"path": "cargo build -p cozmio --bin cozmio", "status": "PASS"}
+  "eval_name": "recall_chat_agent_loop_closure_2026-05-31",
+  "generated_at": "2026-05-31T15:19:40+08:00",
+  "status": "fail_runtime_model_endpoint",
+  "scope": "Recall chat panel agent-loop closure + methodology doc",
+  "summary": "Implemented the first Claude Code-style loop closure slice: final assistant messages are appended back into RecallSession history, EmptyCompletion now returns a mechanical RawChunk::Error instead of a blank quiet-mode UI, panel switching no longer closes the Recall session, tool results stored in model history are clipped to 8KB, and cozmio-eval/bench now adapts ReactorResult via content_text(). Static compile checks pass, but bench fails because the configured OpenAI-compatible endpoint http://127.0.0.1:8317/v1/models is unavailable.",
+  "changes": [
+    "docs/superpowers/specs/2026-05-31-agent-loop-methodology.md documents the Cozmio agent loop method and immediate chat-page closure rules.",
+    "recall_agent/reactor.rs appends the final assistant ChatMessage before returning success.",
+    "recall_agent/reactor.rs emits ErrorKind::EmptyCompletion with raw upstream evidence so quiet UI does not stay blank.",
+    "recall_agent/reactor.rs clips tool result content before storing it in chat history.",
+    "recall_agent/session.rs raises the retained message cap to MAX_HISTORY_MESSAGES = MAX_HISTORY_TURNS * 6 for tool-expanded turns.",
+    "components/Chat.js keeps Recall sessions alive across panel switches.",
+    "recall_agent/prompts/system.md tells the model that tool calls are not an answer and that it must finish with Chinese natural language.",
+    "bin/bench.rs and bin/cozmio_eval.rs extract answer text from ReactorResult chunks via content_text()."
   ],
-  "files_touched": [
-    "cozmio/src-tauri/src/screen_memory/capture/ocr_runner.rs (RP-1 + RP-2)",
-    "cozmio/src-tauri/src/screen_memory/capture/supervisor.rs (RP-3)",
-    "verification/last_result.json (RP-4)",
-    "feature_list.json (RP-4)"
-  ],
-  "m3_runtime_pending": {
-    "instructions": "用户重启 cozmio.exe + 跑 5 分钟,检查 cozmio.log 是否出现以下 4 类新 log",
-    "expected_log_evidence": [
-      "[OcrRunner] worker thread started (启动时一次)",
-      "[OcrRunner] worker heartbeat: processed=N queue_len=M (每 10 秒一次)",
-      "[OcrRunner] enqueue called for frame ... (每秒 ~1 次,debug 级别)",
-      "[OcrRunner] frame ... enqueued, queue_len=N (每秒 ~1 次,debug 级别)",
-      "[CaptureSupervisor] tick: about to enqueue frame ... (每秒 ~1 次,trace 级别,需 RUST_LOG=trace)",
-      "如果 worker 退出:[OcrRunner] worker thread exiting ..."
-    ],
-    "phase3_decision_table": {
-      "case_1": "有 worker started + 有 heartbeat + processed=0 + queue_len=0 → worker 在跑但队列空 → 检查 enqueue log",
-      "case_2": "有 worker started + 无 heartbeat → worker 启动后立即退出/panic → 检查 panic backtrace",
-      "case_3": "无 worker started → start_worker() 返回 false 或线程 spawn 失败 → 检查 is_available() 返回值",
-      "case_4": "有 enqueue called + 无 enqueued → enqueue 内部 rejected → 看 rejected log 原因",
-      "case_5": "有 enqueued + queue_len 持续增长 + processed=0 → worker 不消费 → 检查 pop_next_worker_frame 是否卡住",
-      "case_6": "有 enqueued + queue_len=0 + processed>0 → worker 正常工作 → 回到 Phase 1 的 WAL bloat / channel 丢消息假设"
+  "verification": [
+    {
+      "command": "node --check cozmio/src-tauri/src/components/Chat.js",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo check -p cozmio --lib",
+      "status": "PASS_WITH_WARNINGS"
+    },
+    {
+      "command": "cargo check -p cozmio --bin cozmio",
+      "status": "PASS_WITH_WARNINGS"
+    },
+    {
+      "command": "cargo check -p cozmio --bin cozmio-eval",
+      "status": "PASS_WITH_WARNINGS"
+    },
+    {
+      "command": "cargo run --release --bin cozmio-eval -- bench",
+      "status": "FAIL",
+      "report_dir": "verification/bench_runs/2026-05-31T07-19-27Z",
+      "summary": "Bench executed 6 cases but all session initialization attempts failed against http://127.0.0.1:8317/v1/models. completion_rate=0.0%, overall_pass_rate=9.1%, trace_integrity=FAIL."
+    },
+    {
+      "command": "cargo test -p cozmio run_react_ --lib; cargo test -p cozmio history_trim --lib",
+      "status": "BLOCKED",
+      "summary": "lib test compilation is blocked by pre-existing memory_curator test compile errors: missing TraceEventOwned import, missing merge_consumed_trace, and dispatch() test calls still passing a removed 4th argument."
     }
+  ],
+  "bench_result": {
+    "run_dir": "verification/bench_runs/2026-05-31T07-19-27Z",
+    "completion_rate": 0.0,
+    "overall_pass_rate": 0.091,
+    "root_cause": "Configured model endpoint unavailable: http://127.0.0.1:8317/v1/models",
+    "next_required_action": "Start or reconfigure the recall_agent model endpoint, then rerun cargo run --release --bin cozmio-eval -- bench."
   },
-  "next_session_handoff": "Phase 2 完成 = 用户实跑后,日志里出现上面 expected_log_evidence 的至少 3 条(worker started + heartbeat + enqueue called)。拿到数据后按 phase3_decision_table 精确定位 Phase 3 修哪一层。"
+  "next_session_handoff": "Continue from docs/superpowers/specs/2026-05-31-agent-loop-methodology.md. The code-level chat loop closure is in place and compile checks pass. Runtime behavior still needs a live model endpoint: bench currently fails at session init against 127.0.0.1:8317/v1/models, before any tool calls or final-answer behavior can be evaluated. Also fix the existing memory_curator test compile drift if targeted cargo test is required."
 }

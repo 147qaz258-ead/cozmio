@@ -236,9 +236,11 @@ function bindLifecycleEvents(panel) {
                 finalizeAssistantTurn(turn, 'error');
                 scrollToBottom(panel);
             });
-        } else if (!isActive && wasActive) {
-            closeSession(panel, 'panel_switch');
         }
+        // Keep the Recall session alive while the user visits other panels.
+        // The chat page is the validation surface for whether Cozmio has a
+        // continuous world model; panel navigation must not erase the short
+        // conversation history.
     });
     observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
 

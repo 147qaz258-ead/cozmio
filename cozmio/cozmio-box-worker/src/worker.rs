@@ -3,8 +3,9 @@ use crate::config::Config;
 use crate::display_broadcaster::DisplayBroadcaster;
 use crate::heartbeat::HeartbeatManager;
 use crate::protocol::{
-    send_request, send_response, InferenceRequest, InferenceResponse, WorkerRegisterRequest,
-    WorkerRegisterResponse, INFERENCE_REQUEST, INFERENCE_RESPONSE, WORKER_REGISTER,
+    send_request, send_response, DisplayEventMsg, InferenceRequest, InferenceResponse,
+    WorkerRegisterRequest, WorkerRegisterResponse, DISPLAY_EVENT, INFERENCE_REQUEST,
+    INFERENCE_RESPONSE, WORKER_REGISTER,
 };
 use crate::status::{WorkerStatus, WorkerStatusManager};
 use prost::Message;
@@ -184,6 +185,12 @@ impl Worker {
                         log::error!("Failed to handle inference request: {}", e);
                     }
                 }
+                DISPLAY_EVENT => {
+                    log::debug!("Received DISPLAY_EVENT from relay");
+                    if let Err(e) = self.handle_display_event(&payload) {
+                        log::error!("Failed to handle display event: {}", e);
+                    }
+                }
                 _ => {
                     log::warn!("Unknown message type: {}", msg_type);
                 }
@@ -279,6 +286,67 @@ impl Worker {
         send_response(stream, INFERENCE_RESPONSE, &response_payload).map_err(|e| {
             WorkerError::Protocol(format!("Failed to send inference response: {}", e))
         })?;
+
+        Ok(())
+    }
+
+    /// Handle a DISPLAY_EVENT from the relay (forwarded from desktop cozmio)
+    /// Converts it to a DisplayEvent and broadcasts to the kiosk via Unix socket.
+    fn handle_display_event(&self, payload: &[u8]) -> Result<(), WorkerError> {
+        let msg = DisplayEventMsg::decode(payload).map_err(|e| {
+            WorkerError::Protocol(format!("Failed to decode DisplayEvent: {}", e))
+        })?;
+
+        if let Some(ref bc) = self.broadcaster {
+            use crate::display_broadcaster::DisplayEvent;
+            use std::time::{SystemTime, UNIX_EPOCH};
+
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+
+            let event = match msg.event_type.as_str() {
+                "worker_status" => DisplayEvent::WorkerStatus {
+                    ts,
+                    status: msg.status.clone(),
+                    registration_id: None,
+                },
+                "model_status" => DisplayEvent::ModelStatus {
+                    ts,
+                    model_name: msg.model_name.clone(),
+                    runtime_status: msg.status.clone(),
+                },
+                "inference_start" => DisplayEvent::InferenceStart {
+                    ts,
+                    request_id: msg.request_id.clone(),
+                    context_preview: msg.output_preview.clone(),
+                },
+                "inference_done" => DisplayEvent::InferenceDone {
+                    ts,
+                    request_id: msg.request_id.clone(),
+                    success: msg.success,
+                    duration_ms: msg.duration_ms,
+                    output_preview: msg.output_preview.clone(),
+                },
+                "inference_error" => DisplayEvent::InferenceError {
+                    ts,
+                    request_id: msg.request_id.clone(),
+                    error: msg.output_preview.clone(),
+                },
+                "heartbeat" => DisplayEvent::Heartbeat { ts },
+                _ => {
+                    log::warn!("Unknown display event type: {}", msg.event_type);
+                    return Ok(());
+                }
+            };
+
+            bc.broadcast(event);
+            log::info!(
+                "Broadcast display event to kiosk: type={}",
+                msg.event_type
+            );
+        }
 
         Ok(())
     }

@@ -24,6 +24,12 @@
 use std::process::Command;
 use std::time::Duration;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 /// Maximum time we wait for `nvidia-smi` to return. The tool normally
 /// returns in <100 ms; 5 s is generous enough that a transient driver
 /// hiccup is tolerated, while still preventing a hung subprocess from
@@ -41,12 +47,11 @@ fn run_nvidia_smi(args: &[&str]) -> Option<String> {
     use std::process::Stdio;
     use std::time::Instant;
 
-    let mut child = Command::new("nvidia-smi")
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().ok()?;
 
     let start = Instant::now();
     let poll = Duration::from_millis(50);
@@ -96,14 +101,10 @@ pub fn log_gpu_snapshot(label: &'static str) {
         "--format=csv,noheader,nounits",
     ]) {
         Some(csv) if !csv.is_empty() => {
-            log::info!(
-                "[resource_probe] {label} gpu: {csv} (used,free,total MiB; util %)"
-            );
+            log::info!("[resource_probe] {label} gpu: {csv} (used,free,total MiB; util %)");
         }
         _ => {
-            log::info!(
-                "[resource_probe] {label} gpu: n/a (no nvidia-smi or no NVIDIA GPU)"
-            );
+            log::info!("[resource_probe] {label} gpu: n/a (no nvidia-smi or no NVIDIA GPU)");
         }
     }
 

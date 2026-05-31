@@ -4,7 +4,6 @@
  */
 
 import {
-    agentImageForVisualState,
     compactAgeLabel,
     pickPrimaryTarget,
     presenceStatusLabel,
@@ -92,16 +91,10 @@ function renderHomeHero(state) {
     const presence = state.presence || { overall_status: 'unknown', summary: '', targets: [] };
     const primary = pickPrimaryTarget(presence);
     const visualState = state.visualState || 'idle';
-    const imageSrc = agentImageForVisualState(visualState);
     const hero = state.hero || {};
 
     return `
         <section class="home-hero ${escapeHtml(presenceToneClass(presence.overall_status))}" data-visual-state="${escapeHtml(visualState)}">
-            <div class="home-hero-character" aria-hidden="true">
-                <div class="home-hero-character-stage">
-                    <img class="home-hero-agent-img" src="${escapeHtml(imageSrc)}" alt="">
-                </div>
-            </div>
             <div class="home-hero-copy">
                 <div class="section-label">${escapeHtml(hero.kicker || 'Cozmio Box')}</div>
                 <h1 class="home-hero-title">${escapeHtml(hero.title || '首页准备中')}</h1>

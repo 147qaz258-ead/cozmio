@@ -1,5 +1,5 @@
 {
-  "current_task_id": "UNIFIED-MODEL-ROUTING-2026-05-29",
+  "current_task_id": "RECALL-CHAT-AGENT-LOOP-CLOSURE-2026-05-31",
   "completed_task": {
     "id": "MEMORY-COMPRESSION-FLYWHEEL-2026-05-28",
     "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
@@ -27,6 +27,19 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "RECALL-CHAT-AGENT-LOOP-CLOSURE-2026-05-31",
+      "title": "Recall 聊天页 Agent 主循环闭环 — final assistant history + EmptyCompletion 可见 + session 保持",
+      "type": "agent_system + methodology + wiring_fix",
+      "status": "fail_runtime_model_endpoint",
+      "verification_script": "node --check cozmio/src-tauri/src/components/Chat.js; cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; cargo check -p cozmio --bin cozmio-eval; cargo run --release --bin cozmio-eval -- bench",
+      "last_verification": {
+        "status": "fail_runtime_model_endpoint",
+        "timestamp": "2026-05-31",
+        "summary": "Static compile checks pass. Bench ran 6 cases and produced verification/bench_runs/2026-05-31T07-19-27Z, but all sessions failed init because configured model endpoint http://127.0.0.1:8317/v1/models is unavailable. completion_rate=0.0%, overall_pass_rate=9.1%."
+      },
+      "notes": "Methodology doc: docs/superpowers/specs/2026-05-31-agent-loop-methodology.md. Implemented Claude Code-style loop closure slices: final assistant ChatMessage is appended to RecallSession history, tool result history is clipped to 8KB, EmptyCompletion emits mechanical ErrorKind::EmptyCompletion chunk, Chat.js keeps session alive across panel switches, system.md explicitly says tools are not an answer and final answer must be Chinese natural language, cozmio-eval/bench now converts ReactorResult chunks via content_text(). Targeted cargo test is blocked by existing memory_curator test compile drift unrelated to this slice."
+    },
     {
       "id": "UNIFIED-MODEL-ROUTING-2026-05-29",
       "title": "统一模型路由 — providers/model_routes/agent_routes registry + ResolvedRouteSnapshot 单一事实源",

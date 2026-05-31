@@ -95,29 +95,24 @@ pub fn debounce_ok(paths: &CuratorPaths) -> bool {
 ///
 /// Priority order:
 ///   0. Bootstrap (all 6 memory dirs empty + ledger empty) — fires once per lifetime
-///   1. TraceHardLimit (pending > 50 000) — fires regardless of idle
-///   2. HighPriorityFeedback — fires regardless of idle
-///   3. NightlySchedule — fires once per day at scheduled hour
-///   4. IdleReflection — deep idle (≥60min) + any activity pending
-///   5. TraceAccumulatedAfterIdle — idle ≥ 30 min + trace > 5000
-///   6. MemoryFileOversized — idle ≥ 30 min + file > 8000 tokens
+///   1. HighPriorityFeedback — fires regardless of idle
+///   2. NightlySchedule — fires once per day at scheduled hour
+///   3. IdleReflection — deep idle (≥60min) + any activity pending
+///   4. WorldProjection — idle ≥ 10 min + world events ≥ 100
+///   5. MemoryFileOversized — idle ≥ 30 min + file > 8000 tokens (legacy fallback)
+///
+/// Legacy trace-based triggers (TraceHardLimit / TraceAccumulatedAfterIdle) are
+/// deliberately disabled here: the memory compression flywheel now consumes the
+/// world projection as its primary source of truth, not Recall traces.
 pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
-    use crate::memory_curator::schema::{
-        IDLE_DEEP_SECS, IDLE_THRESHOLD_SECS, TRIGGER_TRACE_HARD_LIMIT, TRIGGER_TRACE_TOKEN_THRESHOLD,
-    };
+    use crate::memory_curator::schema::{IDLE_DEEP_SECS, IDLE_THRESHOLD_SECS};
 
     // Priority 0: Bootstrap — fires only once per app lifetime.
     if all_memory_dirs_empty(ctx.paths) && ledger_is_empty(ctx.paths) {
         return Some(TriggerReason::Bootstrap);
     }
 
-    // Priority 1: Hard limit: trace > 50k — fire immediately, no idle check.
-    let pending = pending_trace_tokens(ctx).unwrap_or(0);
-    if pending > TRIGGER_TRACE_HARD_LIMIT {
-        return Some(TriggerReason::TraceHardLimit { tokens: pending });
-    }
-
-    // Priority 2: Negative feedback: user explicitly unhappy — fire immediately.
+    // Priority 1: Negative feedback: user explicitly unhappy — fire immediately.
     if let Some(count) = pending_high_priority_feedback_count(ctx)
         .ok()
         .filter(|c| *c > 0)
@@ -125,7 +120,7 @@ pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
         return Some(TriggerReason::HighPriorityFeedback { count });
     }
 
-    // Priority 3: NightlySchedule — fires once per day at scheduled hour.
+    // Priority 2: NightlySchedule — fires once per day at scheduled hour.
     if let Some(scheduled_at_ms) = nightly_schedule_due(ctx.paths) {
         return Some(TriggerReason::NightlySchedule {
             schedule_hour: nightly_hour_from_config(),
@@ -133,8 +128,9 @@ pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
         });
     }
 
-    // Priority 4: IdleReflection — deep idle (≥60min) + any activity exists.
     let idle = idle_secs_since_last_recall(ctx.recall_paths).unwrap_or(0);
+
+    // Priority 3: IdleReflection — deep idle (≥60min) + any activity exists.
     if idle >= IDLE_DEEP_SECS {
         let fs_pending = fact_stream_pending_rows(ctx).unwrap_or(0);
         let sm_pending = screen_memory_pending_frames(ctx).unwrap_or(0);
@@ -147,20 +143,22 @@ pub fn check_triggers(ctx: &TriggerContext) -> Option<TriggerReason> {
         }
     }
 
-    // Priority 5-6: Normal triggers: must be idle ≥ 30 min since last Recall SessionEnd.
+    // Priority 4: WorldProjection — idle ≥ 10 min + world events ≥ 100.
+    if idle >= crate::memory_curator::schema::IDLE_TRIGGER_SECS {
+        let world_events = pending_world_events(ctx).unwrap_or(0);
+        if world_events >= crate::memory_curator::schema::WORLD_EVENTS_THRESHOLD {
+            return Some(TriggerReason::WorldProjection {
+                idle_secs: idle,
+                new_events: world_events,
+            });
+        }
+    }
+
+    // Legacy fallback: oversized memory file after standard idle threshold.
     if idle < IDLE_THRESHOLD_SECS {
         return None;
     }
 
-    // Idle + trace accumulation above threshold.
-    if pending > TRIGGER_TRACE_TOKEN_THRESHOLD {
-        return Some(TriggerReason::TraceAccumulatedAfterIdle {
-            tokens: pending,
-            idle_secs: idle,
-        });
-    }
-
-    // Idle + oversized memory file.
     if let Some((path, tokens)) = oversized_memory_file(ctx).ok().flatten() {
         return Some(TriggerReason::MemoryFileOversized { path, tokens });
     }
@@ -262,15 +260,25 @@ fn last_nightly_run_ts_ms(paths: &CuratorPaths) -> std::io::Result<Option<i64>> 
 
 /// Count pending fact_stream rows (snapshots.jsonl lines) since last curator run.
 fn fact_stream_pending_rows(ctx: &TriggerContext) -> std::io::Result<u64> {
-    let last_ms = ledger::last_run_ts_ms(ctx.paths).ok().flatten().unwrap_or(0);
-    let data_dir = ctx.recall_paths.traces_dir.parent()
+    let last_ms = ledger::last_run_ts_ms(ctx.paths)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    let data_dir = ctx
+        .recall_paths
+        .traces_dir
+        .parent()
         .unwrap_or(&ctx.recall_paths.traces_dir);
     let fs_dir = data_dir.join("fact_stream");
     if !fs_dir.exists() {
         return Ok(0);
     }
     let mut count: u64 = 0;
-    for entry in walkdir::WalkDir::new(&fs_dir).max_depth(2).into_iter().filter_map(|e| e.ok()) {
+    for entry in walkdir::WalkDir::new(&fs_dir)
+        .max_depth(2)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         let p = entry.path();
         if p.file_name().and_then(|s| s.to_str()) != Some("snapshots.jsonl") {
             continue;
@@ -295,8 +303,14 @@ fn fact_stream_pending_rows(ctx: &TriggerContext) -> std::io::Result<u64> {
 
 /// Count pending screen_memory frames since last curator run.
 fn screen_memory_pending_frames(ctx: &TriggerContext) -> std::io::Result<u64> {
-    let last_ms = ledger::last_run_ts_ms(ctx.paths).ok().flatten().unwrap_or(0);
-    let data_dir = ctx.recall_paths.traces_dir.parent()
+    let last_ms = ledger::last_run_ts_ms(ctx.paths)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    let data_dir = ctx
+        .recall_paths
+        .traces_dir
+        .parent()
         .unwrap_or(&ctx.recall_paths.traces_dir);
     let db_path = data_dir.join("screen_memory").join("screen_memory.db");
     if !db_path.exists() {
@@ -357,6 +371,43 @@ fn pending_trace_tokens(ctx: &TriggerContext) -> std::io::Result<u64> {
         total_chars = total_chars.saturating_add(remaining);
     }
     Ok(total_chars / TOKEN_CHAR_DIVISOR)
+}
+
+/// Count new world projection events since the last cursor position.
+///
+/// Reads `world_cursor.json` to find the last consumed event count, then
+/// counts total `## ` headers in `world/days/<today>.md` to determine how
+/// many new events are available.
+fn pending_world_events(ctx: &TriggerContext) -> std::io::Result<usize> {
+    use crate::memory_curator::world_reader;
+    use crate::world_projector::paths::WorldProjectorPaths;
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let cursor_path = ctx.paths.world_cursor_path();
+    let cursor = world_reader::read_cursor(&cursor_path, &today);
+
+    // Determine the world projection data dir from the curator paths
+    // (both live under <data_local_dir>/cozmio/)
+    let data_dir = ctx
+        .paths
+        .memory_root
+        .parent()
+        .unwrap_or(&ctx.paths.memory_root);
+    let world_paths = WorldProjectorPaths::from_data_dir(data_dir);
+    let date_obj = match chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => return Ok(0),
+    };
+    let md_path = world_paths.day_md_path(date_obj);
+    if !md_path.exists() {
+        return Ok(0);
+    }
+
+    // Count total events by counting `## ` headers
+    let content = std::fs::read_to_string(&md_path)?;
+    let total_events = content.lines().filter(|l| l.starts_with("## ")).count();
+
+    Ok(total_events.saturating_sub(cursor.last_event_idx))
 }
 
 /// Count UserFeedback events with feedback ∈ {thumbs_down, follow_up} that
@@ -490,8 +541,7 @@ pub fn idle_secs_since_last_recall(recall_paths: &RecallAgentPaths) -> Option<u6
                 if line.contains("\"event\":\"SessionEnd\"") {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
                         if let Some(ts) = v.get("ts_ms").and_then(|x| x.as_i64()) {
-                            latest_end_ms =
-                                Some(latest_end_ms.map_or(ts, |cur| cur.max(ts)));
+                            latest_end_ms = Some(latest_end_ms.map_or(ts, |cur| cur.max(ts)));
                             break; // only need the last SessionEnd per file
                         }
                     }
@@ -591,7 +641,10 @@ mod tests {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let ts_ms = now_ms - (seconds_ago as i64 * 1000);
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        let p = rp.traces_dir.join(today).join(format!("{}.jsonl", session_id));
+        let p = rp
+            .traces_dir
+            .join(today)
+            .join(format!("{}.jsonl", session_id));
         write_jsonl_lines(
             &p,
             &[&format!(
@@ -1044,13 +1097,12 @@ mod tests {
         // Cast to Arc<dyn ChatProvider> to mirror the production wiring
         // path (main.rs builds the provider via create_provider_with_source
         // and hands curator a trait object). WIRE-02.
-        let provider: Arc<dyn ChatProvider> = Arc::new(
-            crate::recall_agent::provider::OllamaChatProvider::new(
+        let provider: Arc<dyn ChatProvider> =
+            Arc::new(crate::recall_agent::provider::OllamaChatProvider::new(
                 "http://127.0.0.1:11434",
                 "test-model",
                 30,
-            ),
-        );
+            ));
         let model = Arc::new(RwLock::new("test-model".to_string()));
         let handle = spawn_trigger_loop(cp, rp, provider, model, "0.1.0".to_string());
         // Don't wait for the 60s tick — just verify we can abort the task.
@@ -1083,7 +1135,11 @@ mod tests {
     fn bootstrap_trigger_does_not_fire_when_any_memory_dir_has_md() {
         let (_t, cp, rp) = setup();
         // Put a single .md file in one of the 6 dirs.
-        std::fs::write(cp.memory_root.join("decisions").join("existing.md"), "# existing\n").unwrap();
+        std::fs::write(
+            cp.memory_root.join("decisions").join("existing.md"),
+            "# existing\n",
+        )
+        .unwrap();
         let ctx = TriggerContext {
             paths: &cp,
             recall_paths: &rp,
@@ -1182,8 +1238,16 @@ mod tests {
                 fact_stream_pending_rows,
                 screen_memory_pending_frames,
             }) => {
-                assert!(idle_secs >= IDLE_DEEP_SECS, "idle_secs={} must be >= {}", idle_secs, IDLE_DEEP_SECS);
-                assert!(fact_stream_pending_rows > 0, "must have pending fact_stream rows");
+                assert!(
+                    idle_secs >= IDLE_DEEP_SECS,
+                    "idle_secs={} must be >= {}",
+                    idle_secs,
+                    IDLE_DEEP_SECS
+                );
+                assert!(
+                    fact_stream_pending_rows > 0,
+                    "must have pending fact_stream rows"
+                );
                 // screen_memory may be 0 (no DB) — that's fine.
                 let _ = screen_memory_pending_frames;
             }

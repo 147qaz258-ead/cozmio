@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::inference_router::{InferenceRouter, RoutingStrategy, WorkerCommand};
 use crate::proto::{
     DispatchResponse, InferenceResponse, InterruptRequest, InterruptResponse, ProgressResponse,
-    ResultResponse, StatusResponse,
+    ResultResponse, StatusResponse, DisplayEventMsg,
 };
 use crate::session::{
     ExecutionResult, ExecutionTask, ProgressEntry, SessionId, SessionStatus, SessionSubscriber,
@@ -36,6 +36,7 @@ const REQ_RESULT: u8 = 4;
 const REQ_INTERRUPT: u8 = 5;
 const REQ_SUBSCRIBE: u8 = 6;
 const REQ_INFERENCE: u8 = 7;
+const REQ_DISPLAY_EVENT: u8 = 8;
 const MAX_MESSAGE_SIZE: usize = 1_000_000;
 
 fn main() {
@@ -102,12 +103,14 @@ fn main() {
             let sessions_clone = sessions.clone();
             let agents_clone = agents.clone();
             let inference_router_clone = inference_router.clone();
+            let worker_session_for_accept = worker_session_manager.clone();
             let handle = std::thread::spawn(move || {
                 accept_loop(
                     listener,
                     sessions_clone,
                     agents_clone,
                     inference_router_clone,
+                    worker_session_for_accept,
                 );
             });
 
@@ -168,6 +171,7 @@ fn accept_loop(
     sessions: Arc<crate::session::SessionManager>,
     agents: Arc<AgentRegistry>,
     inference_router: Arc<InferenceRouter>,
+    worker_session_manager: Arc<WorkerSessionManager>,
 ) {
     loop {
         match listener.accept() {
@@ -180,8 +184,9 @@ fn accept_loop(
                 let sessions = sessions.clone();
                 let agents = agents.clone();
                 let inference_router = inference_router.clone();
+                let worker_session = worker_session_manager.clone();
                 std::thread::spawn(move || {
-                    handle_connection(stream, &sessions, &agents, &inference_router);
+                    handle_connection(stream, &sessions, &agents, &inference_router, &worker_session);
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -506,6 +511,7 @@ fn handle_connection(
     sessions: &Arc<crate::session::SessionManager>,
     agents: &Arc<AgentRegistry>,
     inference_router: &Arc<InferenceRouter>,
+    worker_session_manager: &Arc<WorkerSessionManager>,
 ) {
     let mut connection = WindowsPipeConnection::new(stream);
 
@@ -612,6 +618,32 @@ fn handle_connection(
                     Err(e) => {
                         log::error!("Failed to decode InferenceRequest: {}", e);
                         build_error_response("Invalid InferenceRequest")
+                    }
+                }
+            }
+            Ok((REQ_DISPLAY_EVENT, payload)) => {
+                match DisplayEventMsg::decode(&payload[..]) {
+                    Ok(event) => {
+                        log::info!(
+                            "Display event from desktop: type={}, status={}",
+                            event.event_type,
+                            event.status
+                        );
+                        worker_session_manager.send_display_event_to_workers(&event);
+                        // Display events are fire-and-forget, return empty success
+                        encode_response(&DisplayEventMsg {
+                            event_type: String::new(),
+                            status: String::new(),
+                            model_name: String::new(),
+                            request_id: String::new(),
+                            success: true,
+                            output_preview: String::new(),
+                            duration_ms: 0,
+                        })
+                    }
+                    Err(e) => {
+                        log::error!("Failed to decode DisplayEvent: {}", e);
+                        build_error_response("Invalid DisplayEvent")
                     }
                 }
             }

@@ -34,6 +34,7 @@ use serde_json::Value;
 // ---------------------------------------------------------------------------
 
 use cozmio::config::Config;
+use cozmio::recall_agent::reactor::content_text;
 use cozmio::recall_agent::session::RecallSession;
 
 type EvalError = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -255,7 +256,7 @@ async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
             case_id: case_id.to_string(),
             question: question.to_string(),
             session_id,
-            answer,
+            answer: content_text(&answer.chunks),
             trace_path,
             history_len,
             elapsed_ms: started.elapsed().as_millis(),

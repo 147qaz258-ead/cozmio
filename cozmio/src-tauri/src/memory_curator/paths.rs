@@ -29,6 +29,11 @@ impl CuratorPaths {
         }
     }
 
+    /// `%LOCALAPPDATA%\cozmio\memory_curator\world_cursor.json`
+    pub fn world_cursor_path(&self) -> PathBuf {
+        self.memory_curator_root.join("world_cursor.json")
+    }
+
     pub fn default_paths() -> Self {
         let data_dir = dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)

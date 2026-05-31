@@ -40,6 +40,14 @@ pub const IDLE_THRESHOLD_SECS: u64 = 1800;
 /// Hard limit on pending trace tokens — fires regardless of idle state.
 pub const TRIGGER_TRACE_HARD_LIMIT: u64 = 50_000;
 
+/// Idle threshold for WorldProjection trigger (10 minutes).
+/// User must be inactive for this long before Curator runs.
+pub const IDLE_TRIGGER_SECS: u64 = 600;
+
+/// Minimum new world projection events to trigger Curator.
+/// Prevents firing when there's nothing new to compress.
+pub const WORLD_EVENTS_THRESHOLD: usize = 100;
+
 /// AbstainReason.reason 字段的标准值集合。约定字符串而非 enum 是为了向后兼容
 /// 旧 ledger 反序列化（reason 是 String 不是 enum）。
 pub const ABSTAIN_REASON_NO_OP_GATE: &str = "no_op_gate";
@@ -110,6 +118,13 @@ pub enum TriggerReason {
     },
     /// Future extension slot §12.1 — manual user trigger from frontend.
     Manual,
+    /// User has been idle >= IDLE_TRIGGER_SECS AND world projection has
+    /// accumulated >= WORLD_EVENTS_THRESHOLD new events since last cursor.
+    /// This is the primary trigger for the memory compression flywheel.
+    WorldProjection {
+        idle_secs: u64,
+        new_events: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -294,6 +309,10 @@ mod tests {
                 scheduled_at_ms: 1_700_000_000_000,
             },
             TriggerReason::Manual,
+            TriggerReason::WorldProjection {
+                idle_secs: 600,
+                new_events: 150,
+            },
         ];
         for case in cases {
             let s = serde_json::to_string(&case).expect("serialize");

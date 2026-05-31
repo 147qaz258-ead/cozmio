@@ -181,6 +181,25 @@ pub const WORKER_REGISTER: u8 = 100;
 pub const WORKER_HEARTBEAT: u8 = 101;
 pub const INFERENCE_REQUEST: u8 = 102;
 pub const INFERENCE_RESPONSE: u8 = 103;
+pub const DISPLAY_EVENT: u8 = 104;
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct DisplayEventMsg {
+    #[prost(string, tag = "1")]
+    pub event_type: String, // "worker_status" | "model_status" | "inference_start" | "inference_done" | "inference_error" | "heartbeat"
+    #[prost(string, tag = "2")]
+    pub status: String,       // e.g. "online", "loading", "scanning", "ready"
+    #[prost(string, tag = "3")]
+    pub model_name: String,   // model name for model_status events
+    #[prost(string, tag = "4")]
+    pub request_id: String,   // for inference events
+    #[prost(bool, tag = "5")]
+    pub success: bool,        // for inference_done
+    #[prost(string, tag = "6")]
+    pub output_preview: String, // inference output preview or error
+    #[prost(uint64, tag = "7")]
+    pub duration_ms: u64,     // inference duration
+}
 
 #[derive(Clone, PartialEq, Eq, Message)]
 pub struct WorkerRegisterRequest {

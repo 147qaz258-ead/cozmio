@@ -257,6 +257,37 @@ impl WorkerSessionManager {
     pub fn revert_worker_state(&self, worker_id: &str) -> bool {
         self.registry.mark_idle(worker_id)
     }
+
+    /// Forward a display event to all connected workers.
+    /// The worker will broadcast it to the kiosk via Unix socket.
+    pub fn send_display_event_to_workers(&self, event: &crate::proto::DisplayEventMsg) {
+        use prost::Message;
+
+        let mut payload = Vec::new();
+        if let Err(e) = event.encode(&mut payload) {
+            log::error!("Failed to encode DisplayEvent: {}", e);
+            return;
+        }
+
+        let streams = match self.worker_streams.lock() {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("Failed to lock worker streams: {}", e);
+                return;
+            }
+        };
+
+        for (worker_id, stream_arc) in streams.iter() {
+            if let Ok(mut stream) = stream_arc.lock() {
+                let total_len = (payload.len() as u32).to_be_bytes();
+                if stream.write_all(&total_len).is_err() { continue; }
+                if stream.write_all(&[crate::proto::DISPLAY_EVENT]).is_err() { continue; }
+                if stream.write_all(&payload).is_err() { continue; }
+                let _ = stream.flush();
+                log::debug!("Forwarded display event to worker {}", worker_id);
+            }
+        }
+    }
 }
 
 /// Send a typed request and receive a response

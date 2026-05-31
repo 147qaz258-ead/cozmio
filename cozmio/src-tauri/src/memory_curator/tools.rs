@@ -10,12 +10,11 @@
 use crate::memory_curator::paths::CuratorPaths;
 use crate::memory_curator::storage::{self, GrepHit, StorageError, WriteOp};
 use crate::recall_agent::paths::RecallAgentPaths;
-use crate::recall_agent::trace::{read_trace_file, TraceEventOwned};
 
 // ---------- Tool whitelist ----------
 
 pub const CURATOR_ALLOWED_TOOLS: &[&str] = &[
-    "read_trace",
+    "read_world",
     "read_memory",
     "grep_memory",
     "write_memory",
@@ -61,15 +60,15 @@ impl From<StorageError> for ToolError {
 // ---------- Tool argument structs ----------
 
 #[derive(Debug, serde::Deserialize)]
-pub struct ReadTraceArgs {
-    pub session_id: String,
+pub struct ReadWorldArgs {
+    pub date: String,
     #[serde(default)]
     pub from_event_idx: usize,
-    #[serde(default = "default_read_trace_limit")]
+    #[serde(default = "default_read_world_limit")]
     pub limit: usize,
 }
-fn default_read_trace_limit() -> usize {
-    100
+fn default_read_world_limit() -> usize {
+    200
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -113,17 +112,16 @@ pub async fn dispatch(
     tool_name: &str,
     args: &serde_json::Value,
     paths: &CuratorPaths,
-    recall_paths: &RecallAgentPaths,
 ) -> Result<serde_json::Value, ToolError> {
     if !CURATOR_ALLOWED_TOOLS.contains(&tool_name) {
         return Err(ToolError::UnknownTool(tool_name.to_string()));
     }
 
     match tool_name {
-        "read_trace" => {
-            let a: ReadTraceArgs = serde_json::from_value(args.clone())
+        "read_world" => {
+            let a: ReadWorldArgs = serde_json::from_value(args.clone())
                 .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
-            handle_read_trace(a, recall_paths)
+            handle_read_world(a, paths)
         }
         "read_memory" => {
             let a: ReadMemoryArgs = serde_json::from_value(args.clone())
@@ -187,30 +185,26 @@ fn parse_write_op(s: &str) -> Result<WriteOp, ToolError> {
     }
 }
 
-// ---------- read_trace helper ----------
+// ---------- read_world helper ----------
 
-fn handle_read_trace(
-    args: ReadTraceArgs,
-    recall_paths: &RecallAgentPaths,
+fn handle_read_world(
+    args: ReadWorldArgs,
+    paths: &CuratorPaths,
 ) -> Result<serde_json::Value, ToolError> {
-    let file_path = match find_session_trace_path(&recall_paths.traces_dir, &args.session_id) {
-        Some(p) => p,
-        None => {
-            // No file found: return empty result rather than error so the
-            // Curator can decide what to do (most likely abstain).
-            return Ok(serde_json::json!({
-                "session_id": args.session_id,
-                "events": [],
-                "next_idx": args.from_event_idx,
-                "truncated": false,
-                "found": false,
-            }));
-        }
-    };
+    use crate::memory_curator::world_reader;
+    use crate::world_projector::paths::WorldProjectorPaths;
 
-    let (events, next_idx, truncated) =
-        read_trace_file(&file_path, args.from_event_idx, args.limit)
-            .map_err(|e| ToolError::Io(e.to_string()))?;
+    // Derive world projection data dir from curator paths
+    let data_dir = paths.memory_root.parent().unwrap_or(&paths.memory_root);
+    let world_paths = WorldProjectorPaths::from_data_dir(data_dir);
+
+    let (events, next_idx) = world_reader::read_world_projection(
+        &world_paths,
+        &args.date,
+        args.from_event_idx,
+        args.limit,
+    )
+    .map_err(|e| ToolError::Io(e.to_string()))?;
 
     let events_json: Vec<serde_json::Value> = events
         .iter()
@@ -218,55 +212,12 @@ fn handle_read_trace(
         .collect();
 
     Ok(serde_json::json!({
-        "session_id": args.session_id,
+        "date": args.date,
         "events": events_json,
+        "count": events_json.len(),
         "next_idx": next_idx,
-        "truncated": truncated,
-        "found": true,
+        "found": !events_json.is_empty(),
     }))
-}
-
-/// Find the trace file for a given session_id by scanning the dated subdirs
-/// of `traces_dir`. Returns the first match. Scans by date descending so the
-/// most recent session wins if a session_id ever collides across dates
-/// (shouldn't happen with ULID, but we don't want to depend on it).
-fn find_session_trace_path(
-    traces_dir: &std::path::Path,
-    session_id: &str,
-) -> Option<std::path::PathBuf> {
-    if !traces_dir.exists() {
-        return None;
-    }
-
-    // Collect date subdirs.
-    let mut date_dirs: Vec<std::path::PathBuf> = Vec::new();
-    let entries = match std::fs::read_dir(traces_dir) {
-        Ok(it) => it,
-        Err(_) => return None,
-    };
-    for ent in entries.flatten() {
-        let p = ent.path();
-        if p.is_dir() {
-            date_dirs.push(p);
-        }
-    }
-
-    // Sort descending by directory name (YYYY-MM-DD sorts chronologically).
-    date_dirs.sort_by(|a, b| {
-        b.file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .cmp(a.file_name().and_then(|s| s.to_str()).unwrap_or(""))
-    });
-
-    let target_file_name = format!("{}.jsonl", session_id);
-    for d in date_dirs {
-        let candidate = d.join(&target_file_name);
-        if candidate.exists() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 // ---------- OpenAI-style tool specs ----------
@@ -278,16 +229,16 @@ pub fn curator_tool_specs() -> Vec<serde_json::Value> {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "read_trace",
-                "description": "读取 Recall Agent 某次会话的事件序列（jsonl 反序列化后的 owned 结构）。用于了解用户问了什么、Agent 调了哪些工具、得到什么回应、用户反馈如何。session_id 必填；from_event_idx 默认 0（从头读），limit 默认 100（上限 500）。返回 events / next_idx / truncated / found。",
+                "name": "read_world",
+                "description": "读取屏幕活动事实（world projection）。从指定日期的 world/days/*.md 文件中读取 events。date 格式 YYYY-MM-DD；from_event_idx 默认 0；limit 默认 200。返回 events / count / next_idx / found。",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "session_id": {"type": "string"},
+                        "date": {"type": "string"},
                         "from_event_idx": {"type": "integer"},
                         "limit": {"type": "integer"}
                     },
-                    "required": ["session_id"]
+                    "required": ["date"]
                 }
             }
         }),
