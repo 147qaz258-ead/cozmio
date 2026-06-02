@@ -1,7 +1,7 @@
 {
-  "current_task_id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
+  "current_task_id": "STAGE1-PLAN14-RUNTIME-CONTEXT-COMPRESSOR-2026-06-02",
   "completed_task": {
-    "id": "MEMORY-COMPRESSION-FLYWHEEL-2026-05-28",
+    "id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
     "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
     "type": "agent_system",
     "status": "pass_static_runtime_pending",
@@ -27,6 +27,123 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "STAGE1-PLAN14A-OCR-INFORMATION-RETENTION-EVAL-2026-06-02",
+      "title": "Stage 1 Plan 14A: OCR Information Retention Evaluation",
+      "type": "agent_system + evaluation + ocr",
+      "status": "pass_static",
+      "verification_script": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/ocr_runtime/run_information_retention_eval.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/run_unified_agent_memory_eval.ps1 -Fast -SkipBench",
+      "last_verification": {
+        "status": "pass_static",
+        "timestamp": "2026-06-02",
+        "summary": "Completed all 6 RPs. RP-1: ground_truth directory established with 10 labeled images. RP-2: ocr_information_retention_eval.py created with PaddleX parsing fix. RP-3: integrated into unified evaluation gate with UTF8 fix. RP-4: run_information_retention_eval.ps1 auto-detects venv-gpu Python and defaults to paddle_gpu on developer setups. RP-5: decision gate doc established. RP-6: Plan 14 execution note created. Gate-0 scan passed."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-02-stage1-14a-ocr-information-retention-evaluation-plan.md. Evaluates OCR retention rate across the memory pipeline."
+    },
+    {
+      "id": "STAGE1-PLAN14-RUNTIME-CONTEXT-COMPRESSOR-2026-06-02",
+      "title": "Stage 1 Plan 14: Runtime Context Compressor And Progressive Loading",
+      "type": "agent_system + compression + progressive_loading",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify_runtime_context_compressor.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-02",
+        "summary": "7 RPs static-complete. RP-1: context_budget_runtime.rs (ContextBudgetSnapshot/Section, snapshot_messages, write_budget_report, 7 tests). RP-2: prune_cold_tool_messages (mechanical placeholder with trace_ref/full_result_path, 6 tests). RP-3: context_compactor/runtime_handoff.rs (HandoffPaths/Result/TriggerConfig, build_handoff_packet, execute_handoff, load_latest_handoff, 8 tests). RP-4: context_bundle.rs progressive loading (L1 spine+branch+handoff+project_meta, L2 project+session+compact+world, L3 by tool only). RP-5: verify_runtime_context_compressor.ps1 + eval_manifest.json updated (19 scripts, 17 active) + run_unified_agent_memory_eval.ps1 dimension routing. RP-6: TraceEvent extended with ContextBudgetSnapshot/ToolResultPruned/HandoffWritten/HandoffLoaded. RP-7: feature_list.json + claude-progress.txt + context_bundle.rs comments fixed. Gate-0 PASS. cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-02-stage1-14-runtime-context-compressor-and-progressive-loading-plan.md. Key: runtime context budget snapshot, tool result pruning, handoff summary, progressive loading L1/L2/L3, trace events for compression boundary."
+    },
+    {
+      "id": "STAGE1-PLAN13-UNIFIED-AGENT-MEMORY-EVAL-2026-06-02",
+      "title": "Stage 1 Plan 13: Unified Agent And Memory Evaluation Gate",
+      "type": "agent_system + evaluation + scorecard",
+      "status": "pass_static",
+      "verification_script": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/run_unified_agent_memory_eval.ps1 -Fast",
+      "last_verification": {
+        "status": "pass_static",
+        "timestamp": "2026-06-02",
+        "summary": "8 RPs complete. RP-1: eval_manifest.json classifies 18 stage1 scripts (16 active, 2 inactive). RP-1A: eval_cleanup_manifest.json classifies 19 verification dirs (3 active_gate, 2 active_artifact_store, 12 archived_evidence, 1 removable). verification/README.md created. RP-2: run_unified_agent_memory_eval.ps1 unified runner (L0 static guards, L1 runtime evidence, L2 agent behavior, L3 memory behavior, L4 baseline comparison). RP-3: suite.memory.json with 6 memory cases (gold_branch_recall, source_drilldown, missing_memory_abstain, raw_fallback, context_entrance_regression). RP-4: score_gold_consumption.ps1 trace-based scorer. RP-5: 3 memory_retention fixtures + run.ps1. RP-6: report schema + latest.json/latest-pass.json pointers. RP-7: flywheel sync. First run expected to expose failures — that is success."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-02-stage1-13-unified-agent-memory-evaluation-plan.md. Creates one unified scorecard for Stage 1 agent+memory quality. Bench remains the nucleus. Stage 1 scripts become evidence collectors."
+    },
+    {
+      "id": "STAGE1-PLAN12-BOUNDED-WORLD-COMPRESSION-2026-06-02",
+      "title": "Stage 1 Plan 12: Bounded World Compression Flywheel Trigger Integration",
+      "type": "agent_system + compression + trigger_integration",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-02",
+        "summary": "8 RPs static-complete. RP-1: compression_slice module (BufferCursor, CompressionSlice, bounded slice selection, cursor advance). RP-2: scheduler rewritten for bounded slice digestion ([world_compression] logs, branch rewrite, tree index, spine refresh). RP-2A: trigger bridge (run_world_compression_for_trigger wired into trigger_monitor). RP-3-7: rolling branches, tree index, spine, run records, vectors integrated. RP-8: 6 verification scripts + Gate-0 PASS. cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-02-stage1-12-bounded-world-compression-loop-plan.md. Spec: docs/superpowers/specs/2026-06-01-world-digestion-pipeline-design.md."
+    },
+    {
+      "id": "STAGE1-PLAN11-WORLD-DIGESTION-PIPELINE-2026-06-01",
+      "title": "Stage 1 Plan 11: World Digestion Pipeline + Vector-Backed Memory Tree",
+      "type": "agent_system + digestion + vector + scheduler",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; cargo test -p cozmio --lib --no-run",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "9 RPs static-complete (RP-10 verification scripts deferred). RP-1: budget module (token constants, estimate_tokens) + paths extended with packets/vector/runs dirs. RP-2: packet module (CanonicalPacket, PacketCursor, Bronze scanning, buffer append/trigger). RP-3: vector module (SQLite index, model status, embed_and_store, nearest_neighbors, cosine similarity). RP-4: gold_writer (prompt construction, output validation). RP-5: digestion (packet→chunk pipeline, provenance footer, run records). RP-6: branch_compactor (source/daily/topic routing, rewrite chain). RP-7: spine updated to token budget. RP-8: tree_index extended with kind/embedding/near_cap. RP-9: scheduler (tokio::sync::Mutex, 60s tick, main.rs wiring). cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-11-world-digestion-pipeline-plan.md. Spec: docs/superpowers/specs/2026-06-01-world-digestion-pipeline-design.md. Key: Bronze→Silver→Gold pipeline with token-budget compression, FastEmbed vector index, automatic background scheduler."
+    },
+    {
+      "id": "STAGE1-PLAN10-RUNTIME-DIRECTORY-AND-LONG-TERM-MEMORY-REDESIGN-2026-06-01",
+      "title": "Stage 1 Plan 10: Runtime Directory Contract + Long-Term Memory Redesign",
+      "type": "runtime_contract + memory_runtime + spine + branches + chunks + tree_index",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; verify_memory_architecture_guard.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "11 RPs static-complete. RP-1: runtime_data_contract (audit/classify/manifest/report). RP-2: memory_runtime skeleton (9 submodules, 50+ tests). RP-3: spine builder + migration from profile.md/context_spine.md. RP-4: branch/chunk/tree_index types. RP-5: sleep_loop cursor+records. RP-6: dream_loop records+narrative. RP-7: context_bundle loads spine.md+branch index. RP-8: memory tools (read/grep/list/evidence). RP-9: legacy quarantine script. RP-10: 5 verification scripts. RP-11: architecture guard. cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-10-runtime-directory-and-long-term-memory-redesign-plan.md. Spec: docs/superpowers/specs/2026-06-01-long-term-memory-redesign.md + docs/superpowers/specs/2026-06-01-runtime-data-directory-contract.md."
+    },
+    {
+      "id": "STAGE1-PLAN09-INHABITED-WORLD-AND-MEMORY-CONSUMPTION-2026-06-01",
+      "title": "Stage 1 Plan 09: 可居住世界 + 记忆消费闭环",
+      "type": "agent_system + world_liveness + memory_flywheel",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; cargo test -p cozmio --lib --no-run",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "6 RPs static-complete. RP-1: verify_world_liveness.ps1. RP-2: projector_health.json heartbeat. RP-3: inhabited world context bundle (你当前所在的世界). RP-4: curator run digest in memory/curator_runs/. RP-5: Stage1Report world freshness fields. RP-6: bench case recall_inhabited_world_current_and_memory. cargo check lib+bin 0 errors. cargo test --lib --no-run PASS."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-09-inhabited-world-and-memory-consumption-plan.md. Key changes: world projector writes heartbeat JSON, context bundle uses inhabited world narrative instead of imperative checklist, curator writes run digest on every run, stage1 report includes world freshness facts."
+    },
+    {
+      "id": "STAGE1-PLAN08-RECALL-PATH-STOP-DEBUG-2026-06-01",
+      "title": "Stage 1 Plan 08: Recall 路径契约统一 + 停止按钮 + 调试统计",
+      "type": "agent_system + ui + debug",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; node --check cozmio/src-tauri/src/components/Chat.js",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "6 RPs static-complete. RP-1: path_validation bare world/memory prefix support verified. RP-2: ToolError enriched with recovery fields (requested_path/resolved_path/allowed_roots/accepted_path_forms). RP-3: Chat.js stop button with run ID tracking. RP-4: session store refactored to Arc<Mutex<RecallSession>>, recall_stop_generation command, AtomicBool cancellation. RP-5: model_run_trace extended with tool_error_count/repeated_tool_name_count/repeated_tool_error_count, model_step_end deferred after tool execution. RP-6: bench case deferred. Fixed pre-existing memory_curator test compile drift. cargo check lib+bin 0 errors. node --check Chat.js PASS."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-08-recall-loop-path-stop-and-debug-plan.md. Key changes: ToolError has recovery JSON, session map uses Arc<Mutex>, run_react checks cancelled flag at step boundary, model_step_end includes tool stats."
+    },
+    {
+      "id": "STAGE1-PLAN07-UNIFIED-MODEL-RUN-TRACE-2026-06-01",
+      "title": "Stage 1 Plan 07: 统一模型调用轨迹 — model_run_trace 跨模块索引账本",
+      "type": "agent_system",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_model_run_trace.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-01",
+        "summary": "5 RPs static-complete. RP-1: model_run_trace.rs (ModelRunTracePaths/ModelRunEvent/ModelRunTraceWriter, 14 unit tests). RP-2: RecallSession + run_react wired with RunStart/ModelStepEnd/ToolCall/ToolResult/FinalAnswer/RunEnd. RP-3: memory_curator/reactor.rs wired with same events. RP-4: scan_model_run_trace.ps1 (9 checks PASS) + verify_model_run_trace.ps1. RP-5: flywheel sync. cargo check lib+bin 0 errors. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-01-stage1-07-unified-model-run-trace-plan.md. Traces layout: traces/model_runs/<today>.jsonl (index), traces/recall_agent/<date>/<session>.jsonl (detail), traces/memory_curator/<date>/<run_id>.jsonl (detail)."
+    },
     {
       "id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
       "title": "Stage 1 Plan 06: Recall 主循环锚定 + 项目记忆",
