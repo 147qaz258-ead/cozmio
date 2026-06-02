@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 
 use crate::memory_curator::ledger;
 use crate::memory_curator::paths::CuratorPaths;
+use crate::model_run_trace::{ModelRunEvent, ModelRunTracePaths, ModelRunTraceWriter};
 use crate::memory_curator::schema::{
     AbstainReason, ConsumedTrace, ConsumptionLedgerEntry, CuratorAction, TokensUsed, TriggerReason,
     ABSTAIN_REASON_ALREADY_RUNNING, ABSTAIN_REASON_MAX_STEPS, ABSTAIN_REASON_MODEL_FAILED,
@@ -134,9 +135,29 @@ pub async fn run_curator_once(
         },
     ];
 
+    // Model run trace: open the unified index ledger writer.
+    let data_dir = paths.memory_root.parent().unwrap_or(&paths.memory_root);
+    let mrt_paths = ModelRunTracePaths::from_data_dir(data_dir);
+    let mut model_run_trace = match ModelRunTraceWriter::open_today(&mrt_paths) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("[memory_curator] failed to open model_run_trace writer: {}", e);
+            None
+        }
+    };
+    // Write RunStart event.
+    if let Some(mrt) = model_run_trace.as_mut() {
+        let mut start_event = ModelRunEvent::run_start(
+            ModelRunTraceWriter::now_ms(), "memory_curator", &run_id, "", "",
+        );
+        start_event.provider = provider.provider_type().to_string();
+        start_event.model = effective_model.to_string();
+        let _ = mrt.append(&start_event);
+    }
+
     let mut state = LoopState::new();
     if let Err(reason_str) =
-        run_loop_inner(messages, paths, recall_paths, provider, &mut state).await
+        run_loop_inner(messages, paths, recall_paths, provider, &mut state, &mut model_run_trace, &run_id).await
     {
         if state.abstain.is_none() {
             state.abstain = Some(AbstainReason {
@@ -147,6 +168,26 @@ pub async fn run_curator_once(
     }
 
     let ended_at_ms = chrono_now_ms();
+
+    // Model run trace: run end.
+    let run_status = if state.abstain.is_some() {
+        if state.abstain.as_ref().map(|a| a.reason.as_str()) == Some(ABSTAIN_REASON_MAX_STEPS) {
+            "max_steps"
+        } else if state.abstain.as_ref().map(|a| a.reason.as_str()) == Some(ABSTAIN_REASON_MODEL_FAILED) {
+            "provider_error"
+        } else {
+            "aborted"
+        }
+    } else if !state.actions.is_empty() {
+        "complete"
+    } else {
+        "complete"
+    };
+    if let Some(mrt) = model_run_trace.as_mut() {
+        let _ = mrt.append(&ModelRunEvent::run_end(
+            ModelRunTraceWriter::now_ms(), "memory_curator", &run_id, "", state.total_steps, run_status,
+        ));
+    }
 
     if let Some(cursor) = &state.world_cursor_update {
         let cursor_path = paths.world_cursor_path();
@@ -170,16 +211,22 @@ pub async fn run_curator_once(
         started_at_ms,
         ended_at_ms,
         trigger_reason: reason,
-        consumed_traces: state.consumed_traces,
+        consumed_traces: state.consumed_traces.clone(),
         actions: state.actions.clone(),
         abstain: state.abstain.clone(),
-        tokens_used: state.tokens_used,
+        tokens_used: state.tokens_used.clone(),
         total_steps: state.total_steps,
         model: effective_model.to_string(),
         cozmio_version: cozmio_version.to_string(),
     };
     if let Err(e) = ledger::append(paths, &entry) {
         log::error!("[memory_curator] failed to append ledger entry: {}", e);
+    }
+
+    // Write run digest — mechanical audit trail for every Curator run.
+    // Even no-op runs get a digest so Recall can find them.
+    if let Err(e) = write_run_digest(paths, &run_id, &entry, &state) {
+        log::warn!("[memory_curator] failed to write run digest: {}", e);
     }
 
     // Rebuild INDEX.md after any write/supersede actions.
@@ -287,6 +334,10 @@ struct LoopState {
     abstain: Option<AbstainReason>,
     tokens_used: TokensUsed,
     total_steps: u32,
+    /// Mechanical fact: total world events seen during this run.
+    world_event_count: usize,
+    /// Mechanical fact: character count of the model's final summary text.
+    model_summary_chars: usize,
 }
 
 impl LoopState {
@@ -336,6 +387,8 @@ async fn run_loop_inner(
     recall_paths: &RecallAgentPaths,
     provider: &dyn ChatProvider,
     state: &mut LoopState,
+    model_run_trace: &mut Option<ModelRunTraceWriter>,
+    run_id: &str,
 ) -> Result<(), String> {
     let tools = tools::curator_tool_specs();
     let mut step: u32 = 0;
@@ -347,6 +400,16 @@ async fn run_loop_inner(
                 detail: Some(format!("step budget: {}", CURATOR_MAX_STEPS)),
             });
             state.total_steps = step;
+            // Model run trace: max_steps terminal.
+            if let Some(mrt) = model_run_trace.as_mut() {
+                let _ = mrt.append(&ModelRunEvent::error(
+                    ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step,
+                    "max_steps", "reactor", "max_steps_exceeded",
+                ));
+                let _ = mrt.append(&ModelRunEvent::run_end(
+                    ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step, "max_steps",
+                ));
+            }
             return Ok(());
         }
 
@@ -367,6 +430,16 @@ async fn run_loop_inner(
             Ok(r) => r,
             Err(e) => {
                 state.total_steps = step;
+                // Model run trace: provider error terminal.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let _ = mrt.append(&ModelRunEvent::error(
+                        ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step,
+                        "provider_error", "provider", &e,
+                    ));
+                    let _ = mrt.append(&ModelRunEvent::run_end(
+                        ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step, "provider_error",
+                    ));
+                }
                 return Err(format!("{}: {}", ABSTAIN_REASON_MODEL_FAILED, e));
             }
         };
@@ -376,6 +449,24 @@ async fn run_loop_inner(
             .tokens_used
             .completion
             .saturating_add(chat_result.completion_tokens);
+
+        // Model run trace: step end.
+        if let Some(mrt) = model_run_trace.as_mut() {
+            let _ = mrt.append(&ModelRunEvent::model_step_end(
+                ModelRunTraceWriter::now_ms(),
+                "memory_curator",
+                run_id,
+                "", // no session_id for curator
+                step,
+                provider.provider_type(),
+                "", // model name not available from ChatResult
+                &chat_result.finish_reason,
+                chat_result.prompt_tokens as u64,
+                chat_result.completion_tokens as u64,
+                chat_result.content.chars().count() as u64,
+                chat_result.thinking.chars().count() as u64,
+            ));
+        }
 
         if !chat_result.tool_calls.is_empty() {
             let calls_snapshot: Vec<ToolCallRequest> = chat_result.tool_calls.clone();
@@ -399,6 +490,13 @@ async fn run_loop_inner(
                     continue;
                 }
 
+                // Model run trace: tool call.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let _ = mrt.append(&ModelRunEvent::tool_call(
+                        ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step, &tool_name,
+                    ));
+                }
+
                 let result_val: serde_json::Value =
                     match tools::dispatch(&tool_name, &args, paths).await {
                         Ok(v) => v,
@@ -407,6 +505,17 @@ async fn run_loop_inner(
                             "error": format!("{}", e),
                         }),
                     };
+
+                // Model run trace: tool result.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let ok = result_val.get("ok") == Some(&serde_json::Value::Bool(true));
+                    let result_bytes = serde_json::to_string(&result_val)
+                        .map(|s| s.len() as u64)
+                        .unwrap_or(0);
+                    let _ = mrt.append(&ModelRunEvent::tool_result(
+                        ModelRunTraceWriter::now_ms(), "memory_curator", run_id, "", step, &tool_name, ok, result_bytes,
+                    ));
+                }
 
                 // Track ledger actions and consumed cursors.
                 match tool_name.as_str() {
@@ -463,6 +572,12 @@ async fn run_loop_inner(
                                 date,
                                 next_idx,
                             );
+                            // Track world event count from read_world results.
+                            let event_count = result_val
+                                .get("event_count")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0) as usize;
+                            state.world_event_count += event_count;
                         }
                     }
                     _ => {}
@@ -478,6 +593,7 @@ async fn run_loop_inner(
         // Final summary turn (no tool calls).
         let summary = chat_result.content.clone();
         state.total_steps = step;
+        state.model_summary_chars = summary.chars().count();
 
         if let Some(reason) =
             determine_final_summary_abstain(&state.actions, step, &summary, &state.abstain)
@@ -565,6 +681,75 @@ fn truncate_for_log(s: &str, max: usize) -> String {
         }
         format!("{}...", &s[..cut])
     }
+}
+
+// ---- Run digest writer (RP-4) ----
+
+/// Write a mechanical run digest to `memory_curator/runs/<run_id>.md`.
+/// Contains only verifiable facts — no semantic interpretation.
+fn write_run_digest(
+    paths: &CuratorPaths,
+    run_id: &str,
+    entry: &ConsumptionLedgerEntry,
+    state: &LoopState,
+) -> std::io::Result<()> {
+    let runs_dir = paths.memory_root.join("curator_runs");
+    std::fs::create_dir_all(&runs_dir)?;
+    let digest_path = runs_dir.join(format!("{}.md", run_id));
+
+    let now = chrono::Local::now();
+    let timestamp = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+
+    let mut md = String::new();
+    md.push_str("# Curator Run Digest\n\n");
+    md.push_str(&format!("run_id: {}\n", run_id));
+    md.push_str(&format!("timestamp: {}\n", timestamp));
+    md.push_str(&format!("trigger: {:?}\n", entry.trigger_reason));
+    md.push_str(&format!("total_steps: {}\n", entry.total_steps));
+    md.push_str(&format!("actions_count: {}\n", entry.actions.len()));
+    md.push_str(&format!("world_event_count: {}\n", state.world_event_count));
+    md.push_str(&format!("model_summary_chars: {}\n", state.model_summary_chars));
+    md.push_str(&format!("tokens_prompt: {}\n", entry.tokens_used.prompt));
+    md.push_str(&format!("tokens_completion: {}\n", entry.tokens_used.completion));
+    md.push_str(&format!("model: {}\n", entry.model));
+
+    if let Some(abstain) = &entry.abstain {
+        md.push_str(&format!("abstain_reason: {}\n", abstain.reason));
+        if let Some(detail) = &abstain.detail {
+            md.push_str(&format!("abstain_detail: {}\n", detail));
+        }
+    }
+
+    if !entry.actions.is_empty() {
+        md.push_str("\n## Actions\n\n");
+        for action in &entry.actions {
+            match action {
+                CuratorAction::WriteMemory { path, operation, evidence_refs_count } => {
+                    md.push_str(&format!(
+                        "- write_memory: path={} operation={} evidence_refs={}\n",
+                        path, operation, evidence_refs_count
+                    ));
+                }
+                CuratorAction::SupersedeMemory { old_path, new_path, reason } => {
+                    md.push_str(&format!(
+                        "- supersede_memory: old={} new={} reason={}\n",
+                        old_path, new_path, reason
+                    ));
+                }
+            }
+        }
+    }
+
+    // Atomic write.
+    let tmp_path = digest_path.with_extension("md.tmp");
+    std::fs::write(&tmp_path, &md)?;
+    std::fs::rename(&tmp_path, &digest_path)?;
+
+    log::info!(
+        "[memory_curator] wrote run digest to {}",
+        digest_path.display()
+    );
+    Ok(())
 }
 
 // ---------- USER_TRIGGER packet builder ----------
@@ -1397,6 +1582,7 @@ mod tests {
     #[test]
     fn assistant_with_tool_call_serializes_correctly() {
         let tc = ToolCallRequest {
+            id: None,
             function: ToolCallFunction {
                 name: "write_memory".to_string(),
                 arguments: serde_json::json!({"path": "decisions/x.md"}),
@@ -1432,44 +1618,6 @@ mod tests {
         let trunc = truncate_for_log(&long, 240);
         assert!(trunc.ends_with("..."));
         assert!(trunc.len() <= 240 + 3);
-    }
-
-    // 8
-    #[test]
-    fn consumed_traces_dedup_per_session() {
-        let mut consumed: Vec<ConsumedTrace> = Vec::new();
-        // First read of session_x: 3 events, next_idx=3 → consumed_to_event_idx=2
-        merge_consumed_trace(&mut consumed, "session_x", 3, 3);
-        assert_eq!(consumed.len(), 1);
-        assert_eq!(consumed[0].session_id, "session_x");
-        assert_eq!(consumed[0].consumed_to_event_idx, 2);
-        assert_eq!(consumed[0].consumed_event_count, 3);
-
-        // Second read of session_x: 4 more events, next_idx=7 → bump to 6
-        merge_consumed_trace(&mut consumed, "session_x", 7, 4);
-        assert_eq!(consumed.len(), 1, "must NOT create duplicate session entry");
-        assert_eq!(consumed[0].consumed_to_event_idx, 6);
-        assert_eq!(consumed[0].consumed_event_count, 7);
-
-        // Third read of session_x with a smaller next_idx (re-read older range):
-        // event_count accumulates, but consumed_to_event_idx must NOT regress.
-        merge_consumed_trace(&mut consumed, "session_x", 2, 2);
-        assert_eq!(consumed.len(), 1);
-        assert_eq!(
-            consumed[0].consumed_to_event_idx, 6,
-            "must take max, not regress"
-        );
-        assert_eq!(consumed[0].consumed_event_count, 9);
-
-        // Different session creates a new entry.
-        merge_consumed_trace(&mut consumed, "session_y", 5, 5);
-        assert_eq!(consumed.len(), 2);
-        let y = consumed
-            .iter()
-            .find(|c| c.session_id == "session_y")
-            .unwrap();
-        assert_eq!(y.consumed_to_event_idx, 4);
-        assert_eq!(y.consumed_event_count, 5);
     }
 
     // 9

@@ -64,6 +64,21 @@ pub fn spawn_trigger_loop(
             };
             log::info!("[memory_curator] trigger fired: {:?}", reason);
 
+            // Run world compression before curator for relevant triggers.
+            // This is the bridge from trigger authority into bounded compression.
+            // CuratorPaths.memory_root = data_dir/memory, so data_dir = memory_root.parent()
+            if let Some(data_dir) = paths.memory_root.parent() {
+                if let Err(e) =
+                    crate::memory_runtime::scheduler::run_world_compression_for_trigger(
+                        data_dir.to_path_buf(),
+                        &reason,
+                    )
+                    .await
+                {
+                    log::warn!("[memory_curator] world compression failed: {e}");
+                }
+            }
+
             let model = effective_model.read().await.clone();
             let _ = reactor::run_curator_once(
                 reason,
