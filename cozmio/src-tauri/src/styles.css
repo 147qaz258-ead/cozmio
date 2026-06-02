@@ -508,6 +508,17 @@ body {
     border-color: #4a3a25;
 }
 
+.btn-danger {
+    background: #c0392b;
+    color: #fefcf5;
+    border-color: #a93226;
+}
+
+.btn-danger:hover {
+    background: #a93226;
+    border-color: #922b21;
+}
+
 .btn-secondary {
     background: #f8f4ec;
     color: #6a5a45;
@@ -2633,6 +2644,116 @@ body {
 @keyframes rc-retry-spin {
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
+}
+
+/* ── Subagent events ────────────────────────────────────────────── */
+
+.rc-subagent-started {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 0;
+    font-size: 0.85em;
+    color: #6a5a3a;
+}
+
+.rc-subagent-completed {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 0;
+    font-size: 0.85em;
+}
+
+.rc-subagent-success {
+    color: #4a7a4a;
+}
+
+.rc-subagent-failure {
+    color: #a05a5a;
+}
+
+.rc-subagent-label {
+    font-weight: 600;
+}
+
+.rc-subagent-id {
+    font-family: monospace;
+    font-size: 0.9em;
+    color: #8a7a5a;
+}
+
+.rc-subagent-directive {
+    color: #7a6a4a;
+    font-style: italic;
+}
+
+.rc-subagent-steps {
+    color: #8a7a5a;
+    font-size: 0.9em;
+}
+
+/* ── Task output path ───────────────────────────────────────────── */
+
+.rc-task-output {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 0;
+    font-size: 0.85em;
+    color: #5a6a8a;
+}
+
+.rc-task-output-link {
+    font-family: monospace;
+    font-size: 0.9em;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.rc-task-output-link:hover {
+    color: #3a4a6a;
+}
+
+/* ── Compact boundary ───────────────────────────────────────────── */
+
+.rc-compact-boundary {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 8px 0;
+    font-size: 0.85em;
+    color: #8a7a5a;
+    border-top: 1px dashed #d0c8b8;
+    margin-top: 4px;
+}
+
+.rc-compact-glyph {
+    color: #b0a888;
+    letter-spacing: 2px;
+}
+
+.rc-compact-label {
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 0.8em;
+    letter-spacing: 1px;
+}
+
+.rc-compact-id {
+    font-family: monospace;
+    font-size: 0.9em;
+    color: #a09070;
+}
+
+.rc-compact-details {
+    margin-left: 8px;
+}
+
+.rc-compact-details summary {
+    cursor: pointer;
+    color: #8a7a5a;
+    font-size: 0.9em;
 }
 
 .chat-progress-failed {

@@ -563,7 +563,7 @@ export async function loadSettings(panel, reset = false) {
 
         const thinkingDisplayModeSelect = panel.querySelector('#thinking-display-mode');
         const chatDisplayModeSelect = panel.querySelector('#chat-display-mode');
-        if (thinkingDisplayModeSelect) thinkingDisplayModeSelect.value = config.thinking_display_mode || 'dim';
+    if (thinkingDisplayModeSelect) thinkingDisplayModeSelect.value = config.thinking_display_mode || 'dim';
         if (chatDisplayModeSelect) chatDisplayModeSelect.value = config.chat_display_mode || 'quiet';
 
         refreshSettingsSummary(panel, config, updateState, appVersion);
@@ -619,7 +619,7 @@ async function saveSettings(panel) {
             cloud_model: panel.querySelector('#cloud-model')?.value || '',
             model_timeout_secs: parseInt(panel.querySelector('#model-timeout-secs')?.value, 10) || 600,
             text_model_timeout_secs: parseInt(panel.querySelector('#cloud-timeout-secs')?.value, 10) || 60,
-            thinking_display_mode: panel.querySelector('#thinking-display-mode')?.value || 'dim',
+        thinking_display_mode: panel.querySelector('#thinking-display-mode')?.value || 'dim',
             chat_display_mode: panel.querySelector('#chat-display-mode')?.value || 'quiet'
         };
 

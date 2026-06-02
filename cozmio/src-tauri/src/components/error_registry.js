@@ -8,6 +8,7 @@ export const ERROR_RENDERERS = {
   tool_http:            { chrome: '⚠ Tool error' },
   max_steps_exceeded:   { chrome: '⚠ Step budget reached' },
   empty_completion:     { chrome: '(no response)' },
+  aborted_by_user:      { chrome: '已停止' },
   unknown:              { chrome: '⚠ Error' },
 }
 

@@ -45,6 +45,7 @@ const EMPTY_STATE_TEXT = '问我你刚才在屏幕上看过什么。每个回答
 const INPUT_PLACEHOLDER = '我刚才在哪里看到 ... ？';
 const PANEL_TITLE = '聊天';
 const SEND_BUTTON_TEXT = '发送';
+const STOP_BUTTON_TEXT = '停止';
 const USER_LABEL = '你';
 const AGENT_LABEL = 'Cozmio';
 
@@ -71,7 +72,9 @@ export function createChat() {
         sendFailures: 0,
         wasActive: false,
         unlistenProgress: null,
-        activeTurn: null
+        activeTurn: null,
+        activeRunId: null,
+        stoppedRunIds: new Set()
     };
 
     bindChatEvents(panel);
@@ -100,9 +103,45 @@ function bindChatEvents(panel) {
         panel.__recall.activeTurn = turn;
         scrollToBottom(panel);
 
+        // Generate a run ID for stop control.
+        const runId = crypto.randomUUID();
+        panel.__recall.activeRunId = runId;
+        turn.dataset.runId = runId;
+
         input.value = '';
         input.disabled = true;
-        sendBtn.disabled = true;
+        // Switch send button to stop button.
+        sendBtn.textContent = STOP_BUTTON_TEXT;
+        sendBtn.classList.remove('btn-primary');
+        sendBtn.classList.add('btn-danger');
+        sendBtn.disabled = false;
+
+        // Set up stop handler.
+        const stopHandler = () => {
+            if (panel.__recall.activeRunId !== runId) return;
+            panel.__recall.stoppedRunIds.add(runId);
+            panel.__recall.activeRunId = null;
+            // Restore input and button immediately.
+            input.disabled = false;
+            sendBtn.textContent = SEND_BUTTON_TEXT;
+            sendBtn.classList.remove('btn-danger');
+            sendBtn.classList.add('btn-primary');
+            sendBtn.disabled = false;
+            sendBtn.removeEventListener('click', stopHandler);
+            input.focus();
+            // Tell backend to stop. Best-effort: if the command doesn't
+            // exist or fails, log and continue.
+            const sessionId = panel.__recall.sessionId;
+            if (sessionId) {
+                invoke('recall_stop_generation', {
+                    sessionId,
+                    runId
+                }).catch((err) => {
+                    console.warn('[chat] recall_stop_generation failed:', err);
+                });
+            }
+        };
+        sendBtn.addEventListener('click', stopHandler);
 
         try {
             const sessionId = await ensureSession(panel);
@@ -111,7 +150,10 @@ function bindChatEvents(panel) {
                 text: question
             });
 
-            if (reply && Array.isArray(reply.chunks)) {
+            // If this run was stopped, ignore the reply.
+            if (panel.__recall.stoppedRunIds.has(runId)) {
+                finalizeAssistantTurn(turn, 'error');
+            } else if (reply && Array.isArray(reply.chunks)) {
                 // Late chunks: progress events stream in real time, but
                 // a race could land the final reply before the last
                 // event. Re-render the full chunk list deterministically
@@ -122,43 +164,59 @@ function bindChatEvents(panel) {
                 for (const chunk of reply.chunks) {
                     renderChunk(stream, chunk, turn);
                 }
+                finalizeAssistantTurn(turn, reply && reply.abstained ? 'error' : 'success');
+            } else {
+                finalizeAssistantTurn(turn, reply && reply.abstained ? 'error' : 'success');
             }
-
-            finalizeAssistantTurn(turn, reply && reply.abstained ? 'error' : 'success');
             panel.__recall.sendFailures = 0;
         } catch (err) {
-            finalizeAssistantTurn(turn, 'error');
-            // Backend errors travel verbatim — no synthesized "调用失败"
-            // prefix. The error string is whatever Rust threw (anchor
-            // §2.1 #4).
-            const stream = turn.querySelector('.chat-progress-stream');
-            renderChunk(stream, {
-                kind: 'error',
-                error_kind: 'unknown',
-                raw: String(err && err.message ? err.message : err)
-            }, turn);
-            scrollToBottom(panel);
+            // If stopped, the error is expected.
+            if (panel.__recall.stoppedRunIds.has(runId)) {
+                finalizeAssistantTurn(turn, 'error');
+            } else {
+                finalizeAssistantTurn(turn, 'error');
+                // Backend errors travel verbatim — no synthesized "调用失败"
+                // prefix. The error string is whatever Rust threw (anchor
+                // §2.1 #4).
+                const stream = turn.querySelector('.chat-progress-stream');
+                renderChunk(stream, {
+                    kind: 'error',
+                    error_kind: 'unknown',
+                    raw: String(err && err.message ? err.message : err)
+                }, turn);
+                scrollToBottom(panel);
 
-            if (panel.__recall.sessionId) {
-                panel.__recall.sendFailures += 1;
-                if (panel.__recall.sendFailures >= MAX_CONSECUTIVE_SEND_FAILURES) {
-                    const staleId = panel.__recall.sessionId;
-                    panel.__recall.sessionId = null;
-                    panel.__recall.sendFailures = 0;
-                    if (panel.__recall.unlistenProgress) {
-                        try { panel.__recall.unlistenProgress(); } catch (_) {}
-                        panel.__recall.unlistenProgress = null;
+                if (panel.__recall.sessionId) {
+                    panel.__recall.sendFailures += 1;
+                    if (panel.__recall.sendFailures >= MAX_CONSECUTIVE_SEND_FAILURES) {
+                        const staleId = panel.__recall.sessionId;
+                        panel.__recall.sessionId = null;
+                        panel.__recall.sendFailures = 0;
+                        if (panel.__recall.unlistenProgress) {
+                            try { panel.__recall.unlistenProgress(); } catch (_) {}
+                            panel.__recall.unlistenProgress = null;
+                        }
+                        invoke('recall_close_session', {
+                            sessionId: staleId,
+                            reason: 'consecutive_send_failures'
+                        }).catch(() => {});
                     }
-                    invoke('recall_close_session', {
-                        sessionId: staleId,
-                        reason: 'consecutive_send_failures'
-                    }).catch(() => {});
                 }
             }
         }
 
-        input.disabled = false;
-        sendBtn.disabled = false;
+        // Clean up: restore button and input if not already done by stop.
+        if (panel.__recall.activeRunId === runId) {
+            panel.__recall.activeRunId = null;
+            input.disabled = false;
+            sendBtn.textContent = SEND_BUTTON_TEXT;
+            sendBtn.classList.remove('btn-danger');
+            sendBtn.classList.add('btn-primary');
+            sendBtn.disabled = false;
+            sendBtn.removeEventListener('click', stopHandler);
+        }
+        // Clean up stopped set after a delay.
+        setTimeout(() => panel.__recall.stoppedRunIds.delete(runId), 30000);
         input.focus();
         scrollToBottom(panel);
     }
@@ -280,6 +338,11 @@ function handleProgress(panel, payload) {
     if (!payload || typeof payload !== 'object') return;
     const turn = panel.__recall && panel.__recall.activeTurn;
     if (!turn || !turn.isConnected) return;
+    // Ignore progress for stopped runs.
+    const runId = turn.dataset && turn.dataset.runId;
+    if (runId && panel.__recall.stoppedRunIds && panel.__recall.stoppedRunIds.has(runId)) {
+        return;
+    }
     const stream = turn.querySelector('.chat-progress-stream');
     if (!stream) return;
 
