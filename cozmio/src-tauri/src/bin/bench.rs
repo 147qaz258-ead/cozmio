@@ -1549,6 +1549,16 @@ fn default_suite_json() -> &'static str {
       "forbidden_tools": [],
       "expected_abstain": false,
       "requires_evidence": true
+    },
+    {
+      "case_id": "recall_inhabited_world_current_and_memory",
+      "question": "你还记得我们之前看过什么",
+      "notes": "RP-6: verifies agent sees inhabited world entry + memory entrances. Requires fact_stream/screen_memory/world/current.md fresh + memory/profile.md + memory/facts/one.md.",
+      "expected_tools": ["read", "grep", "glob"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "expected_ocr_text": ""
     }
   ]
 }

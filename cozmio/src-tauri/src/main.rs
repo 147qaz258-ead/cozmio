@@ -11,6 +11,7 @@ mod commands;
 mod config;
 mod context_budget;
 mod context_budget_gate;
+mod context_budget_runtime;
 mod context_compactor;
 mod daily_context_summary;
 mod eval_commands;
@@ -24,9 +25,11 @@ mod main_loop;
 mod memory_commands;
 mod memory_consolidation;
 mod memory_curator;
+mod memory_runtime;
 mod mini_window;
 mod model_call_coordinator;
 mod model_client;
+mod model_run_trace;
 mod model_route_registry;
 mod notification_manager;
 mod permission_budget;
@@ -36,6 +39,7 @@ mod relay_bridge;
 mod resource_probe;
 mod run_guide;
 mod runtime;
+mod runtime_data_contract;
 mod runtime_state;
 mod screen_memory;
 mod skill_profile_store;
@@ -518,6 +522,7 @@ mod cozmio {
                 chat_commands::chat_with_memory,
                 crate::recall_agent::commands::recall_start_session,
                 crate::recall_agent::commands::recall_send_message,
+                crate::recall_agent::commands::recall_stop_generation,
                 crate::recall_agent::commands::recall_close_session,
                 crate::skill_profile_store::save_skill,
                 crate::skill_profile_store::list_skills,
@@ -714,6 +719,19 @@ mod cozmio {
                     }
                 });
 
+                // Bootstrap and start memory runtime independently of the
+                // curator daemon. World digestion is a default runtime layer,
+                // so it must not depend on curator route validation.
+                let memory_runtime_data_dir = data_dir.clone();
+                if let Err(e) = crate::memory_runtime::bootstrap(&memory_runtime_data_dir) {
+                    log::warn!("[memory_runtime] bootstrap failed: {}", e);
+                }
+                crate::memory_runtime::scheduler::start_world_digestion_runtime(
+                    app.handle().clone(),
+                    memory_runtime_data_dir,
+                );
+                log::info!("[memory_runtime] world digestion runtime started");
+
                 // Spawn memory_curator trigger loop (Layer C).
                 // Wakes every 60s, fires reactor when any of:
                 //   - pending trace tokens > 5000
@@ -736,17 +754,6 @@ mod cozmio {
                     if let Err(e) = recall_paths.ensure_dirs() {
                         log::warn!("[memory_curator] recall ensure_dirs failed: {}", e);
                         // Continue — recall may not have written any trace yet.
-                    }
-
-                    // Ensure memory/skills/ directory exists and migrate
-                    // human_context.md -> memory/profile.md on first run.
-                    if let Err(e) = crate::skill_profile_store::ensure_skills_dir(&curator_data_dir) {
-                        log::warn!("[skill_profile_store] ensure_skills_dir failed: {}", e);
-                    }
-                    match crate::skill_profile_store::migrate_human_context_to_profile(&curator_data_dir) {
-                        Ok(true) => log::info!("[skill_profile_store] migrated human_context.md -> memory/profile.md"),
-                        Ok(false) => {}
-                        Err(e) => log::warn!("[skill_profile_store] profile migration failed: {}", e),
                     }
 
                     let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());

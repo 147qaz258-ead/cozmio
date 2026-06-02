@@ -30,6 +30,7 @@ use cozmio::recall_agent::session::RecallSession;
 
 mod bench;
 mod capture_probe;
+mod stage1_bench;
 
 pub(crate) type EvalError = Box<dyn Error + Send + Sync + 'static>;
 pub(crate) type EvalResult<T> = Result<T, EvalError>;
@@ -100,6 +101,13 @@ enum Command {
         secs: u32,
 
         /// Output JSON path (default: stdout only).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+
+    /// Run the Stage 1 extraction benchmark (mechanical checks only).
+    Stage1 {
+        /// Output directory for the report. Default: verification/stage1/
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -212,6 +220,10 @@ async fn main() -> EvalResult<()> {
         Command::CaptureProbe { secs, out } => {
             let exit_code =
                 capture_probe::run_capture_probe(&data_dir, secs, out.as_deref()).await?;
+            std::process::exit(exit_code);
+        }
+        Command::Stage1 { out } => {
+            let exit_code = stage1_bench::run_stage1_bench(&data_dir, out.as_deref()).await?;
             std::process::exit(exit_code);
         }
     }

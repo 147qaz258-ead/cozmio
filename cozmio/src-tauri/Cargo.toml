@@ -35,6 +35,7 @@ windows = { version = "0.58", features = [
 winrt-notification = "0.5"
 sha256 = "1.5"
 sha2 = "0.10"
+hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
 ulid = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
