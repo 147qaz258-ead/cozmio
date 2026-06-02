@@ -29,15 +29,20 @@ export default function BlogPage() {
         const res = await fetch(`${API_BASE}/cms/volumes`, {
           signal: AbortSignal.timeout(5000),
         });
+        if (!res.ok) {
+          let errData;
+          try { errData = await res.json(); } catch(e) {}
+          throw new Error(`状态码 ${res.status} - ${errData?.message || '未知错误'}`);
+        }
         const data = await res.json();
         if (data.ok && Array.isArray(data.data)) {
           setVolumes(data.data);
         } else {
-          setError("API 返回了异常数据");
+          setError("API 返回了无法解析的异常数据格式");
         }
       } catch (err: any) {
         console.error("Failed to fetch volumes from API:", err);
-        setError("无法连接后端 API，请确保后端服务已启动 (端口 3001)");
+        setError(`无法连接或获取后端内容: ${err.message}`);
       } finally {
         setLoading(false);
       }
