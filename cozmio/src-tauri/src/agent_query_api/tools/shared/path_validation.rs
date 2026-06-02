@@ -9,6 +9,9 @@ use super::super::{ToolContext, ToolError};
 /// Canonicalize `raw` (with `~/.cozmio/...` expansion) and assert it
 /// resolves under `<data_dir>/world` or `<data_dir>/memory`. Returns
 /// the canonical path on success.
+///
+/// On file_not_found, the error includes recovery information:
+/// requested_path, resolved_path, allowed_roots, accepted_path_forms.
 pub fn canonicalize_under_roots(ctx: &ToolContext, raw: &str) -> Result<PathBuf, ToolError> {
     let expanded = expand_tilde_to_data_dir(ctx, raw);
     let canonical = expanded.canonicalize().map_err(|e| {
@@ -17,7 +20,20 @@ pub fn canonicalize_under_roots(ctx: &ToolContext, raw: &str) -> Result<PathBuf,
             std::io::ErrorKind::PermissionDenied => "permission_denied",
             _ => "read_failed",
         };
-        ToolError::new(kind, format!("canonicalize {}: {}", expanded.display(), e))
+        if kind == "file_not_found" {
+            let roots: Vec<String> = ctx
+                .allowed_roots()
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            ToolError::file_not_found_with_recovery(
+                raw,
+                &expanded.display().to_string(),
+                &roots,
+            )
+        } else {
+            ToolError::new(kind, format!("canonicalize {}: {}", expanded.display(), e))
+        }
     })?;
     ensure_under_allowed_roots(ctx, &canonical)?;
     Ok(canonical)
@@ -36,15 +52,28 @@ pub fn canonicalize_dir_under_roots(ctx: &ToolContext, raw: &str) -> Result<Path
     Ok(canonical)
 }
 
-/// Resolve `~/.cozmio/world/...` and `~/.cozmio/memory/...` to the
-/// project's `data_dir` convention so users can paste paths from spec
-/// docs. Anything else is left untouched.
+/// Resolve model-facing Cozmio paths to the project's `data_dir`
+/// convention so tool calls can use either the documented
+/// `~/.cozmio/...` form or the shorter `world/...` / `memory/...`
+/// form shown in context snippets. Anything else is left untouched.
 pub fn expand_tilde_to_data_dir(ctx: &ToolContext, raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/.cozmio/") {
         return ctx.data_dir.join(rest);
     }
     if let Some(rest) = raw.strip_prefix("~\\.cozmio\\") {
         return ctx.data_dir.join(rest);
+    }
+    if let Some(rest) = raw.strip_prefix("world/") {
+        return ctx.data_dir.join("world").join(rest);
+    }
+    if let Some(rest) = raw.strip_prefix("world\\") {
+        return ctx.data_dir.join("world").join(rest);
+    }
+    if let Some(rest) = raw.strip_prefix("memory/") {
+        return ctx.data_dir.join("memory").join(rest);
+    }
+    if let Some(rest) = raw.strip_prefix("memory\\") {
+        return ctx.data_dir.join("memory").join(rest);
     }
     PathBuf::from(raw)
 }
@@ -119,6 +148,15 @@ mod tests {
     }
 
     #[test]
+    fn expand_relative_world_and_memory_forms() {
+        let (_t, ctx) = make_ctx();
+        let world = expand_tilde_to_data_dir(&ctx, "world/current.md");
+        let memory = expand_tilde_to_data_dir(&ctx, "memory/profile.md");
+        assert_eq!(world, ctx.data_dir.join("world").join("current.md"));
+        assert_eq!(memory, ctx.data_dir.join("memory").join("profile.md"));
+    }
+
+    #[test]
     fn longest_non_glob_prefix_stops_at_star() {
         let p = longest_non_glob_prefix(Path::new("/data/world/days/*.md"));
         assert_eq!(p, PathBuf::from("/data/world/days"));
@@ -128,5 +166,63 @@ mod tests {
     fn longest_non_glob_prefix_returns_dot_for_bare_pattern() {
         let p = longest_non_glob_prefix(Path::new("*.md"));
         assert_eq!(p, PathBuf::from("."));
+    }
+
+    #[test]
+    fn file_not_found_error_contains_recovery_info() {
+        let (_t, ctx) = make_ctx();
+        let err = canonicalize_under_roots(&ctx, "world/nope.md").unwrap_err();
+        assert_eq!(err.error_kind, "file_not_found");
+        assert_eq!(err.requested_path, "world/nope.md");
+        assert!(!err.resolved_path.is_empty());
+        assert!(!err.allowed_roots.is_empty());
+        assert!(!err.accepted_path_forms.is_empty());
+        // accepted_path_forms should include both tilde and bare forms.
+        assert!(err.accepted_path_forms.iter().any(|f| f.contains("~/.cozmio")));
+        assert!(err.accepted_path_forms.iter().any(|f| f.starts_with("world/")));
+    }
+
+    #[test]
+    fn file_not_found_error_has_no_semantic_fields() {
+        let (_t, ctx) = make_ctx();
+        let err = canonicalize_under_roots(&ctx, "world/nope.md").unwrap_err();
+        let json = serde_json::to_string(&err).unwrap();
+        for forbidden in ["stuck", "task_stage", "user_intent", "importance", "urgency", "should", "please", "请"] {
+            assert!(
+                !json.contains(forbidden),
+                "error JSON must not contain semantic field '{}'",
+                forbidden
+            );
+        }
+    }
+
+    #[test]
+    fn read_accepts_model_visible_bare_world_path() {
+        let (_t, ctx) = make_ctx();
+        let file = ctx.data_dir.join("world").join("current.md");
+        std::fs::write(&file, "hello").unwrap();
+        let canonical = canonicalize_under_roots(&ctx, "world/current.md").unwrap();
+        assert!(canonical.exists());
+        assert_eq!(std::fs::read_to_string(&canonical).unwrap(), "hello");
+    }
+
+    #[test]
+    fn read_accepts_model_visible_bare_memory_path() {
+        let (_t, ctx) = make_ctx();
+        let file = ctx.data_dir.join("memory").join("profile.md");
+        std::fs::write(&file, "profile").unwrap();
+        let canonical = canonicalize_under_roots(&ctx, "memory/profile.md").unwrap();
+        assert!(canonical.exists());
+        assert_eq!(std::fs::read_to_string(&canonical).unwrap(), "profile");
+    }
+
+    #[test]
+    fn read_accepts_tilde_form_and_bare_form_equally() {
+        let (_t, ctx) = make_ctx();
+        let file = ctx.data_dir.join("world").join("current.md");
+        std::fs::write(&file, "data").unwrap();
+        let c1 = canonicalize_under_roots(&ctx, "~/.cozmio/world/current.md").unwrap();
+        let c2 = canonicalize_under_roots(&ctx, "world/current.md").unwrap();
+        assert_eq!(c1, c2);
     }
 }
