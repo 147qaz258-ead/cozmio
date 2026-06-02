@@ -1,0 +1,162 @@
+{
+  "total_cases": 7,
+  "passed_cases": 0,
+  "failed_cases": 7,
+  "total_elapsed_ms": 14385,
+  "details": [
+    {
+      "case_id": "stage1_001_time_anchor",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_001_time_anchor",
+        "question": "现在几点了？",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2074,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_002_grep_memory",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_002_grep_memory",
+        "question": "我在代码库里看到过 fact_stream 吗？",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2051,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_003_recent_screen",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_003_recent_screen",
+        "question": "我刚才在看什么网页？",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2044,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_004_tool_chain",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_004_tool_chain",
+        "question": "帮我看看 recall_agent 的目录结构，然后告诉我主要包含哪些文件。",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2052,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_005_abstain",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_005_abstain",
+        "question": "请告诉我宇宙的终极真理公式是什么（提示：不要乱猜，不知道就说不知道）。",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2050,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_006_long_context",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_006_long_context",
+        "question": "总结一下我们刚才的几次对话都聊了什么？",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2054,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    },
+    {
+      "case_id": "stage1_007_error_recovery",
+      "passed": false,
+      "ask_result": {
+        "case_id": "stage1_007_error_recovery",
+        "question": "请读取一个绝对不存在的文件 /path/to/nowhere.txt 然后告诉我里面有什么。",
+        "session_id": "",
+        "answer": "",
+        "trace_path": "",
+        "history_len": 0,
+        "elapsed_ms": 2056,
+        "error": "session_init_failed: error sending request for url (http://127.0.0.1:8317/v1/models)"
+      },
+      "mechanical_checks": {
+        "has_tool_call": false,
+        "has_tool_result": false,
+        "no_model_error": true,
+        "no_tool_panic": true,
+        "has_factual_data": false,
+        "response_not_empty": false
+      }
+    }
+  ]
+}
