@@ -77,6 +77,37 @@ pub enum TraceEvent<'a> {
         tool_chars: usize,
         total_chars: usize,
     },
+    ContextBudgetSnapshot {
+        ts_ms: i64,
+        session_id: &'a str,
+        turn_id: &'a str,
+        total_chars: usize,
+        estimated_tokens: usize,
+        section_count: usize,
+        budget_status: &'a str,
+    },
+    ToolResultPruned {
+        ts_ms: i64,
+        step: u32,
+        tool_name: &'a str,
+        original_chars: usize,
+        trace_ref: Option<&'a str>,
+        full_result_path: Option<&'a str>,
+    },
+    HandoffWritten {
+        ts_ms: i64,
+        session_id: &'a str,
+        compact_id: &'a str,
+        source_count: usize,
+        summary_chars: usize,
+        model_generated: bool,
+    },
+    HandoffLoaded {
+        ts_ms: i64,
+        session_id: &'a str,
+        handoff_path: &'a str,
+        summary_chars: usize,
+    },
 }
 
 pub struct TraceWriter {
@@ -187,6 +218,39 @@ pub enum TraceEventOwned {
         chat_chars: usize,
         tool_chars: usize,
         total_chars: usize,
+    },
+    ContextBudgetSnapshot {
+        ts_ms: i64,
+        session_id: String,
+        turn_id: String,
+        total_chars: usize,
+        estimated_tokens: usize,
+        section_count: usize,
+        budget_status: String,
+    },
+    ToolResultPruned {
+        ts_ms: i64,
+        step: u32,
+        tool_name: String,
+        original_chars: usize,
+        #[serde(default)]
+        trace_ref: Option<String>,
+        #[serde(default)]
+        full_result_path: Option<String>,
+    },
+    HandoffWritten {
+        ts_ms: i64,
+        session_id: String,
+        compact_id: String,
+        source_count: usize,
+        summary_chars: usize,
+        model_generated: bool,
+    },
+    HandoffLoaded {
+        ts_ms: i64,
+        session_id: String,
+        handoff_path: String,
+        summary_chars: usize,
     },
 }
 

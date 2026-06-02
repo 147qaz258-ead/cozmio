@@ -1,21 +1,32 @@
-//! Context Bundle Builder — Consumption Ladder assembly for the Recall Agent.
+//! Context Bundle Builder — Progressive Loading assembly for the Recall Agent.
 //!
-//! Assembles world/session/compact/daily/profile/skill excerpts into
+//! Assembles world/session/compact/daily/handoff excerpts into
 //! a Markdown context block for the Recall Agent's system prompt.
 //!
 //! The bundle replaces the `<world-snapshot>` placeholder in `system.md`
 //! with actual file content so the model knows what world facts exist
 //! and can use `read` / `grep` / `glob` to drill deeper.
 //!
-//! Consumption Ladder:
-//!   L-1: context spine (full content, max 8 KB)
-//!   L0:  world/current.md (max 2000 chars) + current session history
-//!   L1:  world/sessions/<session-id>.md (max 3000 chars)
-//!   L2:  latest compact summary (max 6000 chars) + session summary (max 4000 chars)
-//!   L3:  daily summaries (paths only)
-//!   L4:  profile.md, skills/*.md (paths only)
+//! Progressive Loading (Plan 14 RP-4):
+//!   L1 (always loaded):
+//!     - Memory Spine excerpt (hard cap)
+//!     - Branch index summary from tree_index.json
+//!     - Latest handoff path + excerpt
+//!     - Project memory meta (path + mtime + chars)
+//!   L2 (loaded when under budget):
+//!     - Small project memory full content
+//!     - Session summary excerpt
+//!     - Compact summary excerpt
+//!     - Current world excerpt
+//!   L3 (loaded by tool only — not injected):
+//!     - Full branch / chunk / project memory / handoff
+//!     - Raw world files (current.md, days/*.md, sessions/*.md)
+//!
+//! Profile and skills are NOT default-injected. They are available
+//! via `read` / `grep` tools when the model needs them.
 //!
 //! Anchors:
+//! - `docs/superpowers/plans/2026-06-02-stage1-14-runtime-context-compressor-and-progressive-loading-plan.md` RP-4
 //! - `docs/superpowers/plans/2026-05-31-stage1-02-biological-memory-compression-plan.md` RP-1
 //! - `docs/superpowers/specs/2026-05-31-stage1-context-compression-and-world-agent-design.md` §4
 //!
@@ -69,21 +80,79 @@ pub fn build_context_bundle_for_session(data_dir: &Path, session_id: &str) -> St
     let world_root = data_dir.join("world");
     let mut parts: Vec<String> = Vec::new();
 
-    // ---- L-1: Context Spine ----
-    let spine_path = memory_root.join("context_spine.md");
+    // ---- L-1: Memory Spine (new) + Branch Index ----
+    let spine_path = memory_root.join("spine.md");
     match read_truncated_chars(&spine_path, SPINE_MAX_CHARS) {
         Some(content) => {
             parts.push(format!(
-                "## Cozmio Context Spine\n\n来源：{}\n{}",
+                "## Memory Spine\n\n来源：{}\n{}",
                 tilde_path(&spine_path, data_dir),
                 content
             ));
         }
         None => {
-            parts.push(
-                "## Cozmio Context Spine\n\n（context_spine.md 不存在。）\n".to_string(),
-            );
+            // Fallback: try old context_spine.md for backward compatibility
+            let old_spine = memory_root.join("context_spine.md");
+            match read_truncated_chars(&old_spine, SPINE_MAX_CHARS) {
+                Some(content) => {
+                    parts.push(format!(
+                        "## Memory Spine (legacy)\n\n来源：{}\n{}",
+                        tilde_path(&old_spine, data_dir),
+                        content
+                    ));
+                }
+                None => {
+                    parts.push(
+                        "## Memory Spine\n\n（spine.md 不存在。用 memory_runtime::bootstrap 创建。）\n"
+                            .to_string(),
+                    );
+                }
+            }
         }
+    }
+
+    // Branch index summary from tree_index.json
+    let tree_index_path = memory_root.join("tree_index.json");
+    if let Ok(data) = std::fs::read_to_string(&tree_index_path) {
+        if let Ok(idx) = serde_json::from_str::<serde_json::Value>(&data) {
+            let branches = idx
+                .get("branches")
+                .and_then(|b| b.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|entry| {
+                            let path = entry.get("path")?.as_str()?;
+                            let size = entry.get("byte_size")?.as_u64()?;
+                            let refs = entry
+                                .get("source_ref_count")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0);
+                            Some(format!("- {} ({:.1} KB, {} refs)", path, size as f64 / 1024.0, refs))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            if !branches.is_empty() {
+                parts.push(format!("## Branch Index\n\n{}", branches));
+            }
+        }
+    }
+
+    // ---- L1: Latest Handoff (Plan 14 RP-4) ----
+    // Handoff summaries are model-generated context compressions from
+    // previous turns. Always load the latest handoff path + excerpt.
+    let handoff_dir = memory_root.join("handoffs").join(session_id);
+    if let Some(handoff_path) = find_latest_handoff_md(&handoff_dir) {
+        let excerpt = read_truncated_chars(&handoff_path, 2000);
+        let mut handoff_section = format!(
+            "## Latest Handoff\n\n来源：{}",
+            tilde_path(&handoff_path, data_dir),
+        );
+        if let Some(ref content) = excerpt {
+            handoff_section.push_str(&format!("\n{}", content));
+        }
+        parts.push(handoff_section);
     }
 
     // ---- Project Memory ----
@@ -220,41 +289,65 @@ pub fn build_context_bundle_for_session(data_dir: &Path, session_id: &str) -> St
         parts.push(daily_lines.join("\n"));
     }
 
-    // ---- L4: Profile + skills paths ----
-    let profile_path = memory_root.join("profile.md");
-    let skills_dir = memory_root.join("skills");
-    let skill_files = find_skill_files(&skills_dir, MAX_SKILL_FILES);
+    // ---- Inhabited World Entry ----
+    // Instead of an imperative checklist, we describe the world the agent
+    // is already living in. The model decides whether/when to reach out.
+    let current_path_ref = world_root.join("current.md");
+    let current_freshness = freshness_description(&current_path_ref);
+    let world_entry = format!(
+        "\n## 你当前所在的世界\n\n\
+         你现在在 Cozmio 的本地世界里。\n\n\
+         原始世界证据的当前入口是：\n\
+         ~/.cozmio/world/current.md\n\
+         {}\n\n\
+         今天的连续时间线在：\n\
+         ~/.cozmio/world/days/{}.md\n\n\
+         本会话的时间线在：\n\
+         ~/.cozmio/world/sessions/<session-id>.md\n\n\
+         这些文件是证据层，不是长期记忆入口。\
+         当 Memory Spine 和 Branch Index 不能回答时，你可以伸手查看这些文件。\
+         工具返回的是这个世界里的事实，不是结论。\n",
+        current_freshness,
+        chrono::Local::now().format("%Y-%m-%d"),
+    );
+    parts.push(world_entry);
 
-    let mut durable_parts: Vec<String> = Vec::new();
-    if profile_path.exists() {
-        durable_parts.push(format!(
-            "- Profile: {}",
-            tilde_path(&profile_path, data_dir)
+    // ---- Memory Entrances ----
+    let mut memory_lines: Vec<String> = Vec::new();
+    memory_lines.push(format!("- {}", tilde_path(&spine_path, data_dir)));
+    if tree_index_path.exists() {
+        memory_lines.push(format!("- {}", tilde_path(&tree_index_path, data_dir)));
+    }
+    let branches_dir = memory_root.join("branches");
+    if branches_dir.exists() {
+        let count = std::fs::read_dir(&branches_dir)
+            .ok()
+            .map(|entries| entries.filter_map(|e| e.ok()).count())
+            .unwrap_or(0);
+        memory_lines.push(format!("- ~/.cozmio/memory/branches/ ({} 个入口)", count));
+    }
+    let chunks_dir = memory_root.join("chunks");
+    if chunks_dir.exists() {
+        let count = std::fs::read_dir(&chunks_dir)
+            .ok()
+            .map(|entries| entries.filter_map(|e| e.ok()).count())
+            .unwrap_or(0);
+        memory_lines.push(format!("- ~/.cozmio/memory/chunks/ ({} 个入口)", count));
+    }
+    // Latest curator run digest.
+    let runs_dir = data_dir.join("memory").join("curator_runs");
+    if let Some(latest_run) = find_latest_run_digest(&runs_dir) {
+        memory_lines.push(format!(
+            "- 最近一次记忆整理：{}",
+            tilde_path(&latest_run, data_dir)
         ));
     }
-    if !skill_files.is_empty() {
-        durable_parts.push("Skills:".to_string());
-        for p in &skill_files {
-            durable_parts.push(format!("  - {}", tilde_path(p, data_dir)));
-        }
+    if !memory_lines.is_empty() {
+        parts.push(format!(
+            "## 你已经拥有的长期记忆入口\n\n{}",
+            memory_lines.join("\n")
+        ));
     }
-    if !durable_parts.is_empty() {
-        parts.push(durable_parts.join("\n"));
-    }
-
-    // ---- How To Ground Answers ----
-    parts.push(
-        "\n## 查证顺序\n\n\
-         1. 先读当前 world/current.md。\n\
-         2. 再读最近 session md。\n\
-         3. 再读 compact/session summary。\n\
-         4. 需要原始证据时 grep world/days 或 world/sessions。\n\
-         \n\
-         如果摘要不足以回答，请用 grep 在 ~/.cozmio/world/days、\
-         ~/.cozmio/world/sessions 或 ~/.cozmio/memory 中查关键词；\
-         再用 read 读取命中的文件片段。\n"
-            .to_string(),
-    );
 
     if parts.is_empty() {
         "（世界文件为空，尚未记录任何屏幕活动。）".to_string()
@@ -356,6 +449,62 @@ fn find_skill_files(skills_dir: &Path, max_count: usize) -> Vec<PathBuf> {
     files.into_iter().take(max_count).collect()
 }
 
+/// Describe the freshness of a file as a mechanical fact.
+/// Returns a human-readable string like "最新写入时间是 2 分钟前" or
+/// "该文件不存在" for the inhabited world entry.
+fn freshness_description(path: &Path) -> String {
+    match std::fs::metadata(path) {
+        Ok(meta) => match meta.modified() {
+            Ok(mtime) => {
+                let now = std::time::SystemTime::now();
+                let age = now.duration_since(mtime).unwrap_or_default();
+                let secs = age.as_secs();
+                if secs < 60 {
+                    format!("最新写入时间是 {} 秒前。", secs)
+                } else if secs < 3600 {
+                    format!("最新写入时间是 {} 分钟前。", secs / 60)
+                } else {
+                    format!("最新写入时间是 {} 小时前。", secs / 3600)
+                }
+            }
+            Err(_) => "（无法读取文件修改时间。）".to_string(),
+        },
+        Err(_) => "（该文件尚不存在。）".to_string(),
+    }
+}
+
+/// Find the latest run digest in `memory_curator/runs/`.
+fn find_latest_run_digest(runs_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(runs_dir).ok()?;
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|e| e == "md").unwrap_or(false))
+        .collect();
+    files.sort();
+    files.pop()
+}
+
+/// Find the latest handoff `.md` file in a session's handoff directory.
+/// Excludes `.packet.json` and `.prompt.md` files.
+fn find_latest_handoff_md(handoff_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(handoff_dir).ok()?;
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().map(|e| e == "md").unwrap_or(false)
+                && !p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.ends_with(".packet") || s.ends_with(".prompt"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+    files.pop()
+}
+
 /// Convert an absolute path to a tilde-relative path for display.
 fn tilde_path(path: &Path, data_dir: &Path) -> String {
     let path_str = path.display().to_string();
@@ -422,13 +571,13 @@ mod tests {
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
         std::fs::write(
-            memory.join("context_spine.md"),
-            "# Cozmio Context Spine\n\ngenerated_at: 2026-05-31\n\n## Now\n\n- test entry\n",
+            memory.join("spine.md"),
+            "# Memory Spine\n\ngenerated_at: 2026-05-31\n\n## Now\n\n- test entry\n",
         )
         .unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("Cozmio Context Spine"));
+        assert!(bundle.contains("Memory Spine"));
         assert!(bundle.contains("test entry"));
     }
 
@@ -499,12 +648,12 @@ mod tests {
     }
 
     #[test]
-    fn build_context_bundle_has_grounding_instructions() {
+    fn build_context_bundle_has_inhabited_world_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("查证顺序"));
-        assert!(bundle.contains("world/current.md"));
-        assert!(bundle.contains("grep"));
+        assert!(bundle.contains("你当前所在的世界"));
+        assert!(bundle.contains("~/.cozmio/world/current.md"));
+        assert!(bundle.contains("伸手查看"));
         assert!(bundle.contains("world/days"));
     }
 
@@ -512,9 +661,9 @@ mod tests {
     fn build_context_bundle_empty_when_no_files() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = build_context_bundle(tmp.path());
-        // Should have at least the spine placeholder and grounding instructions
+        // Should have at least the spine placeholder and inhabited world entry
         assert!(
-            bundle.contains("暂无") || bundle.contains("不存在") || bundle.contains("查证顺序")
+            bundle.contains("暂无") || bundle.contains("不存在") || bundle.contains("你当前所在的世界")
         );
     }
 
@@ -655,10 +804,10 @@ mod tests {
     #[test]
     fn tilde_path_converts_correctly() {
         let data_dir = Path::new("C:\\Users\\test\\AppData\\Local\\cozmio");
-        let full = Path::new("C:\\Users\\test\\AppData\\Local\\cozmio\\memory\\context_spine.md");
+        let full = Path::new("C:\\Users\\test\\AppData\\Local\\cozmio\\memory\\spine.md");
         assert_eq!(
             tilde_path(full, data_dir),
-            "~/.cozmio/memory/context_spine.md"
+            "~/.cozmio/memory/spine.md"
         );
     }
 
@@ -715,16 +864,82 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
-        std::fs::write(memory.join("context_spine.md"), "# Spine\n\nspine content\n").unwrap();
+        std::fs::write(memory.join("spine.md"), "# Spine\n\nspine content\n").unwrap();
         std::fs::write(memory.join("project.md"), "# Project\n\nproject content\n").unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        let spine_pos = bundle.find("Cozmio Context Spine").unwrap();
+        let spine_pos = bundle.find("Memory Spine").unwrap();
         let project_pos = bundle.find("Project Memory").unwrap();
         assert!(
             spine_pos < project_pos,
             "Project Memory must appear after Context Spine"
         );
+    }
+
+    #[test]
+    fn build_context_bundle_inhabited_world_shows_freshness_fact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let world = tmp.path().join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("current.md"), "# content\n").unwrap();
+
+        let bundle = build_context_bundle(tmp.path());
+        // Should show some freshness fact (seconds ago).
+        assert!(
+            bundle.contains("秒前") || bundle.contains("分钟前"),
+            "inhabited world entry must show freshness fact"
+        );
+    }
+
+    #[test]
+    fn build_context_bundle_lists_memory_entrances() {
+        let tmp = tempfile::tempdir().unwrap();
+        let memory = tmp.path().join("memory");
+        let facts = memory.join("facts");
+        std::fs::create_dir_all(&facts).unwrap();
+        std::fs::write(memory.join("profile.md"), "# Profile\n").unwrap();
+        std::fs::write(facts.join("one.md"), "# Fact\n").unwrap();
+
+        let bundle = build_context_bundle(tmp.path());
+        assert!(bundle.contains("长期记忆入口"));
+        assert!(bundle.contains("profile.md"));
+        assert!(bundle.contains("facts/"));
+        assert!(bundle.contains("1 个文件"));
+    }
+
+    #[test]
+    fn freshness_description_reports_seconds_for_recent_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("test.md");
+        std::fs::write(&file, "content").unwrap();
+        let desc = freshness_description(&file);
+        assert!(desc.contains("秒前") || desc.contains("分钟前"));
+    }
+
+    #[test]
+    fn freshness_description_handles_missing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let desc = freshness_description(&tmp.path().join("missing.md"));
+        assert!(desc.contains("尚不存在"));
+    }
+
+    #[test]
+    fn find_latest_run_digest_returns_newest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runs = tmp.path().join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::write(runs.join("run-a.md"), "# Run A\n").unwrap();
+        std::fs::write(runs.join("run-b.md"), "# Run B\n").unwrap();
+        let latest = find_latest_run_digest(&runs);
+        assert!(latest.is_some());
+        // Should be the last one alphabetically (run-b.md).
+        assert!(latest.unwrap().ends_with("run-b.md"));
+    }
+
+    #[test]
+    fn find_latest_run_digest_returns_none_for_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(find_latest_run_digest(&tmp.path().join("runs")).is_none());
     }
 
     #[test]

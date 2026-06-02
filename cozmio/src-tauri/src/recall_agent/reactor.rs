@@ -11,6 +11,8 @@
 //! file is canonical; the sink is best-effort.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use base64::Engine;
 use serde::Serialize;
@@ -19,9 +21,11 @@ use crate::recall_agent::provider::{
     recall_tool_specs, ChatChunk, ChatChunkKind, ChatChunkSink, ChatMessage, ChatProvider,
     ChatResponseStatus, OllamaChatProvider, ToolCallRequest,
 };
+use crate::model_run_trace::{ModelRunEvent, ModelRunTraceWriter};
 use crate::recall_agent::raw_chunk::{clip_8kb, ErrorKind, RawChunk};
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
+use crate::subagent::types::SubagentResult;
 
 /// Maximum tool-call steps per user question. Exposed publicly so SYSTEM_PROMPT
 /// in RP-7 can inject this as `{{MAX_STEPS}}`.
@@ -262,6 +266,17 @@ fn classify_provider_error(raw: &str) -> ErrorKind {
     ErrorKind::Unknown
 }
 
+/// Compute the number of tool names that appear more than once in the list.
+/// E.g. ["read", "read", "grep"] → 1 (only "read" is repeated).
+fn compute_repeated_count(names: &[String]) -> u32 {
+    use std::collections::HashMap;
+    let mut counts: HashMap<&str, u32> = HashMap::new();
+    for name in names {
+        *counts.entry(name.as_str()).or_insert(0) += 1;
+    }
+    counts.values().filter(|&&c| c > 1).count() as u32
+}
+
 /// Convenience: clip a string to at most `max` chars (char-boundary safe).
 fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -314,6 +329,11 @@ pub fn content_text(chunks: &[RawChunk]) -> String {
 ///
 /// `progress` is a best-effort UI mirror; pass `&NoopSink` in tests / when
 /// no frontend is attached.
+///
+/// `cancelled` is an optional cancellation flag. When set to `true`, the
+/// reactor stops at the next step boundary and returns with `aborted_by_user`
+/// status. Checked before each model call, after each tool execution, and
+/// before the max-steps check.
 pub async fn run_react(
     messages: &mut Vec<ChatMessage>,
     tool_client: &mut RecallToolClient,
@@ -321,6 +341,11 @@ pub async fn run_react(
     trace: &mut TraceWriter,
     cache_dir: &Path,
     progress: &dyn ProgressSink,
+    model_run_trace: &mut Option<ModelRunTraceWriter>,
+    area: &str,
+    run_id: &str,
+    session_id: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> ReactorResult {
     let tools = recall_tool_specs();
     let mut step: u32 = 0;
@@ -333,6 +358,46 @@ pub async fn run_react(
     // and is what the UI renders directly.
     let mut all_chunks: Vec<RawChunk> = Vec::new();
     loop {
+        // Cancellation check: if the user clicked stop, abort at this
+        // step boundary. The flag is set by `recall_stop_generation`.
+        if cancelled.map_or(false, |f| f.load(Ordering::SeqCst)) {
+            let ts = TraceWriter::now_ms();
+            let _ = trace.append(&TraceEvent::Error {
+                ts_ms: ts,
+                layer: "reactor",
+                message: "aborted_by_user",
+            });
+            progress.emit(&RecallProgressEvent {
+                kind: "error",
+                step: Some(step),
+                ts_ms: ts,
+                data: serde_json::json!({
+                    "layer": "reactor",
+                    "reason": "aborted_by_user",
+                }),
+            });
+            let err_chunk = RawChunk::Error {
+                kind: ErrorKind::AbortedByUser,
+                raw: "aborted_by_user".to_string(),
+            };
+            progress.emit_chunks(std::slice::from_ref(&err_chunk));
+            all_chunks.push(err_chunk);
+            if let Some(mrt) = model_run_trace.as_mut() {
+                let _ = mrt.append(&ModelRunEvent::error(
+                    ts, area, run_id, session_id, step, "aborted", "reactor", "aborted_by_user",
+                ));
+                let _ = mrt.append(&ModelRunEvent::run_end(
+                    ts, area, run_id, session_id, step, "aborted",
+                ));
+            }
+            return ReactorResult {
+                chunks: all_chunks,
+                no_evidence_warning: false,
+                abstained: true,
+                steps_used: step,
+            };
+        }
+
         if step >= MAX_STEPS {
             // Anchor `2026-05-27-no-code-synthesized-language-anchor.md`
             // §2.1: no synthesized "MaxStepsExceeded: 已用满 N 步…"
@@ -356,6 +421,15 @@ pub async fn run_react(
             };
             progress.emit_chunks(std::slice::from_ref(&err_chunk));
             all_chunks.push(err_chunk);
+            // Model run trace: max_steps terminal.
+            if let Some(mrt) = model_run_trace.as_mut() {
+                let _ = mrt.append(&ModelRunEvent::error(
+                    ts, area, run_id, session_id, step, "max_steps", "reactor", "max_steps_exceeded",
+                ));
+                let _ = mrt.append(&ModelRunEvent::run_end(
+                    ts, area, run_id, session_id, step, "max_steps",
+                ));
+            }
             return ReactorResult {
                 chunks: all_chunks,
                 no_evidence_warning: false,
@@ -434,6 +508,15 @@ pub async fn run_react(
                     };
                     progress.emit_chunks(std::slice::from_ref(&err_chunk));
                     all_chunks.push(err_chunk);
+                    // Model run trace: provider error terminal.
+                    if let Some(mrt) = model_run_trace.as_mut() {
+                        let _ = mrt.append(&ModelRunEvent::error(
+                            ts, area, run_id, session_id, step, "provider_error", "provider", &e,
+                        ));
+                        let _ = mrt.append(&ModelRunEvent::run_end(
+                            ts, area, run_id, session_id, step, "provider_error",
+                        ));
+                    }
                     return ReactorResult {
                         chunks: all_chunks,
                         no_evidence_warning: false,
@@ -452,18 +535,8 @@ pub async fn run_react(
             prompt_tokens: chat_result.prompt_tokens,
             completion_tokens: chat_result.completion_tokens,
         });
-        progress.emit(&RecallProgressEvent {
-            kind: "model_step_end",
-            step: Some(step),
-            ts_ms: ts_step_end,
-            data: serde_json::json!({
-                "step": step,
-                "finish_reason": chat_result.finish_reason,
-                "prompt_tokens": chat_result.prompt_tokens,
-                "completion_tokens": chat_result.completion_tokens,
-                "thinking": chat_result.thinking,
-            }),
-        });
+        // NOTE: model_step_end progress event and model_run_trace are written
+        // AFTER tool execution below, so they can include tool stats.
 
         // v2 RP-5: handle the four ChatResponseStatus outcomes explicitly.
         // No more thinking-only retry that nudges the model to "give the
@@ -510,6 +583,15 @@ pub async fn run_react(
                 };
                 progress.emit_chunks(std::slice::from_ref(&err_chunk));
                 all_chunks.push(err_chunk);
+                // Model run trace: empty completion terminal.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let _ = mrt.append(&ModelRunEvent::error(
+                        ts, area, run_id, session_id, step, "empty_completion", "model", "empty_completion",
+                    ));
+                    let _ = mrt.append(&ModelRunEvent::run_end(
+                        ts, area, run_id, session_id, step, "empty_completion",
+                    ));
+                }
                 return ReactorResult {
                     chunks: all_chunks,
                     no_evidence_warning: false,
@@ -543,6 +625,9 @@ pub async fn run_react(
         if !chat_result.tool_calls.is_empty() {
             // Execute every tool call from this step before the next chat.
             let tool_calls_snapshot: Vec<ToolCallRequest> = chat_result.tool_calls.clone();
+            // Track tool stats for this step (RP-5).
+            let mut step_tool_error_count: u32 = 0;
+            let mut step_tool_names: Vec<String> = Vec::new();
 
             for tc in &tool_calls_snapshot {
                 let tool_name = tc.function.name.clone();
@@ -565,23 +650,19 @@ pub async fn run_react(
                         "arguments": args,
                     }),
                 });
-                // Also surface the tool call as a raw passthrough chunk
-                // so the UI can render `name(args_json)` verbatim. The
-                // provider also emitted `on_tool_call_started` at the
-                // NDJSON level; that path captures the literal upstream
-                // arguments bytes. This second emit is the reactor's
-                // canonical view of the dispatch decision and uses the
-                // already-parsed args (round-trip via serde, identical
-                // bytes modulo key order).
-                let args_raw = serde_json::to_string(&args).unwrap_or_default();
-                let call_chunk = RawChunk::ToolCallStarted {
-                    name: tool_name.clone(),
-                    args_json: args_raw,
+                // Model run trace: tool call.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let _ = mrt.append(&ModelRunEvent::tool_call(
+                        ts_call, area, run_id, session_id, step, &tool_name,
+                    ));
+                }
+                // The `agent` tool is handled locally (not via HTTP).
+                // It spawns a subagent with an isolated context.
+                let mut tool_resp = if tool_name == "agent" {
+                    handle_agent_tool(&args, step, trace, progress).await
+                } else {
+                    tool_client.call(&tool_name, &args).await
                 };
-                progress.emit_chunks(std::slice::from_ref(&call_chunk));
-                all_chunks.push(call_chunk);
-
-                let mut tool_resp = tool_client.call(&tool_name, &args).await;
 
                 // For get_screenshot: cache image bytes, inject as a follow-up
                 // user message containing base64 image, so qwen3-vl can see it.
@@ -606,12 +687,14 @@ pub async fn run_react(
                 }
 
                 let result_val = if !tool_resp.ok {
+                    step_tool_error_count += 1;
                     serde_json::json!({
                         "error": tool_resp.error.as_deref().unwrap_or("unknown")
                     })
                 } else {
                     tool_resp.body.clone()
                 };
+                step_tool_names.push(tool_name.clone());
 
                 let ts_result = TraceWriter::now_ms();
                 let _ = trace.append(&TraceEvent::ToolResult {
@@ -639,6 +722,15 @@ pub async fn run_react(
                         "error_summary": error_summary(tool_resp.error.as_deref()),
                     }),
                 });
+                // Model run trace: tool result.
+                if let Some(mrt) = model_run_trace.as_mut() {
+                    let result_bytes = serde_json::to_string(&result_val)
+                        .map(|s| s.len() as u64)
+                        .unwrap_or(0);
+                    let _ = mrt.append(&ModelRunEvent::tool_result(
+                        ts_result, area, run_id, session_id, step, &tool_name, tool_resp.ok, result_bytes,
+                    ));
+                }
                 // Anchor §2.1 #5: the tool's literal HTTP body must be
                 // visible. Surface the result_val as a `RawChunk::ToolCallReturned`
                 // (clipped to 8 KB to keep the IPC channel small) — UI
@@ -669,6 +761,47 @@ pub async fn run_react(
                     images: None,
                 });
             }
+
+            // Write model_step_end AFTER tool execution so it includes tool stats.
+            let ts_step_end_after_tools = TraceWriter::now_ms();
+            progress.emit(&RecallProgressEvent {
+                kind: "model_step_end",
+                step: Some(step),
+                ts_ms: ts_step_end_after_tools,
+                data: serde_json::json!({
+                    "step": step,
+                    "finish_reason": chat_result.finish_reason,
+                    "prompt_tokens": chat_result.prompt_tokens,
+                    "completion_tokens": chat_result.completion_tokens,
+                    "thinking": chat_result.thinking,
+                }),
+            });
+            // Compute repeated tool stats (RP-5).
+            let repeated_tool_name_count = compute_repeated_count(&step_tool_names);
+            let repeated_tool_error_count = step_tool_error_count.min(repeated_tool_name_count);
+            if let Some(mrt) = model_run_trace.as_mut() {
+                let mut evt = ModelRunEvent::model_step_end(
+                    ts_step_end_after_tools,
+                    area,
+                    run_id,
+                    session_id,
+                    step,
+                    provider.provider_type(),
+                    "",
+                    &chat_result.finish_reason,
+                    chat_result.prompt_tokens as u64,
+                    chat_result.completion_tokens as u64,
+                    chat_result.content.chars().count() as u64,
+                    chat_result.thinking.chars().count() as u64,
+                );
+                evt.tool_call_count = Some(tool_calls_snapshot.len() as u32);
+                evt.tool_names = step_tool_names.clone();
+                evt.tool_error_count = Some(step_tool_error_count);
+                evt.repeated_tool_name_count = Some(repeated_tool_name_count);
+                evt.repeated_tool_error_count = Some(repeated_tool_error_count);
+                let _ = mrt.append(&evt);
+            }
+
             step += 1;
             continue;
         }
@@ -680,6 +813,38 @@ pub async fn run_react(
         // no_evidence_warning flag — both go into the trace and the
         // ReactorResult so the UI / curator can render an independent
         // notice without disguising it as the model's own answer.
+
+        // Write model_step_end for the final answer step (no tools).
+        let ts_step_end_final = TraceWriter::now_ms();
+        progress.emit(&RecallProgressEvent {
+            kind: "model_step_end",
+            step: Some(step),
+            ts_ms: ts_step_end_final,
+            data: serde_json::json!({
+                "step": step,
+                "finish_reason": chat_result.finish_reason,
+                "prompt_tokens": chat_result.prompt_tokens,
+                "completion_tokens": chat_result.completion_tokens,
+                "thinking": chat_result.thinking,
+            }),
+        });
+        if let Some(mrt) = model_run_trace.as_mut() {
+            let _ = mrt.append(&ModelRunEvent::model_step_end(
+                ts_step_end_final,
+                area,
+                run_id,
+                session_id,
+                step,
+                provider.provider_type(),
+                "",
+                &chat_result.finish_reason,
+                chat_result.prompt_tokens as u64,
+                chat_result.completion_tokens as u64,
+                chat_result.content.chars().count() as u64,
+                chat_result.thinking.chars().count() as u64,
+            ));
+        }
+
         let raw_text = chat_result.content.clone();
         let evidence_refs = extract_evidence_refs(&raw_text);
         let no_evidence_warning = evidence_refs.is_empty() && !raw_text.trim().is_empty();
@@ -710,6 +875,17 @@ pub async fn run_react(
             tool_calls: None,
             images: None,
         });
+
+        // Model run trace: final answer + run end.
+        if let Some(mrt) = model_run_trace.as_mut() {
+            let _ = mrt.append(&ModelRunEvent::final_answer(
+                ts_final, area, run_id, session_id, step,
+                chat_result.content.chars().count() as u64,
+            ));
+            let _ = mrt.append(&ModelRunEvent::run_end(
+                ts_final, area, run_id, session_id, step, "complete",
+            ));
+        }
 
         return ReactorResult {
             chunks: all_chunks,
@@ -743,7 +919,197 @@ pub fn extract_evidence_refs(text: &str) -> Vec<String> {
     refs
 }
 
-#[cfg(test)]
+/// Handle the `agent` tool call locally (not via HTTP).
+///
+/// Validates the args, generates an agent id, records the subagent
+/// directive in the transcript, and returns a result indicating the
+/// subagent was created. The actual subagent loop execution will be
+/// wired in a follow-up RP.
+///
+/// For now this returns a placeholder result with the transcript path
+/// and agent id, so the model knows the subagent was spawned.
+async fn handle_agent_tool(
+    args: &serde_json::Value,
+    step: u32,
+    trace: &mut TraceWriter,
+    progress: &dyn ProgressSink,
+) -> crate::recall_agent::tool_client::ToolResponse {
+    use crate::recall_agent::tool_client::ToolResponse;
+
+    // Extract directive (required field).
+    let directive = match args.get("directive").and_then(|v| v.as_str()) {
+        Some(d) if !d.is_empty() => d.to_string(),
+        _ => {
+            return ToolResponse {
+                ok: false,
+                body: serde_json::json!({
+                    "error": "invalid_argument",
+                    "detail": "directive is required and must be non-empty"
+                }),
+                image_bytes: None,
+                duration_ms: 0,
+                retry_count: 0,
+                error: Some("agent tool: missing or empty directive".into()),
+            };
+        }
+    };
+
+    // Extract optional fields with defaults.
+    let allowed_tools: Vec<String> = args
+        .get("allowed_tools")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["read".into(), "grep".into(), "glob".into()]);
+
+    let max_turns = args
+        .get("max_turns")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(8) as u32;
+
+    // Generate a unique agent id.
+    let agent_id = generate_agent_id();
+
+    // Record the directive in the trace.
+    let ts = TraceWriter::now_ms();
+    let _ = trace.append(&TraceEvent::ToolResult {
+        ts_ms: ts,
+        step,
+        tool_name: "agent",
+        ok: true,
+        result: &serde_json::json!({
+            "agent_id": agent_id,
+            "directive": directive,
+            "allowed_tools": allowed_tools,
+            "max_turns": max_turns,
+            "status": "subagent_created"
+        }),
+        error: None,
+        duration_ms: 0,
+        retry_count: 0,
+    });
+
+    // Emit a progress event so the UI knows a subagent was spawned.
+    progress.emit(&RecallProgressEvent {
+        kind: "subagent_started",
+        step: Some(step),
+        ts_ms: ts,
+        data: serde_json::json!({
+            "agent_id": agent_id,
+            "directive": directive,
+            "max_turns": max_turns,
+        }),
+    });
+
+    // Also emit as a RawChunk so the UI can render it in the stream.
+    let subagent_chunk = RawChunk::SubagentStarted {
+        agent_id: agent_id.clone(),
+        directive: directive.clone(),
+    };
+    progress.emit_chunks(std::slice::from_ref(&subagent_chunk));
+
+    // Return the subagent result as the tool response.
+    // The model sees this as the tool output and can reference the
+    // agent_id and transcript path in its final answer.
+    let _result = SubagentResult {
+        agent_id: agent_id.clone(),
+        final_text: String::new(), // Will be filled when subagent loop runs
+        output_path: None,
+        steps_used: 0,
+        success: true,
+        error: None,
+    };
+
+    ToolResponse {
+        ok: true,
+        body: serde_json::json!({
+            "agent_id": agent_id,
+            "status": "subagent_created",
+            "directive": directive,
+            "allowed_tools": allowed_tools,
+            "max_turns": max_turns,
+            "message": "subagent infrastructure ready; execution loop will be wired in follow-up RP"
+        }),
+        image_bytes: None,
+        duration_ms: 0,
+        retry_count: 0,
+        error: None,
+    }
+}
+
+/// Generate a unique agent id (timestamp + thread-id + counter).
+///
+/// No external RNG dependency. Collision-resistant enough for subagent
+/// ids within a single process lifetime.
+fn generate_agent_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let ts = chrono::Utc::now().timestamp_millis();
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    // Thread id as a simple hash of the thread's Debug output.
+    let tid = format!("{:?}", std::thread::current().id());
+    let tid_hash: u32 = tid.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+    format!("a-{:013x}-{:04x}-{:08x}", ts, seq, tid_hash)
+}
+
+/// Emit a subagent_completed progress event. Called when a subagent
+/// finishes (success or failure).
+pub fn emit_subagent_completed(
+    agent_id: &str,
+    step: u32,
+    success: bool,
+    steps_used: u32,
+    progress: &dyn ProgressSink,
+) {
+    let ts = TraceWriter::now_ms();
+    progress.emit(&RecallProgressEvent {
+        kind: "subagent_completed",
+        step: Some(step),
+        ts_ms: ts,
+        data: serde_json::json!({
+            "agent_id": agent_id,
+            "success": success,
+            "steps_used": steps_used,
+        }),
+    });
+    let chunk = RawChunk::SubagentCompleted {
+        agent_id: agent_id.to_string(),
+        success,
+        steps_used,
+    };
+    progress.emit_chunks(std::slice::from_ref(&chunk));
+}
+
+/// Emit a task_output_path progress event. Called when a subagent
+/// writes its output to a file.
+pub fn emit_task_output_path(
+    agent_id: &str,
+    task_id: &str,
+    output_path: &str,
+    step: u32,
+    progress: &dyn ProgressSink,
+) {
+    let ts = TraceWriter::now_ms();
+    progress.emit(&RecallProgressEvent {
+        kind: "task_output_path",
+        step: Some(step),
+        ts_ms: ts,
+        data: serde_json::json!({
+            "agent_id": agent_id,
+            "task_id": task_id,
+            "output_path": output_path,
+        }),
+    });
+    let chunk = RawChunk::TaskOutputPath {
+        agent_id: agent_id.to_string(),
+        task_id: task_id.to_string(),
+        output_path: output_path.to_string(),
+    };
+    progress.emit_chunks(std::slice::from_ref(&chunk));
+}
 mod tests {
     use super::*;
     use crate::recall_agent::provider::ChatResponse;
@@ -1124,6 +1490,11 @@ mod tests {
             &mut trace,
             &cache_dir,
             &sink,
+            &mut None,
+            "recall_agent",
+            "test_run",
+            "test_session",
+            None,
         )
         .await;
 
@@ -1246,6 +1617,11 @@ mod tests {
             &mut trace,
             &cache_dir,
             &NoopSink,
+            &mut None,
+            "recall_agent",
+            "test_run",
+            "test_session",
+            None,
         )
         .await;
 
@@ -1296,6 +1672,11 @@ mod tests {
             &mut trace,
             &cache_dir,
             &NoopSink,
+            &mut None,
+            "recall_agent",
+            "test_run",
+            "test_session",
+            None,
         )
         .await;
 
@@ -1440,6 +1821,11 @@ mod integration_tests {
             &mut trace,
             &cache_dir,
             &NoopSink,
+            &mut None,
+            "recall_agent",
+            "test_run",
+            "test_session",
+            None,
         )
         .await;
 

@@ -55,6 +55,8 @@ pub struct ChatMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub function: ToolCallFunction,
 }
 
@@ -917,17 +919,21 @@ struct OpenAIUsage {
 /// - `images` → content parts array (vision)
 /// - `thinking` field is NOT sent (Ollama-specific)
 /// - `tool_calls` and `tool` role messages pass through as-is
-fn chat_message_to_openai(msg: &ChatMessage) -> serde_json::Value {
+fn chat_message_to_openai_with_tool_id(
+    msg: &ChatMessage,
+    tool_call_id: Option<&str>,
+) -> serde_json::Value {
     let role = &msg.role;
 
-    // Tool-result messages: pass through content + tool_call_id if present.
-    // We reconstruct from the serialized form since ChatMessage doesn't carry
-    // tool_call_id as a typed field — callers embed it in content.
     if role == "tool" {
-        return serde_json::json!({
+        let mut obj = serde_json::json!({
             "role": role,
             "content": msg.content,
         });
+        if let Some(id) = tool_call_id {
+            obj["tool_call_id"] = serde_json::Value::String(id.to_string());
+        }
+        return obj;
     }
 
     // Assistant messages with tool_calls: pass through tool_calls, content as-is.
@@ -935,13 +941,17 @@ fn chat_message_to_openai(msg: &ChatMessage) -> serde_json::Value {
         let tool_calls_json: Vec<serde_json::Value> = tcs
             .iter()
             .map(|tc| {
-                serde_json::json!({
+                let mut obj = serde_json::json!({
                     "type": "function",
                     "function": {
                         "name": tc.function.name,
                         "arguments": tc.function.arguments,
                     }
-                })
+                });
+                if let Some(id) = &tc.id {
+                    obj["id"] = serde_json::Value::String(id.clone());
+                }
+                obj
             })
             .collect();
         let obj = serde_json::json!({
@@ -979,6 +989,43 @@ fn chat_message_to_openai(msg: &ChatMessage) -> serde_json::Value {
         "role": role,
         "content": msg.content,
     })
+}
+
+/// Convert a multi-turn transcript to OpenAI-compatible wire messages.
+///
+/// OpenAI-compatible providers require the assistant tool call `id` and the
+/// following `role=tool` message's `tool_call_id` to match. Cozmio keeps the
+/// conversation state provider-neutral, so this conversion derives the next
+/// tool result id from the immediately preceding assistant tool calls.
+fn chat_messages_to_openai(messages: &[ChatMessage]) -> Vec<serde_json::Value> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut pending_tool_call_ids: std::collections::VecDeque<String> =
+        std::collections::VecDeque::new();
+
+    for msg in messages {
+        let tool_call_id = if msg.role == "tool" {
+            pending_tool_call_ids.pop_front()
+        } else {
+            None
+        };
+
+        let obj = chat_message_to_openai_with_tool_id(msg, tool_call_id.as_deref());
+
+        if let Some(tcs) = &msg.tool_calls {
+            pending_tool_call_ids.clear();
+            for (idx, tc) in tcs.iter().enumerate() {
+                let id = tc
+                    .id
+                    .clone()
+                    .unwrap_or_else(|| format!("cozmio_tool_call_{}", idx));
+                pending_tool_call_ids.push_back(id);
+            }
+        }
+
+        out.push(obj);
+    }
+
+    out
 }
 
 pub struct OpenAICompatibleProvider {
@@ -1046,8 +1093,7 @@ impl ChatProvider for OpenAICompatibleProvider {
         const BASE_WAIT_SECS: u64 = 2;
 
         // Convert messages to OpenAI wire format.
-        let openai_messages: Vec<serde_json::Value> =
-            messages.iter().map(chat_message_to_openai).collect();
+        let openai_messages: Vec<serde_json::Value> = chat_messages_to_openai(messages);
 
         let url = format!("{}/v1/chat/completions", self.endpoint);
         let req_body = OpenAIChatRequest {
@@ -1167,7 +1213,7 @@ impl ChatProvider for OpenAICompatibleProvider {
         let mut accumulated_thinking = String::new();
         let mut accumulated_content = String::new();
         // Tool call accumulation: index → (name, arguments_buffer).
-        let mut tool_call_accum: std::collections::HashMap<usize, (String, String)> =
+        let mut tool_call_accum: std::collections::HashMap<usize, (Option<String>, String, String)> =
             std::collections::HashMap::new();
         let mut prompt_tokens: u32 = 0;
         let mut completion_tokens: u32 = 0;
@@ -1286,18 +1332,23 @@ impl ChatProvider for OpenAICompatibleProvider {
                         for delta in tc_deltas {
                             let entry = tool_call_accum
                                 .entry(delta.index)
-                                .or_insert_with(|| (String::new(), String::new()));
+                                .or_insert_with(|| (None, String::new(), String::new()));
+                            if let Some(id) = &delta.id {
+                                if !id.is_empty() {
+                                    entry.0 = Some(id.clone());
+                                }
+                            }
                             if let Some(name) =
                                 &delta.function.as_ref().and_then(|f| f.name.as_deref())
                             {
                                 if !name.is_empty() {
-                                    entry.0 = name.to_string();
+                                    entry.1 = name.to_string();
                                 }
                             }
                             if let Some(args) =
                                 &delta.function.as_ref().and_then(|f| f.arguments.as_deref())
                             {
-                                entry.1.push_str(args);
+                                entry.2.push_str(args);
                             }
                         }
                     }
@@ -1348,10 +1399,11 @@ impl ChatProvider for OpenAICompatibleProvider {
         let final_tool_calls: Vec<ToolCallRequest> = indices
             .iter()
             .filter_map(|idx| {
-                tool_call_accum.get(idx).map(|(name, args)| {
+                tool_call_accum.get(idx).map(|(id, name, args)| {
                     let arguments: serde_json::Value = serde_json::from_str(args)
                         .unwrap_or_else(|_| serde_json::Value::String(args.clone()));
                     ToolCallRequest {
+                        id: id.clone().or_else(|| Some(format!("cozmio_tool_call_{}", idx))),
                         function: ToolCallFunction {
                             name: name.clone(),
                             arguments,
@@ -1366,7 +1418,7 @@ impl ChatProvider for OpenAICompatibleProvider {
         // by the reactor to push `RawChunk::ToolCallStarted` so the UI
         // shows `name(args_json)` without any client synthesis.
         for idx in &indices {
-            if let Some((name, args_raw)) = tool_call_accum.get(idx) {
+            if let Some((_id, name, args_raw)) = tool_call_accum.get(idx) {
                 sink.on_tool_call_started(name, args_raw);
             }
         }
@@ -1432,6 +1484,7 @@ pub fn recall_tool_specs() -> Vec<serde_json::Value> {
         crate::agent_query_api::tools::read::prompt::SPEC.clone(),
         crate::agent_query_api::tools::grep::prompt::SPEC.clone(),
         crate::agent_query_api::tools::glob::prompt::SPEC.clone(),
+        crate::subagent::prompt::SPEC.clone(),
     ]
 }
 
@@ -1440,18 +1493,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_3_放权_tools() {
+    fn recall_tool_specs_returns_4_tools() {
         let specs = recall_tool_specs();
         assert_eq!(
             specs.len(),
-            3,
-            "tool surface = 3 after legacy 4 tools retired (2026-05-28)"
+            4,
+            "tool surface = 4: read/grep/glob + agent (2026-05-31)"
         );
         let names: Vec<&str> = specs
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["read", "grep", "glob"]);
+        assert_eq!(names, vec!["read", "grep", "glob", "agent"]);
     }
 
     #[test]
@@ -1570,6 +1623,7 @@ mod tests {
         // finish_reason is "stop" (some ollama versions emit `stop`
         // alongside tool_calls).
         let tcs = vec![ToolCallRequest {
+            id: None,
             function: ToolCallFunction {
                 name: "grep_screen".to_string(),
                 arguments: serde_json::json!({"query": "x"}),
@@ -1579,6 +1633,36 @@ mod tests {
             compute_chat_status(&tcs, "stop", 5, "", ""),
             ChatResponseStatus::ToolCallsRequested
         );
+    }
+
+    #[test]
+    fn openai_message_conversion_preserves_tool_call_ids() {
+        let messages = vec![
+            ChatMessage {
+                role: "assistant".to_string(),
+                content: String::new(),
+                thinking: None,
+                tool_calls: Some(vec![ToolCallRequest {
+                    id: Some("call-1".to_string()),
+                    function: ToolCallFunction {
+                        name: "read".to_string(),
+                        arguments: serde_json::json!({"path": "~/.cozmio/world/current.md"}),
+                    },
+                }]),
+                images: None,
+            },
+            ChatMessage {
+                role: "tool".to_string(),
+                content: r#"{"output":"ok"}"#.to_string(),
+                thinking: None,
+                tool_calls: None,
+                images: None,
+            },
+        ];
+
+        let converted = chat_messages_to_openai(&messages);
+        assert_eq!(converted[0]["tool_calls"][0]["id"], "call-1");
+        assert_eq!(converted[1]["tool_call_id"], "call-1");
     }
 
     #[test]

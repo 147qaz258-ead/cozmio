@@ -177,8 +177,8 @@ pub fn build_context_spine(data_dir: &Path, session_id: &str) -> String {
 
     // ---- How To Ground Answers section ----
     parts.push("\n## How To Ground Answers\n".to_string());
-    parts.push("- 最近问题先读 world/current.md 和最近 session。".to_string());
-    parts.push("- 旧问题先 grep world/days 或 memory/daily。".to_string());
+    parts.push("- 最近问题先读 ~/.cozmio/world/current.md 和最近 session。".to_string());
+    parts.push("- 旧问题先 grep ~/.cozmio/world/days 或 ~/.cozmio/memory/daily。".to_string());
     parts.push("- 不确定时说明没有足够可用记忆。\n".to_string());
 
     let result = parts.join("\n");

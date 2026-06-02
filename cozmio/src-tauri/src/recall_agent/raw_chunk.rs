@@ -126,6 +126,38 @@ pub enum RawChunk {
         error: String,
         wait_secs: u64,
     },
+
+    /// A subagent was spawned. `agent_id` is the unique identifier;
+    /// `directive` is the task text the subagent received.
+    SubagentStarted {
+        agent_id: String,
+        directive: String,
+    },
+
+    /// A subagent completed. `agent_id` matches the earlier
+    /// `SubagentStarted`; `success` and `steps_used` are mechanical facts.
+    SubagentCompleted {
+        agent_id: String,
+        success: bool,
+        steps_used: u32,
+    },
+
+    /// A subagent wrote its output to a file. `output_path` is the
+    /// absolute or project-relative path; `task_id` links back to the
+    /// subagent's task.
+    TaskOutputPath {
+        agent_id: String,
+        task_id: String,
+        output_path: String,
+    },
+
+    /// A context compaction boundary. Marks where old context was
+    /// summarized and replaced. `summary_excerpt` is the first 200
+    /// chars of the compact summary.
+    CompactBoundary {
+        compact_id: String,
+        summary_excerpt: String,
+    },
 }
 
 /// Mechanical error classification surfaced alongside `RawChunk::Error.raw`.
@@ -163,6 +195,9 @@ pub enum ErrorKind {
     /// The model returned a completion with zero content and zero tool calls.
     /// `raw` = the last provider SSE line (e.g. the `completion_tokens=0` payload).
     EmptyCompletion,
+    /// The user requested cancellation via the stop button.
+    /// `raw` = `"aborted_by_user"`.
+    AbortedByUser,
     /// Catch-all for cases that do not fit any other variant. `raw` =
     /// whatever upstream evidence the caller had at hand. Use sparingly.
     Unknown,

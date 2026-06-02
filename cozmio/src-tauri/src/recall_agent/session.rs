@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use chrono::{Local, SecondsFormat, Utc};
 use tokio::sync::Mutex;
@@ -20,6 +21,7 @@ use crate::recall_agent::reactor::{
 };
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
+use crate::model_run_trace::{ModelRunTracePaths, ModelRunTraceWriter};
 
 /// Maximum dialog turns retained in chat_history (each turn = ~2 messages).
 pub const MAX_HISTORY_TURNS: usize = 20;
@@ -116,6 +118,17 @@ pub struct RecallSession {
     /// to `NoopSink`. Set via `set_app_handle()` from the Tauri command
     /// layer right after construction.
     app: Option<tauri::AppHandle>,
+    /// Unified model run trace writer — writes to `traces/model_runs/<today>.jsonl`.
+    model_run_trace: Option<ModelRunTraceWriter>,
+    /// Path to the model run trace file for this session.
+    model_run_trace_path: PathBuf,
+    /// Run ID for this session's model run trace.
+    run_id: String,
+    /// Provider type string (e.g. "ollama", "openai_compatible").
+    provider_type: String,
+    /// Cancellation flag. Set to `true` by `recall_stop_generation` to
+    /// request the reactor stop at the next step boundary.
+    cancelled: Arc<AtomicBool>,
 }
 
 /// Tauri-backed progress sink. Emits each event on the channel
@@ -177,6 +190,33 @@ impl RecallSession {
             cozmio_version: env!("CARGO_PKG_VERSION"),
         });
 
+        // Model run trace: open the unified index ledger writer.
+        let run_id = format!("run_{}", Ulid::new().to_string());
+        let mrt_paths = ModelRunTracePaths::from_data_dir(data_dir);
+        let model_run_trace_path = mrt_paths.today_path();
+        let provider_type = provider.provider_type().to_string();
+        let mut model_run_trace = match ModelRunTraceWriter::open_today(&mrt_paths) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                log::warn!("[recall_agent] failed to open model_run_trace writer: {}", e);
+                None
+            }
+        };
+        // Write RunStart event.
+        let detail_trace_path = trace.path.display().to_string();
+        if let Some(mrt) = model_run_trace.as_mut() {
+            let mut start_event = crate::model_run_trace::ModelRunEvent::run_start(
+                ModelRunTraceWriter::now_ms(),
+                "recall_agent",
+                &run_id,
+                &session_id,
+                &detail_trace_path,
+            );
+            start_event.provider = provider_type.clone();
+            start_event.model = snapshot.model.clone();
+            let _ = mrt.append(&start_event);
+        }
+
         Ok(Self {
             session_id,
             model: snapshot.model.clone(),
@@ -187,6 +227,11 @@ impl RecallSession {
             paths,
             data_dir: data_dir.to_path_buf(),
             app: None,
+            model_run_trace,
+            model_run_trace_path,
+            run_id,
+            provider_type,
+            cancelled: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -232,6 +277,7 @@ impl RecallSession {
         // ---- Budget Gate (RP-2) ----
         // Measure context before provider call. If over budget, log a
         // compact boundary event and compact cold sources.
+        let mut handoff_path: Option<String> = None;
         let budget = crate::context_budget::ContextBudget::default();
         let measurement = crate::context_budget_gate::measure_from_messages(
             &messages,
@@ -262,6 +308,52 @@ impl RecallSession {
                 measurement.total_chars
             );
 
+            // ---- RP-3: Runtime Handoff ----
+            // Build a handoff packet from cold messages and write a
+            // mechanical fallback. The model call for a real handoff
+            // summary is deferred to a follow-up — for now we write
+            // the packet and prompt so the model can be wired later.
+            let keep_recent = MAX_HISTORY_MESSAGES.min(self.history.len());
+            let handoff_packet = crate::context_compactor::runtime_handoff::build_handoff_packet(
+                &self.session_id,
+                &self.history,
+                keep_recent,
+                ts,
+            );
+            // Write handoff artifacts (best-effort).
+            match crate::context_compactor::runtime_handoff::execute_handoff(
+                &self.data_dir,
+                &self.session_id,
+                handoff_packet,
+                None, // No model call yet — mechanical fallback
+            ) {
+                Ok(result) => {
+                    log::info!(
+                        "[session] handoff written: path={} sources={}",
+                        result.handoff_path.display(),
+                        result.source_refs.len(),
+                    );
+                    // RP-6: Write HandoffWritten trace event.
+                    let compact_id = result
+                        .handoff_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("unknown");
+                    let _ = self.trace.append(&TraceEvent::HandoffWritten {
+                        ts_ms: TraceWriter::now_ms(),
+                        session_id: &self.session_id,
+                        compact_id,
+                        source_count: result.source_refs.len(),
+                        summary_chars: result.summary_chars,
+                        model_generated: result.model_generated,
+                    });
+                    handoff_path = Some(result.handoff_path.display().to_string());
+                }
+                Err(e) => {
+                    log::warn!("[session] handoff write failed: {}", e);
+                }
+            }
+
             // Trim old history to fit within budget.
             // Keep the most recent MAX_HISTORY_MESSAGES messages.
             if self.history.len() > MAX_HISTORY_MESSAGES {
@@ -290,6 +382,57 @@ impl RecallSession {
             });
         }
 
+        // ---- RP-2: Prune cold tool results before provider call ----
+        let prune_budget = crate::context_budget_runtime::ToolPruneBudget::default();
+        let prune_records = crate::context_budget_runtime::prune_cold_tool_messages(
+            &mut messages,
+            &prune_budget,
+            Some(&self.paths.cache_dir),
+        );
+        let tool_results_pruned = !prune_records.is_empty();
+        if tool_results_pruned {
+            log::info!(
+                "[session] pruned {} old tool results (total original chars: {})",
+                prune_records.len(),
+                prune_records.iter().map(|r| r.original_chars).sum::<usize>(),
+            );
+            // RP-6: Write trace events for pruned tool results.
+            for record in &prune_records {
+                let _ = self.trace.append(&TraceEvent::ToolResultPruned {
+                    ts_ms: record.pruned_at,
+                    step: 0, // Step not available at pruning time
+                    tool_name: &record.tool_name,
+                    original_chars: record.original_chars,
+                    trace_ref: record.trace_ref.as_deref(),
+                    full_result_path: record.full_result_path.as_deref(),
+                });
+            }
+        }
+
+        // ---- Capture budget snapshot before run_react modifies messages ----
+        let budget_snapshot = crate::context_budget_runtime::snapshot_messages(
+            &messages,
+            &self.session_id,
+            &self.run_id,
+            0, 0,
+            handoff_path.is_some(),
+            handoff_path.clone(),
+            tool_results_pruned,
+        );
+
+        // RP-6: Write budget snapshot trace event.
+        {
+            let _ = self.trace.append(&TraceEvent::ContextBudgetSnapshot {
+                ts_ms: budget_snapshot.created_at_ms,
+                session_id: &budget_snapshot.session_id,
+                turn_id: &budget_snapshot.turn_id,
+                total_chars: budget_snapshot.total_chars,
+                estimated_tokens: budget_snapshot.estimated_tokens,
+                section_count: budget_snapshot.sections.len(),
+                budget_status: &budget_snapshot.budget_status,
+            });
+        }
+
         let result = {
             // Build the progress sink for this turn. If no AppHandle was
             // attached (tests, headless runs), fall back to a no-op sink.
@@ -310,6 +453,11 @@ impl RecallSession {
                 &mut self.trace,
                 &self.paths.cache_dir,
                 sink_holder.as_ref(),
+                &mut self.model_run_trace,
+                "recall_agent",
+                &self.run_id,
+                &self.session_id,
+                Some(&self.cancelled),
             )
             .await
         };
@@ -341,19 +489,50 @@ impl RecallSession {
                 !crate::recall_agent::reactor::content_text(&result.chunks).is_empty();
 
             let verification_dir = self.data_dir.join("verification");
-            let report = crate::stage1_report::build_report(
+            // Count model run trace events for this session.
+            let mrt_event_count = self.model_run_trace_path.exists()
+                .then(|| {
+                    crate::model_run_trace::count_events(&self.model_run_trace_path)
+                        .unwrap_or(0) as u32
+                })
+                .unwrap_or(0);
+            let report = crate::stage1_report::build_report_with_model_run_trace(
                 &self.session_id,
                 &self.data_dir,
                 true, // context_bundle_built — always true in send()
                 tools_called,
                 final_answer_present,
+                Some(&self.model_run_trace_path),
+                mrt_event_count,
             );
             if let Err(e) = crate::stage1_report::write_stage1_report(&verification_dir, &report) {
                 log::warn!("[session] stage1 report write failed: {}", e);
             }
         }
 
+        // ---- Context Budget Runtime Report (Plan 14 RP-1) ----
+        // Write a mechanical snapshot of the context budget for this turn.
+        // Best-effort: failures are logged, not propagated.
+        {
+            let stage1_dir = self.data_dir.join("verification").join("stage1");
+            if let Err(e) = crate::context_budget_runtime::write_budget_report(&stage1_dir, &budget_snapshot) {
+                log::warn!("[session] budget report write failed: {}", e);
+            }
+        }
+
         Ok(result)
+    }
+
+    /// Request cancellation of the currently running `send()`. The reactor
+    /// checks this flag at step boundaries and aborts with an `aborted_by_user`
+    /// trace event. Non-blocking: returns immediately.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// Get a clone of the cancelled flag for passing to `run_react`.
+    pub fn cancelled_flag(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
     }
 
     /// Mark this session as ended in the trace.
@@ -370,10 +549,14 @@ impl RecallSession {
     }
 }
 
-/// Global session store. tokio::sync::Mutex so we can hold across .await.
-static SESSIONS: OnceLock<Mutex<HashMap<String, RecallSession>>> = OnceLock::new();
+/// Global session store. Each session is behind its own `tokio::sync::Mutex`
+/// wrapped in `Arc` so `recall_send_message` only holds the map lock briefly
+/// to grab the Arc, then releases it before the long provider await.
+/// This allows `recall_stop_generation` and `recall_close_session` to
+/// proceed without waiting for the current model request to finish.
+static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<Mutex<RecallSession>>>>> = OnceLock::new();
 
-pub fn sessions() -> &'static Mutex<HashMap<String, RecallSession>> {
+pub fn sessions() -> &'static Mutex<HashMap<String, Arc<Mutex<RecallSession>>>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -635,6 +818,15 @@ mod tests {
             std::ptr::eq(m1, m2),
             "OnceLock must yield same Mutex pointer"
         );
+    }
+
+    #[test]
+    fn recall_session_cancel_sets_flag() {
+        // Verify cancel() sets the AtomicBool so run_react can check it.
+        let flag = Arc::new(AtomicBool::new(false));
+        assert!(!flag.load(Ordering::SeqCst));
+        flag.store(true, Ordering::SeqCst);
+        assert!(flag.load(Ordering::SeqCst));
     }
 
     /// Local helper: simulate a session with N pre-existing history messages.

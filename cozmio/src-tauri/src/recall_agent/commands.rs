@@ -39,7 +39,8 @@ pub async fn recall_start_session(app: tauri::AppHandle) -> Result<String, Strin
     let mut sess = RecallSession::new(&config, &data_dir).await?;
     sess.set_app_handle(app);
     let session_id = sess.session_id.clone();
-    sessions().lock().await.insert(session_id.clone(), sess);
+    let arc = std::sync::Arc::new(tokio::sync::Mutex::new(sess));
+    sessions().lock().await.insert(session_id.clone(), arc);
     Ok(session_id)
 }
 
@@ -51,6 +52,10 @@ pub async fn recall_start_session(app: tauri::AppHandle) -> Result<String, Strin
 /// channel while this future is awaiting; the final reply is returned via
 /// the normal Result path. The frontend should subscribe to the channel
 /// after `recall_start_session` returns and unsubscribe in `recall_close_session`.
+///
+/// The session map lock is held only briefly to clone the Arc; the long
+/// provider await runs under the per-session Mutex only. This allows
+/// `recall_stop_generation` to proceed without waiting for the model.
 #[tauri::command]
 pub async fn recall_send_message(
     app: tauri::AppHandle,
@@ -62,10 +67,18 @@ pub async fn recall_send_message(
         session_id,
         text.chars().count()
     );
-    let mut guard = sessions().lock().await;
-    let sess = guard
-        .get_mut(&session_id)
-        .ok_or_else(|| format!("session not found: {}", session_id))?;
+
+    // Grab the Arc under the map lock, then release the map lock immediately.
+    let arc = {
+        let guard = sessions().lock().await;
+        guard
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {}", session_id))?
+    };
+    // Map lock released. Only the per-session lock is held from here.
+
+    let mut sess = arc.lock().await;
     // Refresh the AppHandle on every call: the session map outlives any
     // single window, and a parallel panel mount could otherwise hold a stale
     // handle pointing at a destroyed webview.
@@ -98,6 +111,36 @@ pub async fn recall_send_message(
     }
 }
 
+/// Stop the currently running generation for a session.
+///
+/// Sets the session's cancellation flag so `run_react` aborts at the
+/// next step boundary. Returns immediately — does not wait for the
+/// provider to finish. The `run_id` parameter is reserved for future
+/// use (multi-run sessions); currently ignored.
+#[tauri::command]
+pub async fn recall_stop_generation(
+    session_id: String,
+    _run_id: Option<String>,
+) -> Result<(), String> {
+    log::info!(
+        "[recall_agent::commands] recall_stop_generation session={}",
+        session_id
+    );
+
+    // Grab the Arc under the map lock, then release immediately.
+    let arc = {
+        let guard = sessions().lock().await;
+        guard
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| format!("session not found: {}", session_id))?
+    };
+    // Map lock released. Only the per-session lock is needed.
+    let sess = arc.lock().await;
+    sess.cancel();
+    Ok(())
+}
+
 /// Close a Recall Agent session. Writes SessionEnd trace and removes from map.
 #[tauri::command]
 pub async fn recall_close_session(
@@ -105,7 +148,8 @@ pub async fn recall_close_session(
     reason: Option<String>,
 ) -> Result<(), String> {
     let mut guard = sessions().lock().await;
-    if let Some(mut sess) = guard.remove(&session_id) {
+    if let Some(arc) = guard.remove(&session_id) {
+        let mut sess = arc.lock().await;
         sess.close(reason.as_deref().unwrap_or("user_close"));
     }
     Ok(())
