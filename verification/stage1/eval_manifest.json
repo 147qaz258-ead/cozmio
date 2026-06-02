@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "generated_at": "2026-06-02",
+  "description": "Stage 1 verification script manifest. Each script classified by evaluation layer.",
+  "layer_definitions": {
+    "static_guard": "Code structure, architecture limits, forbidden fields. No runtime needed.",
+    "runtime_evidence": "File existence, freshness, logs, cursor advance. Requires runtime.",
+    "memory_behavior": "Compression closure, branch rewrite, tree index, vector, spine.",
+    "agent_behavior": "Gold consumption, tool calls, source grounding, abstain.",
+    "legacy_probe": "Old/obsolete scripts. Visible but do not decide Stage 1 status."
+  },
+  "scripts": [
+    {
+      "id": "generate_report",
+      "path": "verification/stage1/generate_report.ps1",
+      "layer": "utility",
+      "active": false,
+      "produces": [],
+      "requires_runtime": true,
+      "notes": "Report generator utility. Aggregates world/spine/compact/daily/skill facts into report.json. Not a standalone check."
+    },
+    {
+      "id": "verify_context_spine",
+      "path": "verification/stage1/verify.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks context_spine.md exists, size <= 8KB, has source paths, no FORBIDDEN fields. Also checks compact/daily summaries."
+    },
+    {
+      "id": "bounded_world_compression_loop",
+      "path": "verification/stage1/verify_bounded_world_compression_loop.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure"],
+      "requires_runtime": true,
+      "notes": "Checks chunks, branches, tree index, spine, cursor advance, run records, [world_compression] log lines."
+    },
+    {
+      "id": "branch_rewrite_chain",
+      "path": "verification/stage1/verify_branch_rewrite_chain.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure"],
+      "requires_runtime": true,
+      "notes": "Checks branch rewrite produces valid branches with source refs."
+    },
+    {
+      "id": "inhabited_context",
+      "path": "verification/stage1/verify_inhabited_context.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks world liveness: current.md exists, sessions exist, projector_health.json fresh."
+    },
+    {
+      "id": "legacy_memory_quarantine",
+      "path": "verification/stage1/verify_legacy_memory_quarantine.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["static_guard"],
+      "requires_runtime": false,
+      "notes": "Checks legacy memory paths are not model-visible. Dry-run + -Apply mode."
+    },
+    {
+      "id": "memory_architecture_guard",
+      "path": "verification/stage1/verify_memory_architecture_guard.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["static_guard"],
+      "requires_runtime": false,
+      "notes": "Checks memory_runtime modules under 400 lines, no FORBIDDEN_FIELDS in new modules."
+    },
+    {
+      "id": "memory_flywheel",
+      "path": "verification/stage1/verify_memory_flywheel.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure", "gold_consumption"],
+      "requires_runtime": true,
+      "notes": "Checks curator flywheel: consumption.jsonl, run records, Gold memory files."
+    },
+    {
+      "id": "memory_flywheel_trigger_integration",
+      "path": "verification/stage1/verify_memory_flywheel_trigger_integration.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure"],
+      "requires_runtime": true,
+      "notes": "Checks trigger_monitor bridge into compression: TriggerReason mapping, log lines."
+    },
+    {
+      "id": "memory_runtime_freshness",
+      "path": "verification/stage1/verify_memory_runtime_freshness.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks memory/spine.md, tree_index.json, branches/, chunks/ exist and are fresh."
+    },
+    {
+      "id": "memory_tree_roundtrip",
+      "path": "verification/stage1/verify_memory_tree_roundtrip.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure", "source_drilldown"],
+      "requires_runtime": true,
+      "notes": "Checks tree_index.json roundtrip: branch entries have chunk pointers, chunk entries have source refs."
+    },
+    {
+      "id": "memory_vector_runtime",
+      "path": "verification/stage1/verify_memory_vector_runtime.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure"],
+      "requires_runtime": true,
+      "notes": "Checks vector/index.sqlite exists, model_status.json has provider info."
+    },
+    {
+      "id": "model_run_trace",
+      "path": "verification/stage1/verify_model_run_trace.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["trace_integrity"],
+      "requires_runtime": true,
+      "notes": "Checks model run trace JSONL exists for today, has expected events (RunStart, ModelStepStart, ToolCall, ModelStepEnd, RunEnd)."
+    },
+    {
+      "id": "recall_gold_memory_entrance",
+      "path": "verification/stage1/verify_recall_gold_memory_entrance.ps1",
+      "layer": "agent_behavior",
+      "active": true,
+      "produces": ["gold_consumption"],
+      "requires_runtime": true,
+      "notes": "Checks context_view.md references spine.md + tree_index.json, not legacy profile.md as default entrance."
+    },
+    {
+      "id": "runtime_data_contract",
+      "path": "verification/stage1/verify_runtime_data_contract.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks _cozmio_manifest.json exists for root and each known top-level directory."
+    },
+    {
+      "id": "spine_refresh_from_branches",
+      "path": "verification/stage1/verify_spine_refresh_from_branches.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_closure"],
+      "requires_runtime": true,
+      "notes": "Checks spine.md refreshed from branch summaries, not stale."
+    },
+    {
+      "id": "world_freshness_report",
+      "path": "verification/stage1/verify_world_freshness_report.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks stage1 report.json includes world freshness fields."
+    },
+    {
+      "id": "world_liveness",
+      "path": "verification/stage1/verify_world_liveness.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["runtime_liveness"],
+      "requires_runtime": true,
+      "notes": "Checks fact_stream, screen_memory, world/current.md, days/, sessions/ freshness."
+    },
+    {
+      "id": "runtime_context_compressor",
+      "path": "verification/stage1/verify_runtime_context_compressor.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["context_budget", "context_compression", "handoff_consumption"],
+      "requires_runtime": true,
+      "notes": "Checks context_budget_report.json exists, valid schema, fresh, no forbidden fields. Checks handoff files have source refs."
+    },
+    {
+      "id": "ocr_information_retention_probe",
+      "path": "verification/ocr_runtime/run_information_retention_eval.ps1",
+      "layer": "runtime_evidence",
+      "active": false,
+      "produces": ["ocr_information_retention"],
+      "requires_runtime": true,
+      "notes": "Checks OCR information retention using realistic screenshot fixtures. Executed by L1.5 explicitly."
+    }
+  ],
+  "summary": {
+    "total_scripts": 20,
+    "active_scripts": 17,
+    "inactive_scripts": 3,
+    "by_layer": {
+      "static_guard": 2,
+      "runtime_evidence": 7,
+      "memory_behavior": 7,
+      "agent_behavior": 1,
+      "utility": 1,
+      "legacy_probe": 0
+    }
+  }
+}

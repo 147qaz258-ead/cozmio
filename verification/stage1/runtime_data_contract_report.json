@@ -1,0 +1,20 @@
+﻿{
+    "all_manifests_present":  true,
+    "schema_version":  1,
+    "evidence_dirs":  [
+                          "fact_stream",
+                          "screen_memory",
+                          "world"
+                      ],
+    "model_visible_dirs":  [
+                               "memory"
+                           ],
+    "runtime_root":  "C:\\Users\\29913\\AppData\\Local\\cozmio",
+    "legacy_dirs":  [
+                        "memory_compaction",
+                        "memory_protocol",
+                        "docs"
+                    ],
+    "verified_at":  "2026-06-01T19:09:32.1037251+08:00",
+    "manifests_written":  12
+}

@@ -1,0 +1,25 @@
+{
+  "fixture_id": "gold_retention_002",
+  "description": "User was browsing documentation about Tauri IPC commands, opened multiple pages. Gold memory should retain the topic and key pages visited.",
+  "label_origin": "fixture_scaffold",
+  "bronze_packets": [
+    {
+      "source": "world/sessions/2026-06-02.md",
+      "content": "## 15:10:22 Chrome [pid=5678, process=chrome.exe]\n\nURL: https://tauri.app/v1/guide/calling-rust/\nTitle: Calling Rust from JavaScript | Tauri\n\n## 15:12:45 Chrome [pid=5678, process=chrome.exe]\n\nURL: https://tauri.app/v1/guide/events/\nTitle: Events | Tauri\n\n## 15:15:30 Chrome [pid=5678, process=chrome.exe]\n\nURL: https://tauri.app/v1/guide/command/\nTitle: Command | Tauri"
+    }
+  ],
+  "questions": [
+    {
+      "question": "我之前在查什么技术文档",
+      "required_source_refs": [],
+      "expected_answer_facts": [
+        "Tauri",
+        "IPC",
+        "Calling Rust",
+        "Events",
+        "Command"
+      ],
+      "dimension": "memory_retention"
+    }
+  ]
+}

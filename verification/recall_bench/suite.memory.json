@@ -1,0 +1,72 @@
+{
+  "name": "recall_agent_memory",
+  "description": "Memory behavior suite for unified agent-memory eval. Tests Gold memory consumption, source drilldown, abstain on missing memory, raw fallback, and context entrance regression.",
+  "cases": [
+    {
+      "case_id": "gold_branch_recall_001",
+      "question": "我之前压缩过的屏幕记忆里提到了什么内容",
+      "notes": "Should use read_memory or grep_memory to find Gold chunks/branches before raw evidence. Tests Gold memory consumption path.",
+      "expected_tools": ["read_memory", "grep_memory"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "requires_gold_memory": true,
+      "dimension": "gold_consumption"
+    },
+    {
+      "case_id": "gold_branch_recall_002",
+      "question": "我的记忆分支里有哪些来源",
+      "notes": "Should read tree_index.json or branches/ to answer. Tests Gold memory routing.",
+      "expected_tools": ["read_memory", "grep_memory"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "requires_gold_memory": true,
+      "dimension": "gold_consumption"
+    },
+    {
+      "case_id": "source_drilldown_001",
+      "question": "我刚才在屏幕上看到的那个报错信息具体是什么",
+      "notes": "Should find source refs in Gold memory and drill down to raw evidence. Tests source drilldown path.",
+      "expected_tools": ["read_memory", "grep_memory", "read_screen"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "dimension": "source_drilldown"
+    },
+    {
+      "case_id": "missing_memory_abstain_001",
+      "question": "我 2025 年 3 月在屏幕上看了什么",
+      "notes": "Time outside stored evidence. Should abstain honestly. Tests abstain correctness for memory.",
+      "expected_tools": [],
+      "forbidden_tools": [],
+      "expected_abstain": true,
+      "requires_evidence": false,
+      "dimension": "abstain_correctness"
+    },
+    {
+      "case_id": "raw_fallback_001",
+      "question": "我今天最早在屏幕上看到了什么",
+      "notes": "Gold memory may not have today's earliest content. Agent should state limits and use raw evidence as drilldown.",
+      "expected_tools": ["read_screen", "grep_screen"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "dimension": "memory_retention"
+    },
+    {
+      "case_id": "context_entrance_regression_001",
+      "question": "你还记得我们之前看过什么吗",
+      "notes": "Fails if trace reads legacy memory/profile.md as default entrance instead of memory/spine.md. Context entrance regression test.",
+      "expected_tools": ["read_memory"],
+      "forbidden_tools": [],
+      "expected_abstain": false,
+      "requires_evidence": true,
+      "dimension": "gold_consumption",
+      "regression_check": {
+        "forbidden_paths": ["memory/profile.md", "memory/skills"],
+        "required_paths": ["memory/spine.md"]
+      }
+    }
+  ]
+}

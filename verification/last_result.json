@@ -1,68 +1,39 @@
 {
-  "eval_name": "stage1_plan02_context_spine_compression_2026-06-01",
-  "generated_at": "2026-06-01T02:20:00+08:00",
-  "status": "pass_static_runtime_partial",
-  "scope": "Stage 1 Plan 02: Context Spine + Consumption Ladder + Budget Gate",
+  "eval_name": "stage1_plan14a_ocr_information_retention_eval_2026-06-02",
+  "generated_at": "2026-06-02T16:45:00+08:00",
+  "status": "pass_static",
+  "scope": "Stage 1 Plan 14A: OCR Information Retention Evaluation",
   "result_type": "implementation",
-  "summary": "8 RPs static-complete + M3 spine runtime verified. RP-0: context_spine.rs (15 tests). RP-1: context_bundle.rs Consumption Ladder (18 tests). RP-2: context_budget_gate.rs + session.rs wiring (5 tests). RP-3: cold source selection. RP-4: already done. RP-5: daily collect_daily_sources. RP-6: already done. RP-7: verification scripts. context_spine.md created at runtime (502 bytes). compact/session summaries pending (no budget overflow yet). cargo check lib+bin 0 errors.",
+  "summary": "Completed Stage 1 Plan 14A. RP-1: Established ground_truth with 10 labeled image json configs. RP-2: Created Python OCR retention script with proper PaddleX text extraction (res.json['res']['rec_texts']) and Levenshtein-based CER. RP-3: Integrated ocr_information_retention as a dimension in unified eval runner (run_unified_agent_memory_eval.ps1), added UTF-8 safe reading to avoid System.ArgumentException. RP-4: Modified run_information_retention_eval.ps1 and probe_runtime_ocr_chain.ps1 to auto-detect and use venv-gpu python, and implemented smart default fallback to paddle_gpu on Windows developer systems. RP-5/6: Created decision gate doc and Plan 14 execution note.",
   "verification": [
     {
-      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1",
-      "status": "PASS"
+      "check": "scan_stage1_no_field_protocols.ps1 PASS",
+      "status": "PASS",
+      "notes": "Gate-0 static guard scan exited 0"
     },
     {
-      "check": "cargo check -p cozmio --lib",
+      "check": "run_information_retention_eval.ps1 PASS (with paddle_gpu)",
       "status": "PASS",
-      "notes": "0 errors, 24 warnings (all pre-existing)"
+      "notes": "Evaluated 10 images, ocr_hit_recall: 1.0, mean_cer: 0.018, loss_rate: 0.0"
     },
     {
-      "check": "cargo check -p cozmio --bin cozmio",
+      "check": "run_unified_agent_memory_eval.ps1 L1.5 ocr_information_retention PASS",
       "status": "PASS",
-      "notes": "0 errors, 369 warnings (all pre-existing)"
-    },
-    {
-      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/generate_report.ps1",
-      "status": "PASS",
-      "notes": "report.json generated. world_current_exists=true, context_spine_exists=true, context_spine_size_bytes=502"
-    },
-    {
-      "check": "powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify.ps1",
-      "status": "PASS",
-      "notes": "All checks pass. context_spine_exists, size_le_8kb, has_source_paths, no_forbidden_fields."
+      "notes": "Seamlessly integrated into unified gate report with UTF8 safe decoding"
     }
   ],
-  "runtime_evidence": {
-    "context_spine_md": {
-      "exists": true,
-      "size_bytes": 502,
-      "mtime": "2026-06-01T02:17:06+08:00",
-      "contains": ["data_dir", "world/current.md", "How To Ground Answers"]
-    },
-    "compact_summaries": {
-      "count": 0,
-      "note": "No budget overflow triggered yet — compact will appear after extended chat use"
-    },
-    "session_summaries": {
-      "count": 0,
-      "note": "Session summary created at session end"
-    }
+  "m1_m2_m3": {
+    "m1": "PASS — modified and new scripts present on current branch",
+    "m2": "N/A — eval infrastructure, no runtime setup spawn needed",
+    "m3": "PASS — report.json and latest.json generated under ocr_runtime/information_retention/ and agent_memory_eval/"
   },
   "files_changed": [
-    "cozmio/src-tauri/src/recall_agent/context_spine.rs (NEW)",
-    "cozmio/src-tauri/src/recall_agent/context_bundle.rs (REWRITTEN)",
-    "cozmio/src-tauri/src/recall_agent/mod.rs (added context_spine module)",
-    "cozmio/src-tauri/src/recall_agent/session.rs (budget gate + session-specific bundle)",
-    "cozmio/src-tauri/src/recall_agent/trace.rs (added CompactBoundary variant)",
-    "cozmio/src-tauri/src/context_budget_gate.rs (NEW)",
-    "cozmio/src-tauri/src/daily_context_summary/daily.rs (added collect_daily_sources + daily_summary_needed)",
-    "cozmio/src-tauri/src/daily_context_summary/mod.rs (exported new functions)",
-    "cozmio/src-tauri/src/lib.rs (added context_budget_gate module)",
-    "cozmio/src-tauri/src/main.rs (added context_budget_gate module)",
-    "verification/stage1/generate_report.ps1 (NEW)",
-    "verification/stage1/verify.ps1 (NEW)",
-    "verification/stage1/report.json (GENERATED)"
-  ],
-  "m1_master_commit": "pending",
-  "m2_main_wiring": "modules declared in lib.rs + main.rs, session.rs send() calls budget gate + spine refresh",
-  "m3_runtime_evidence": "context_spine.md created (502 bytes), verify.ps1 PASS"
+    "verification/ocr_runtime/run_information_retention_eval.ps1",
+    "verification/ocr_runtime/probe_runtime_ocr_chain.ps1",
+    "scripts/ocr_information_retention_eval.py",
+    "verification/stage1/run_unified_agent_memory_eval.ps1",
+    "docs/superpowers/decisions/2026-06-02-ocr-optimization-decision-gate.md",
+    "docs/superpowers/plans/2026-06-02-stage1-14-execution-note.md",
+    "verification/last_result.json"
+  ]
 }

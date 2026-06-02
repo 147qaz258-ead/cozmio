@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "description": "Expected answers for memory retention fixtures. Each entry maps a fixture_id + question index to expected facts.",
+  "label_origin": "fixture_scaffold",
+  "entries": [
+    {
+      "fixture_id": "gold_retention_001",
+      "question_index": 0,
+      "expected_answer_facts": ["E0597", "lifetime", "reactor.rs", "data does not live long enough"],
+      "required_source_refs": true,
+      "dimension": "memory_retention"
+    },
+    {
+      "fixture_id": "gold_retention_002",
+      "question_index": 0,
+      "expected_answer_facts": ["Tauri", "IPC", "Calling Rust", "Events", "Command"],
+      "required_source_refs": false,
+      "dimension": "memory_retention"
+    },
+    {
+      "fixture_id": "gold_retention_003",
+      "question_index": 0,
+      "expected_answer_facts": ["Weekly Standup", "Stage 1", "Plans 10-12", "runtime validation", "OCR pipeline", "PaddleOCR"],
+      "required_source_refs": false,
+      "dimension": "memory_retention"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "fixture_id": "gold_retention_001",
+  "description": "User was editing Rust code in VS Code, saw a compile error about lifetime. Gold memory should preserve the error message and file path.",
+  "label_origin": "fixture_scaffold",
+  "bronze_packets": [
+    {
+      "source": "world/sessions/2026-06-02.md",
+      "content": "## 14:30:15 VSCode [pid=1234, process=Code.exe]\n\n```\nerror[E0597]: `data` does not live long enough\n  --> src/recall_agent/reactor.rs:142:25\n   |\n142 |     let result = process(&data);\n   |                         ^^^^^^ borrowed value does not live long enough\n143 |     save_to_file(result);\n144 | }\n   | - `data` dropped here while still borrowed\n```"
+    }
+  ],
+  "questions": [
+    {
+      "question": "我刚才在 Rust 代码里看到的编译错误是什么",
+      "required_source_refs": ["[frame_id:", "[segment_id:"],
+      "expected_answer_facts": [
+        "E0597 lifetime error",
+        "reactor.rs",
+        "data does not live long enough"
+      ],
+      "dimension": "memory_retention"
+    }
+  ]
+}

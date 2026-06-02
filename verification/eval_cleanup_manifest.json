@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "generated_at": "2026-06-02",
+  "description": "Verification directory cleanup manifest. Classifies every first-level root under verification/ and cozmio/verification/.",
+  "classification_definitions": {
+    "active_gate": "Scripts that feed the unified scorecard. Must be referenced by eval_manifest.json or README.md.",
+    "active_artifact_store": "Stores run output (bench runs, eval reports). Never delete.",
+    "archived_evidence": "Historical evidence preserved for reference. Not active. May be moved under verification/archive/.",
+    "legacy_probe": "Old one-off probes. Visible but do not decide Stage 1 status.",
+    "removable": "Can be deleted after confirming no references from AGENTS.md, skills, CI, or active runner.",
+    "unknown_needs_owner": "Needs human review before classification."
+  },
+  "entries": [
+    {
+      "path": "verification/recall_bench",
+      "classification": "active_gate",
+      "reason": "Contains suite.default.json — the canonical behavior-eval cases for Recall bench.",
+      "references": [".agents/skills/recall-agent-bench/SKILL.md", "verification/stage1/eval_manifest.json"]
+    },
+    {
+      "path": "verification/bench_runs",
+      "classification": "active_artifact_store",
+      "reason": "Stores historical bench run output. Never delete.",
+      "references": []
+    },
+    {
+      "path": "verification/stage1",
+      "classification": "active_gate",
+      "reason": "Contains 16 active verification scripts + eval_manifest.json + unified runner.",
+      "references": ["verification/stage1/eval_manifest.json", "verification/stage1/run_unified_agent_memory_eval.ps1"]
+    },
+    {
+      "path": "verification/agent_memory_eval",
+      "classification": "active_artifact_store",
+      "reason": "Stores unified agent-memory eval run output. Created by Plan 13.",
+      "references": ["verification/stage1/run_unified_agent_memory_eval.ps1"]
+    },
+    {
+      "path": "verification/ocr_runtime",
+      "classification": "active_gate",
+      "reason": "OCR runtime verification. Evaluates OCR information retention rate across the memory pipeline.",
+      "references": ["verification/stage1/run_unified_agent_memory_eval.ps1", "verification/stage1/eval_manifest.json"]
+    },
+    {
+      "path": "verification/cozmio_eval_v1",
+      "classification": "archived_evidence",
+      "reason": "Old eval v1 prototype. Superseded by cozmio-eval bench.",
+      "references": []
+    },
+    {
+      "path": "verification/cozmio_eval_v2_bronze_gold",
+      "classification": "archived_evidence",
+      "reason": "Old eval v2 prototype. Not imported into Plan 13 unified eval.",
+      "references": []
+    },
+    {
+      "path": "verification/eval_2026-05-17",
+      "classification": "archived_evidence",
+      "reason": "Historical eval run from 2026-05-17.",
+      "references": []
+    },
+    {
+      "path": "verification/recall_admission_eval",
+      "classification": "archived_evidence",
+      "reason": "Old admission eval. 50 fixture cases but not imported into unified eval. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/recall_chat_eval",
+      "classification": "archived_evidence",
+      "reason": "Old chat eval. Not merged into bench. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/e2e",
+      "classification": "archived_evidence",
+      "reason": "E2E verification scripts. Not wired into unified runner. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/probes",
+      "classification": "archived_evidence",
+      "reason": "One-off probes including capture_probe_baseline.json. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/box_kiosk",
+      "classification": "archived_evidence",
+      "reason": "Raspberry Pi kiosk verification. Box deployment is deferred. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/box_standalone",
+      "classification": "archived_evidence",
+      "reason": "Box standalone verification. Box deployment is deferred. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/runtime_verification_2026-05-24",
+      "classification": "archived_evidence",
+      "reason": "Historical runtime verification from 2026-05-24.",
+      "references": []
+    },
+    {
+      "path": "verification/screen_memory_mainline_2026-05-25",
+      "classification": "archived_evidence",
+      "reason": "Historical screen memory mainline verification from 2026-05-25.",
+      "references": []
+    },
+    {
+      "path": "verification/existential_prompt_smoke",
+      "classification": "archived_evidence",
+      "reason": "Existential prompt rewrite smoke test. One-off. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "verification/observer_context_boundary",
+      "classification": "archived_evidence",
+      "reason": "Observer context boundary test. One-off. Keep for reference.",
+      "references": []
+    },
+    {
+      "path": "cozmio/verification",
+      "classification": "removable",
+      "reason": "Nested duplicate verification root. Contains only e2e_model_test.py/sh, verify_real_behavior.py, last_runtime_verification.json, and stage1/report.json. All superseded by root verification/.",
+      "references": []
+    }
+  ],
+  "summary": {
+    "active_gate": 4,
+    "active_artifact_store": 2,
+    "archived_evidence": 11,
+    "legacy_probe": 0,
+    "removable": 1,
+    "unknown_needs_owner": 0,
+    "total_first_level": 19
+  },
+  "deletion_rules": [
+    "Delete only 'removable' paths.",
+    "Archive before delete when a path contains unique runtime evidence.",
+    "Never delete bench_runs or future agent_memory_eval runs.",
+    "Never delete a script referenced by AGENTS.md, a skill, CI, or verification/README.md."
+  ],
+  "active_surface": [
+    "verification/recall_bench",
+    "verification/bench_runs",
+    "verification/stage1",
+    "verification/agent_memory_eval",
+    "verification/ocr_runtime"
+  ]
+}

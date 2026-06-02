@@ -1,0 +1,112 @@
+﻿{
+    "next_actions":  [
+
+                     ],
+    "runtime_paths":  {
+                          "data_dir":  "C:\\Users\\29913\\AppData\\Local\\cozmio",
+                          "memory_dir":  "C:\\Users\\29913\\AppData\\Local\\cozmio\\memory"
+                      },
+    "dimensions":  {
+                       "regression_delta":  {
+                                                "detail":  "No baseline specified",
+                                                "status":  "SKIP_WITH_REASON"
+                                            },
+                       "memory_retention":  {
+                                                "detail":  "memory suite skipped by -SkipBench flag",
+                                                "status":  "SKIP_WITH_REASON"
+                                            },
+                       "ocr_information_retention":  {
+                                                         "detail":  "loss_rate \u003c= 0.10",
+                                                         "status":  "PASS"
+                                                     },
+                       "tool_call_correctness":  {
+                                                     "detail":  "bench skipped by -SkipBench flag",
+                                                     "status":  "SKIP_WITH_REASON"
+                                                 },
+                       "time_anchor":  {
+                                           "detail":  "bench skipped by -SkipBench flag",
+                                           "status":  "SKIP_WITH_REASON"
+                                       },
+                       "evidence_grounding":  {
+                                                  "detail":  "bench skipped by -SkipBench flag",
+                                                  "status":  "SKIP_WITH_REASON"
+                                              },
+                       "abstain_correctness":  {
+                                                   "detail":  "bench skipped by -SkipBench flag",
+                                                   "status":  "SKIP_WITH_REASON"
+                                               },
+                       "static_guard":  {
+                                            "detail":  "All static guards passed",
+                                            "status":  "PASS"
+                                        },
+                       "gold_consumption":  {
+                                                "detail":  "recall_gold_memory_entrance failed (exit 1)",
+                                                "status":  "FAIL"
+                                            }
+                   },
+    "skips":  [
+                  "[verify_context_spine] skipped in fast mode",
+                  "[inhabited_context] skipped in fast mode",
+                  "[memory_runtime_freshness] skipped in fast mode",
+                  "[model_run_trace] skipped in fast mode",
+                  "[runtime_data_contract] skipped in fast mode",
+                  "[world_freshness_report] skipped in fast mode",
+                  "[world_liveness] skipped in fast mode",
+                  "[runtime_context_compressor] skipped in fast mode",
+                  "[tool_call_correctness] bench skipped by -SkipBench flag",
+                  "[bounded_world_compression_loop] skipped in fast mode",
+                  "[branch_rewrite_chain] skipped in fast mode",
+                  "[memory_flywheel] skipped in fast mode",
+                  "[memory_flywheel_trigger_integration] skipped in fast mode",
+                  "[memory_tree_roundtrip] skipped in fast mode",
+                  "[memory_vector_runtime] skipped in fast mode",
+                  "[spine_refresh_from_branches] skipped in fast mode"
+              ],
+    "commands":  [
+                     {
+                         "detail":  "exit=0",
+                         "artifact_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\stage1\\..\\..\\verification\\agent_memory_eval\\20260602T083918Z\\raw\\cargo_check_lib.stdout.txt",
+                         "name":  "cargo_check_lib",
+                         "exit_code":  0
+                     },
+                     {
+                         "detail":  "exit=0",
+                         "artifact_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\stage1\\..\\..\\verification\\agent_memory_eval\\20260602T083918Z\\raw\\cargo_check_bin.stdout.txt",
+                         "name":  "cargo_check_bin",
+                         "exit_code":  0
+                     },
+                     {
+                         "detail":  "exit=0",
+                         "artifact_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\stage1\\..\\..\\verification\\agent_memory_eval\\20260602T083918Z\\raw\\gate0_scan.stdout.txt",
+                         "name":  "gate0_scan",
+                         "exit_code":  0
+                     },
+                     {
+                         "detail":  "exit=0",
+                         "artifact_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\stage1\\..\\..\\verification\\agent_memory_eval\\20260602T083918Z\\raw\\ocr_retention_eval.stdout.txt",
+                         "name":  "ocr_retention_eval",
+                         "exit_code":  0
+                     },
+                     {
+                         "detail":  "exit=1",
+                         "artifact_path":  "D:\\C_Projects\\Agent\\cozmio\\verification\\stage1\\..\\..\\verification\\agent_memory_eval\\20260602T083918Z\\raw\\recall_gold_memory_entrance.stdout.txt",
+                         "name":  "recall_gold_memory_entrance",
+                         "exit_code":  1
+                     }
+                 ],
+    "artifacts":  {
+                      "model_traces":  [
+                                           "2026-06-02.jsonl",
+                                           "2026-06-01.jsonl"
+                                       ],
+                      "cozmio_log_tail":  "raw/cozmio_log_tail.txt",
+                      "stage1_report":  "raw/stage1_report.json"
+                  },
+    "baseline_run_id":  null,
+    "overall_status":  "FAIL",
+    "generated_at":  "2026-06-02T08:39:18.6630481Z",
+    "run_id":  "20260602T083918Z",
+    "failures":  [
+                     "[gold_consumption] recall_gold_memory_entrance failed (exit 1)"
+                 ]
+}

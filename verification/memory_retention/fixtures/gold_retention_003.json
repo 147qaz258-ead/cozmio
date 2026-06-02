@@ -1,0 +1,26 @@
+{
+  "fixture_id": "gold_retention_003",
+  "description": "User had a meeting in Teams, discussed project timeline. Gold memory should retain key topics even after compression.",
+  "label_origin": "fixture_scaffold",
+  "bronze_packets": [
+    {
+      "source": "world/sessions/2026-06-02.md",
+      "content": "## 16:00:05 Teams [pid=9012, process=Teams.exe]\n\nTitle: Weekly Standup - Cozmio Project\n\n## 16:05:30 Teams [pid=9012, process=Teams.exe]\n\nOCR text:\n```\nQ: What's the status of Stage 1?\nA: Plans 10-12 are static complete, pending runtime validation.\nQ: When can we demo?\nA: Need M3 runtime evidence first. Target: end of week.\nQ: Blockers?\nA: OCR pipeline replacement (PaddleOCR too slow on CPU).\n```"
+    }
+  ],
+  "questions": [
+    {
+      "question": "今天的会议上讨论了什么",
+      "required_source_refs": [],
+      "expected_answer_facts": [
+        "Weekly Standup",
+        "Stage 1",
+        "Plans 10-12",
+        "runtime validation",
+        "OCR pipeline",
+        "PaddleOCR"
+      ],
+      "dimension": "memory_retention"
+    }
+  ]
+}
