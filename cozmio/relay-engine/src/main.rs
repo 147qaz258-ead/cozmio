@@ -515,31 +515,25 @@ fn handle_connection(
 ) {
     let mut connection = WindowsPipeConnection::new(stream);
 
-    loop {
+    {
         let mut len_bytes = [0u8; 4];
-        match connection.recv_exact(&mut len_bytes) {
-            Ok(_) => {}
-            Err(e) => {
-                log::debug!("Connection recv error for length header: {}", e);
-                break;
-            }
-        };
+        if let Err(e) = connection.recv_exact(&mut len_bytes) {
+            log::debug!("Connection recv error for length header: {}", e);
+            return;
+        }
 
         let len = u32::from_be_bytes(len_bytes) as usize;
 
         if len > MAX_MESSAGE_SIZE {
             log::error!("Message too large: {} bytes (max 1MB)", len);
-            break;
+            return;
         }
 
         let mut msg_bytes = vec![0u8; len];
-        match connection.recv_exact(&mut msg_bytes) {
-            Ok(_) => {}
-            Err(e) => {
-                log::debug!("Connection recv error for message: {}", e);
-                break;
-            }
-        };
+        if let Err(e) = connection.recv_exact(&mut msg_bytes) {
+            log::debug!("Connection recv error for message: {}", e);
+            return;
+        }
 
         let response = match split_typed_request(msg_bytes) {
             Ok((REQ_DISPATCH, payload)) => match proto::DispatchRequest::decode(&payload[..]) {
@@ -663,10 +657,7 @@ fn handle_connection(
         prefixed.extend_from_slice(&response);
         if let Err(e) = connection.send(&prefixed) {
             log::error!("Failed to send response: {}", e);
-            break;
         }
-
-        break;
     }
 }
 
