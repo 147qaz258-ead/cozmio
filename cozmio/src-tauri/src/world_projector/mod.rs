@@ -21,6 +21,8 @@
 pub mod paths;
 pub mod project;
 pub mod runner;
+pub mod session;
 
 pub use paths::WorldProjectorPaths;
 pub use runner::spawn_world_projector_loop;
+pub use session::{SessionEvent, WorldSessionWriter};

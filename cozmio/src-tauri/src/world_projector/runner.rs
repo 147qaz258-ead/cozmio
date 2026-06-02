@@ -16,10 +16,36 @@ use chrono::{Local, TimeZone};
 
 use super::paths::WorldProjectorPaths;
 use super::project::{merge_events, project_current_md, project_day_md, ProjectEvent};
+use super::session::{SessionEvent, WorldSessionWriter};
 use crate::fact_stream::reader::FactStreamReader;
 use crate::fact_stream::storage::FactStreamStorage;
 use crate::screen_memory::paths::ScreenMemoryPaths;
 use crate::screen_memory::storage::reader::ScreenMemoryReader;
+
+/// Mechanical heartbeat written to `world/projector_health.json` after
+/// each successful tick. Contains only verifiable facts — no semantic
+/// interpretation, no user intent, no task stage.
+#[derive(Debug, serde::Serialize)]
+struct ProjectorHealth {
+    /// Timestamp of this heartbeat (Unix ms).
+    last_tick_ms: i64,
+    /// Timestamp of last successful current.md + day.md write (Unix ms).
+    last_successful_write_ms: i64,
+    /// Absolute path to current.md.
+    current_md_path: String,
+    /// Absolute path to today's day.md.
+    day_md_path: String,
+    /// Number of events in the current sliding window.
+    current_event_count: usize,
+    /// Number of events in today's day bucket.
+    day_event_count: usize,
+    /// mtime of the fact_stream JSONL file (RFC 3339 or null).
+    source_fact_stream_mtime: Option<String>,
+    /// mtime of the screen_memory.db file (RFC 3339 or null).
+    source_screen_memory_mtime: Option<String>,
+    /// Last error message, if any. Cleared on successful write.
+    last_error: Option<String>,
+}
 
 /// Sliding window for `current.md`. 30 minutes mirrors spec v2 §2.
 const SLIDING_WINDOW: Duration = Duration::from_secs(30 * 60);
@@ -51,13 +77,35 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
         let sm_paths = ScreenMemoryPaths::from_data_dir(&data_dir);
         let fact_storage_dir = data_dir.clone();
 
-        log::info!(
-            "[world_projector] started, world_root={}",
-            paths.world_root.display()
-        );
+        // Create a session writer for this projector lifetime.
+        // The session ID is a ULID generated at loop start — one per app run.
+        let session_id = ulid::Ulid::new().to_string();
+        let mut session_writer: Option<WorldSessionWriter> =
+            match WorldSessionWriter::new(&paths, &session_id) {
+                Ok(w) => {
+                    log::info!(
+                        "[world_projector] started, world_root={}, session_id={}",
+                        paths.world_root.display(),
+                        session_id
+                    );
+                    Some(w)
+                }
+                Err(e) => {
+                    log::warn!(
+                        "[world_projector] session writer init failed: {} (session_id={}). Session files will not be written.",
+                        e,
+                        session_id
+                    );
+                    None
+                }
+            };
 
         let mut tick = tokio::time::interval(TICK_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        // Track the highest ts_ms already written to the session file
+        // so the sliding window doesn't re-append the same events.
+        let mut session_last_ts_ms: i64 = 0;
 
         let mut last_write_log = std::time::Instant::now()
             .checked_sub(WRITE_LOG_INTERVAL)
@@ -154,6 +202,58 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                 continue;
             }
 
+            // Write heartbeat — mechanical facts only.
+            {
+                let fact_stream_mtime = std::fs::metadata(&fact_jsonl_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .map(|t| {
+                        let dt: chrono::DateTime<chrono::Local> = t.into();
+                        dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+                    });
+                let sm_mtime = std::fs::metadata(&sm_paths.db_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .map(|t| {
+                        let dt: chrono::DateTime<chrono::Local> = t.into();
+                        dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+                    });
+                let health = ProjectorHealth {
+                    last_tick_ms: now_ms,
+                    last_successful_write_ms: now_ms,
+                    current_md_path: paths.current_md_path.display().to_string(),
+                    day_md_path: day_path.display().to_string(),
+                    current_event_count: current_events.len(),
+                    day_event_count: day_events.len(),
+                    source_fact_stream_mtime: fact_stream_mtime,
+                    source_screen_memory_mtime: sm_mtime,
+                    last_error: None,
+                };
+                if let Ok(json) = serde_json::to_string_pretty(&health) {
+                    let _ = atomic_write_json(&paths.projector_health_path, &json);
+                }
+            }
+
+            // Append new events from the current window to the session timeline.
+            // Only events with ts_ms > session_last_ts_ms are appended to avoid
+            // duplicates from the sliding window overlap.
+            if let Some(ref mut sw) = session_writer {
+                for ev in &current_events {
+                    if ev.ts_ms() > session_last_ts_ms {
+                        let session_event = project_event_to_session_event(ev);
+                        if let Err(e) = sw.append_event(&session_event) {
+                            log::warn!(
+                                "[world_projector] session append_event failed: {} (session_id={})",
+                                e,
+                                sw.session_id
+                            );
+                        } else {
+                            session_last_ts_ms = ev.ts_ms();
+                        }
+                    }
+                }
+            }
+
             // Throttle the success log so 1 Hz doesn't flood the log file.
             if last_write_log.elapsed() >= WRITE_LOG_INTERVAL {
                 log::info!(
@@ -220,6 +320,55 @@ fn read_events_for_windows(
         .join("snapshots.jsonl");
 
     Ok((current, day, fact_jsonl_path))
+}
+
+/// Convert a `ProjectEvent` (from world projection) into a `SessionEvent`
+/// (for the session timeline). Pure mechanical mapping — no semantic filtering.
+fn project_event_to_session_event(ev: &ProjectEvent) -> SessionEvent {
+    match ev {
+        ProjectEvent::Window(w) => SessionEvent::WindowChange {
+            ts_ms: w.timestamp_ms,
+            window_title: w.window_title.clone(),
+            process_name: w.process_name.clone(),
+            pid: w.pid,
+            event_id: w.id.clone(),
+        },
+        ProjectEvent::Frame(f) => {
+            // Truncate OCR excerpt for session timeline (full text stays in Bronze).
+            let excerpt = if f.ocr_full_text.len() > 200 {
+                format!("{}…", &f.ocr_full_text[..200])
+            } else {
+                f.ocr_full_text.clone()
+            };
+            SessionEvent::Frame {
+                ts_ms: f.ts_ms,
+                frame_id: f.frame_id.clone(),
+                process: f.process.clone(),
+                window_title: f.window_title.clone(),
+                ocr_excerpt: excerpt,
+            }
+        }
+    }
+}
+
+/// Atomic write for JSON: write to `<path>.tmp`, rename over `path`.
+fn atomic_write_json(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.flush()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 /// Atomic write: write to `<path>.tmp`, fsync, rename over `path`.
