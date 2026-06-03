@@ -1,96 +1,83 @@
-# Cozmio Pebble D1 模块连接图
+# Cozmio Pebble D1 固定接线图
 
-## 总体结构
+本文档和 `wiring_table_d1.md` 是同一套接线。表格是逐线版本，本文件是结构图版本。
+
+## 总连接图
 
 ```mermaid
 flowchart TD
-  BAT["LiPo 电池 500-1000mAh"] --> PM["充电/电源模块"]
-  USB["USB-C"] --> PM
-  PM --> V33["3V3 电源"]
-  V33 --> MCU["ESP32-S3 主控"]
-  MIC["INMP441 麦克风"] --> MCU
-  KEY["主交互按键/触摸区"] --> MCU
-  PRIV["隐私拨键"] --> MCU
-  LED["RGB 灯条/灯环"] <-- MCU
-  VIB["震动马达 + 驱动管"] <-- MCU
-  SD["microSD / 外部存储"] <--> MCU
-  EXT["底部 6-pin 扩展触点"] <--> MCU
-  MCU <--> WIFI["Wi-Fi 状态页/同步"]
-  MCU <--> BLE["BLE / HID"]
-  MCU <--> COZ["Cozmio 桌面端"]
+  MCU["ESP32-S3 主控"]
+
+  BTN["主交互按键\n一端 GPIO4\n一端 GND"] --> MCU
+  PRIV["隐私拨键\nCOM -> GPIO5\n关闭侧 -> GND"] --> MCU
+
+  MCU --> RGB["RGB LED\nGPIO38 -> DIN\n3V3 -> VDD\nGND -> GND"]
+  MCU --> VIBDRV["马达驱动\nGPIO17 -> Gate/Base"]
+  VIBDRV --> VIB["10mm 震动马达\n正极 -> VBAT/3V3\n负极 -> Driver"]
+
+  MIC["INMP441\nSCK GPIO12\nWS GPIO13\nSD GPIO14\nVDD 3V3\nGND GND"] --> MCU
+
+  SD["microSD SPI\nCS GPIO10\nSCK GPIO11\nMOSI GPIO15\nMISO GPIO16\nVCC 3V3\nGND GND"] <--> MCU
+
+  BAT["LiPo 电池"] --> CHG["TP4056 Type-C 充电模块"]
+  CHG --> VBAT["VBAT"]
+  VBAT --> REG["开发板/稳压到 3V3"]
+  REG --> MCU
+  VBAT --> DIV["100k/100k 分压"]
+  DIV --> ADC["GPIO1 BAT_ADC"]
+  ADC --> MCU
+
+  CHG -. "CHRG -> GPIO2 可选" .-> MCU
+  CHG -. "STDBY -> GPIO21 可选" .-> MCU
+
+  EXT["底部 6-pin 扩展\nGND/3V3/GPIO8/GPIO9/GPIO6/GPIO7"] <--> MCU
 ```
 
-## 模块连接
+## 第一轮只接这些
 
-### ESP32-S3 到 INMP441
-
-| INMP441 | ESP32-S3 | 说明 |
-|---|---|---|
-| VDD | 3V3 | 供电 |
-| GND | GND | 地 |
-| SCK | I2S BCLK | 位时钟 |
-| WS | I2S LRCLK | 左右声道时钟 |
-| SD | I2S DATA | 数据输入 |
-| L/R | GND 或 3V3 | 选择声道 |
-
-### ESP32-S3 到 RGB LED
-
-| RGB LED | ESP32-S3 | 说明 |
-|---|---|---|
-| VDD | 3V3 或 5V | 按 LED 型号决定 |
-| GND | GND | 地 |
-| DIN | RGB_DATA | 串行数据 |
-
-建议 D1 先使用 3 个灯做灯条。D2 再根据外观决定灯环、导光条或隐藏灯。
-
-### ESP32-S3 到震动马达
-
-```text
-GPIO -> 电阻 -> MOS 管栅极
-马达一端 -> VBAT 或 3V3
-马达另一端 -> MOS 管漏极
-MOS 管源极 -> GND
+```mermaid
+flowchart LR
+  MCU["ESP32-S3"] --- BTN["GPIO4 主按键"]
+  MCU --- PRIV["GPIO5 隐私拨键"]
+  MCU --> RGB["GPIO38 RGB"]
+  MCU --> VIB["GPIO17 马达驱动"]
+  MCU --> USB["USB 串口"]
 ```
 
-按马达类型补续流/保护器件。
+第一轮目标：
 
-### ESP32-S3 到隐私拨键
+- 串口 JSONL 事件稳定。
+- 主按键状态稳定。
+- 隐私拨键状态稳定。
+- 灯光反馈稳定。
+- 震动反馈稳定。
 
-```text
-GPIO 使用内部上拉
-拨键关闭侧接 GND
-拨到关闭时 GPIO 读低
+## 第二轮再接这些
+
+```mermaid
+flowchart LR
+  MCU["ESP32-S3"] <--> MIC["INMP441 I2S\n12/13/14"]
+  MCU <--> SD["microSD SPI\n10/11/15/16"]
+  BAT["LiPo"] --> CHG["TP4056"]
+  BAT --> ADC["100k/100k -> GPIO1"]
+  CHG -.-> STAT["GPIO2/GPIO21 可选"]
 ```
 
-D2 目标：隐私关闭时硬件切断麦克风供电或数据路径。
+第二轮目标：
 
-### ESP32-S3 到 microSD
+- 采集非空音频帧。
+- JSONL 写入 microSD。
+- 电池供电。
+- 电池 ADC 可读。
 
-| microSD | ESP32-S3 | 说明 |
-|---|---|---|
-| VCC | 3V3 | 供电 |
-| GND | GND | 地 |
-| CS | SPI CS | 片选 |
-| SCK | SPI SCK | 时钟 |
-| MOSI | SPI MOSI | 主出从入 |
-| MISO | SPI MISO | 主入从出 |
+## PCB 前要冻结的位置
 
-## 底部扩展触点
-
-| 触点 | 信号 | 用途 |
-|---:|---|---|
-| 1 | GND | 地 |
-| 2 | 3V3 | 低功耗扩展供电 |
-| 3 | SDA | I2C 数据 |
-| 4 | SCL | I2C 时钟 |
-| 5 | GPIO_A | 扩展中断/检测 |
-| 6 | GPIO_B | 扩展控制 |
-
-## 结构注意
-
-- 麦克风孔不要被衣物、手掌或背夹遮挡。
-- 震动马达不要贴近麦克风。
-- 电池不要覆盖天线区域。
-- USB-C 口必须无需拆壳可插拔。
-- 隐私拨键必须能盲操作。
+- USB-C 口。
+- 隐私拨键。
+- 麦克风声孔。
+- 主交互区。
+- RGB 灯/导光件。
+- 震动马达。
+- 电池仓。
+- 底部扩展触点。
 

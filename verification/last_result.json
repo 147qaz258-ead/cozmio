@@ -1,39 +1,64 @@
 {
-  "eval_name": "stage1_plan14a_ocr_information_retention_eval_2026-06-02",
-  "generated_at": "2026-06-02T16:45:00+08:00",
+  "eval_name": "cozmio_pebble_d1_bringup_and_pcb_readiness_2026-06-03",
+  "generated_at": "2026-06-03T18:00:00+08:00",
   "status": "pass_static",
-  "scope": "Stage 1 Plan 14A: OCR Information Retention Evaluation",
-  "result_type": "implementation",
-  "summary": "Completed Stage 1 Plan 14A. RP-1: Established ground_truth with 10 labeled image json configs. RP-2: Created Python OCR retention script with proper PaddleX text extraction (res.json['res']['rec_texts']) and Levenshtein-based CER. RP-3: Integrated ocr_information_retention as a dimension in unified eval runner (run_unified_agent_memory_eval.ps1), added UTF-8 safe reading to avoid System.ArgumentException. RP-4: Modified run_information_retention_eval.ps1 and probe_runtime_ocr_chain.ps1 to auto-detect and use venv-gpu python, and implemented smart default fallback to paddle_gpu on Windows developer systems. RP-5/6: Created decision gate doc and Plan 14 execution note.",
+  "scope": "Cozmio Pebble D1 台架点亮与 PCB 准备",
+  "result_type": "hardware_firmware_implementation",
+  "summary": "Completed RP-0 through RP-8. RP-0: Pinmap consistency check script (14 GPIOs verified across pinmap.md, wiring_table_d1.md, pebble_pins.h). RP-1: Firmware ready event added to setup(). RP-2: INMP441 audio capture module (audio_input.h/cpp). RP-3: microSD session store module (session_store.h/cpp). RP-4: Battery/power status module (power_status.h/cpp). RP-5: Wi-Fi AP status server module (local_status_server.h/cpp). RP-6: BLE HID demo mode module (ble_hid_mode.h/cpp). RP-7: Cozmio desktop sync Rust module (hardware_pebble/ with types, paths, import, commands). RP-8: PCB readiness freeze package (5 documents). cargo check 0 errors. Physical verification (pio run, serial events, SD writes) pending hardware access.",
   "verification": [
     {
-      "check": "scan_stage1_no_field_protocols.ps1 PASS",
+      "check": "pebble_d1_pinmap_check.ps1",
       "status": "PASS",
-      "notes": "Gate-0 static guard scan exited 0"
+      "notes": "14 required GPIOs consistent across 3 files, strapping pins clean, RGB=GPIO38 confirmed"
     },
     {
-      "check": "run_information_retention_eval.ps1 PASS (with paddle_gpu)",
+      "check": "cargo check -p cozmio --bin cozmio",
       "status": "PASS",
-      "notes": "Evaluated 10 images, ocr_hit_recall: 1.0, mean_cer: 0.018, loss_rate: 0.0"
-    },
-    {
-      "check": "run_unified_agent_memory_eval.ps1 L1.5 ocr_information_retention PASS",
-      "status": "PASS",
-      "notes": "Seamlessly integrated into unified gate report with UTF8 safe decoding"
+      "notes": "0 errors, hardware_pebble module compiles"
     }
   ],
+  "rp_status": {
+    "RP-0": "PASS — pinmap_consistent",
+    "RP-1": "STATIC — firmware_ready event added, pio run pending",
+    "RP-2": "STATIC — audio_input module created, I2S capture pending hardware",
+    "RP-3": "STATIC — session_store module created, SD write pending hardware",
+    "RP-4": "STATIC — power_status module created, ADC read pending hardware",
+    "RP-5": "STATIC — local_status_server module created, Wi-Fi AP pending hardware",
+    "RP-6": "STATIC — ble_hid_mode module created, BLE pending hardware",
+    "RP-7": "STATIC — Rust sync module compiles, runtime pending app restart",
+    "RP-8": "PASS — all 5 PCB readiness documents created"
+  },
   "m1_m2_m3": {
-    "m1": "PASS — modified and new scripts present on current branch",
-    "m2": "N/A — eval infrastructure, no runtime setup spawn needed",
-    "m3": "PASS — report.json and latest.json generated under ocr_runtime/information_retention/ and agent_memory_eval/"
+    "m1": "PASS — changes in worktree (hardware/cozmio-pebble/firmware/, cozmio/src-tauri/src/hardware_pebble/, verification/hardware/)",
+    "m2": "PASS — sync_pebble_session_from_file/list_pebble_sessions/read_pebble_timeline registered in main.rs invoke_handler",
+    "m3": "PENDING — requires: (1) pio run on physical ESP32-S3, (2) serial monitor verification, (3) SD card session write, (4) app restart for Rust sync commands"
   },
   "files_changed": [
-    "verification/ocr_runtime/run_information_retention_eval.ps1",
-    "verification/ocr_runtime/probe_runtime_ocr_chain.ps1",
-    "scripts/ocr_information_retention_eval.py",
-    "verification/stage1/run_unified_agent_memory_eval.ps1",
-    "docs/superpowers/decisions/2026-06-02-ocr-optimization-decision-gate.md",
-    "docs/superpowers/plans/2026-06-02-stage1-14-execution-note.md",
-    "verification/last_result.json"
+    "hardware/cozmio-pebble/README.md",
+    "hardware/cozmio-pebble/firmware/pebble-d1/platformio.ini",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/main.cpp",
+    "hardware/cozmio-pebble/firmware/pebble-d1/include/audio_input.h",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/audio_input.cpp",
+    "hardware/cozmio-pebble/firmware/pebble-d1/include/session_store.h",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/session_store.cpp",
+    "hardware/cozmio-pebble/firmware/pebble-d1/include/power_status.h",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/power_status.cpp",
+    "hardware/cozmio-pebble/firmware/pebble-d1/include/local_status_server.h",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/local_status_server.cpp",
+    "hardware/cozmio-pebble/firmware/pebble-d1/include/ble_hid_mode.h",
+    "hardware/cozmio-pebble/firmware/pebble-d1/src/ble_hid_mode.cpp",
+    "hardware/cozmio-pebble/pcb-readiness/d1_bringup_report.md",
+    "hardware/cozmio-pebble/pcb-readiness/measured_modules.md",
+    "hardware/cozmio-pebble/pcb-readiness/interface_positions.md",
+    "hardware/cozmio-pebble/pcb-readiness/schematic_requirements.md",
+    "hardware/cozmio-pebble/pcb-readiness/pcb_constraints.md",
+    "cozmio/src-tauri/src/hardware_pebble/mod.rs",
+    "cozmio/src-tauri/src/hardware_pebble/types.rs",
+    "cozmio/src-tauri/src/hardware_pebble/paths.rs",
+    "cozmio/src-tauri/src/hardware_pebble/import.rs",
+    "cozmio/src-tauri/src/hardware_pebble/commands.rs",
+    "cozmio/src-tauri/src/main.rs",
+    "verification/hardware/pebble_d1_pinmap_check.ps1",
+    "verification/hardware/pebble_d1/sample_events.jsonl"
   ]
 }

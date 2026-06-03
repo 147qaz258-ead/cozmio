@@ -1,0 +1,13 @@
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":1,"ts_ms":1000,"event_type":"firmware_ready"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":2,"ts_ms":2000,"event_type":"session_started"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":3,"ts_ms":3000,"event_type":"privacy_audio_enabled"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":4,"ts_ms":4000,"event_type":"audio_input_started"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":5,"ts_ms":5000,"event_type":"audio_level","frame":1,"peak":512,"rms":234.5}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":6,"ts_ms":6000,"event_type":"audio_level","frame":2,"peak":1024,"rms":456.7}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":7,"ts_ms":7000,"event_type":"mark_pressed"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":8,"ts_ms":8000,"event_type":"privacy_audio_disabled"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":9,"ts_ms":9000,"event_type":"audio_input_stopped"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":10,"ts_ms":10000,"event_type":"battery_status","adc_raw":2048,"vbat":3.75,"percent_bucket":50,"charging":false,"full":false}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":11,"ts_ms":11000,"event_type":"approve_pressed"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":12,"ts_ms":12000,"event_type":"mark_pressed"}
+{"schema":"cozmio.pebble.event.v1","device_id":"pebble-d1-dev-001","session_id":"boot-1234-pebble-d1-dev-001","seq":13,"ts_ms":13000,"event_type":"storage_status","status":"ready"}

@@ -19,6 +19,7 @@ mod evaluation;
 mod experience_recorder;
 mod external_task_trace;
 mod fact_stream;
+mod hardware_pebble;
 mod logging;
 #[cfg(feature = "legacy_popup_loop")]
 mod main_loop;
@@ -531,6 +532,9 @@ mod cozmio {
                 crate::skill_profile_store::read_profile,
                 crate::skill_profile_store::update_profile,
                 crate::skill_profile_store::delete_profile,
+                crate::hardware_pebble::commands::sync_pebble_session_from_file,
+                crate::hardware_pebble::commands::list_pebble_sessions,
+                crate::hardware_pebble::commands::read_pebble_timeline,
             ])
             .setup(|app| {
                 log::info!("[SETUP] Starting setup block");

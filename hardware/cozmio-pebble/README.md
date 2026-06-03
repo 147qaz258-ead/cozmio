@@ -21,11 +21,34 @@ Cozmio Pebble D1 是 Cozmio 第一代随身 AI 硬件底座。
 
 - `../../docs/superpowers/specs/2026-06-02-cozmio-pebble-d1-hardware-design.md`
 - `hardware_design.md`
+- `design_plan_d1.md`
 - `BOM.md`
+- `module_table_d1.md`
 - `pinmap.md`
+- `wiring_table_d1.md`
 - `module_wiring.md`
 - `firmware_contract.md`
 - `development_plan.md`
+- `bringup_checklist.md`
+
+## D1 接线顺序
+
+先看：
+
+1. `module_table_d1.md`
+2. `pinmap.md`
+3. `wiring_table_d1.md`
+4. `module_wiring.md`
+
+D1 台架只维护这一套接线。固件默认引脚已经按这套表写入：
+
+- `firmware/pebble-d1/include/pebble_pins.h`
+
+接线前先跑一致性检查：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File verification/hardware/pebble_d1_pinmap_check.ps1
+```
 
 ## 3D 模型
 
@@ -48,4 +71,3 @@ Bambu Studio 可直接导入的 STL 输出目录：
 - 麦克风：INMP441 I2S MEMS。
 - 状态反馈：WS2812B / SK6812 + 10 mm 硬币震动马达。
 - 电源：500-1000 mAh LiPo + Type-C 充电。
-
