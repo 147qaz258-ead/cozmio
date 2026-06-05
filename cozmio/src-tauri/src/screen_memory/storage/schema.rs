@@ -52,6 +52,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_text USING fts5(
     tokenize = 'porter unicode61 remove_diacritics 1'
 );
 
+-- OCR rows as a normal table for frame-addressed reads.
+-- This mirrors ocr_text without adding semantics: FTS remains the search
+-- surface, ocr_lines is the cheap Bronze transport for projection/read_frame.
+CREATE TABLE IF NOT EXISTS ocr_lines (
+    source_rowid INTEGER PRIMARY KEY,
+    frame_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    bbox_x1 INTEGER,
+    bbox_y1 INTEGER,
+    bbox_x2 INTEGER,
+    bbox_y2 INTEGER,
+    confidence REAL
+);
+CREATE INDEX IF NOT EXISTS idx_ocr_lines_frame_order
+    ON ocr_lines(frame_id, bbox_y1, bbox_x1);
+
 -- URL visits
 CREATE TABLE IF NOT EXISTS url_visits (
     visit_id TEXT PRIMARY KEY,
@@ -80,6 +96,22 @@ CREATE TABLE IF NOT EXISTS import_state (
 pub fn ensure_schema(db_path: &std::path::Path) -> rusqlite::Result<()> {
     let conn = Connection::open(db_path)?;
     conn.execute_batch(SCHEMA_SQL)?;
+    backfill_ocr_lines_if_empty(&conn)?;
+    Ok(())
+}
+
+fn backfill_ocr_lines_if_empty(conn: &Connection) -> rusqlite::Result<()> {
+    let existing: i64 = conn.query_row("SELECT COUNT(*) FROM ocr_lines", [], |row| row.get(0))?;
+    if existing > 0 {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO ocr_lines \
+         (source_rowid, frame_id, text, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence) \
+         SELECT rowid, frame_id, text, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence \
+         FROM ocr_text",
+        [],
+    )?;
     Ok(())
 }
 
@@ -113,6 +145,7 @@ mod tests {
             "frames",
             "segments",
             "window_events",
+            "ocr_lines",
             "url_visits",
             "tool_cache",
             "import_state",
@@ -161,6 +194,7 @@ mod tests {
             "idx_frames_segment",
             "idx_segments_ts",
             "idx_window_events_ts",
+            "idx_ocr_lines_frame_order",
             "idx_url_visits_ts",
         ] {
             assert!(

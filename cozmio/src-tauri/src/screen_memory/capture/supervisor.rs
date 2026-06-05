@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::fact_stream::reader::FactStreamReader;
 use crate::fact_stream::storage::FactStreamStorage;
-use crate::screen_memory::health::ScreenMemoryHealth;
+use crate::screen_memory::health::{write_ocr_health, OcrHealthReport, ScreenMemoryHealth};
 use crate::screen_memory::storage::writer::WriteRequest;
 use crate::screen_memory::types::FrameFact;
 
@@ -59,6 +59,11 @@ pub struct CaptureSupervisor {
     db_path: PathBuf,
 
     last_window_meta_import_at: Instant,
+
+    /// Path to `screen_memory/ocr_health.json` (RP-3).
+    ocr_health_path: PathBuf,
+    /// Tick counter for periodic OCR health writes (every 10 ticks = 10s).
+    ocr_health_tick_counter: u32,
 }
 
 impl CaptureSupervisor {
@@ -110,6 +115,12 @@ impl CaptureSupervisor {
         let last_window_meta_import_at =
             now.checked_sub(WINDOW_META_IMPORT_INTERVAL).unwrap_or(now);
 
+        // RP-3: OCR health path is sibling to db_path in the screen_memory root.
+        let ocr_health_path = db_path
+            .parent()
+            .map(|p| p.join("ocr_health.json"))
+            .unwrap_or_else(|| db_path.with_file_name("ocr_health.json"));
+
         Self {
             recorder,
             writer_tx,
@@ -120,11 +131,16 @@ impl CaptureSupervisor {
             fact_stream_reader,
             db_path,
             last_window_meta_import_at,
+            ocr_health_path,
+            ocr_health_tick_counter: 0,
         }
     }
 
     /// Start recording. Must be called before `tick`.
     pub fn start(&mut self) {
+        // Kill orphaned OCR daemons from previous runs before starting.
+        self.ocr_runner.kill_orphan_daemons();
+
         let mode = self.recorder.start();
         let ocr_started = self.ocr_runner.start_worker();
         self.health.video_recorder_status = "up".to_string();
@@ -176,6 +192,39 @@ impl CaptureSupervisor {
                 }
             }
             self.last_window_meta_import_at = Instant::now();
+        }
+
+        // 5. RP-3: Write OCR health report every 10 ticks (10 seconds).
+        self.ocr_health_tick_counter += 1;
+        if self.ocr_health_tick_counter >= 10 {
+            self.ocr_health_tick_counter = 0;
+            let ocr_status = self.ocr_runner.status();
+            let report = OcrHealthReport {
+                written_at: chrono::Utc::now().to_rfc3339(),
+                selected_backend: ocr_status.backend_id.clone(),
+                selected_device: ocr_status.device.clone(),
+                daemon_pid: ocr_status.daemon_pid,
+                queue_len: ocr_status.queue_length,
+                frames_enqueued: ocr_status.total_enqueued,
+                frames_done: ocr_status.completed,
+                frames_failed: ocr_status.failed,
+                frames_dropped_queue_full: ocr_status.dropped_due_queue_full,
+                frames_dropped_stale: 0,
+                frames_skipped_duplicate: ocr_status.skipped,
+                ocr_hits_written: ocr_status.ocr_hits_written,
+                last_success_frame_id: ocr_status.last_success_frame_id.clone(),
+                last_success_at: ocr_status.last_success_at_ms,
+                last_error_stage: ocr_status.last_error.clone(),
+                recent_predict_ms: ocr_status
+                    .latency_samples
+                    .iter()
+                    .map(|t| t.predict_ms)
+                    .collect(),
+                worker_running: ocr_status.worker_running,
+            };
+            if let Err(e) = write_ocr_health(&self.ocr_health_path, &report) {
+                log::trace!("[screen_memory] ocr_health write failed: {}", e);
+            }
         }
 
         Some(frame)

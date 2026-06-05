@@ -3,6 +3,9 @@
 use crate::screen_memory::types::{FrameFact, OcrHitFact, SegmentFact, WindowEventFact};
 use rusqlite::Connection;
 use std::path::Path;
+use std::time::Duration;
+
+const READONLY_BUSY_TIMEOUT: Duration = Duration::from_millis(750);
 
 /// A readonly reader that opens a fresh connection per query.
 /// This avoids holding any lock and allows concurrent reads while
@@ -48,6 +51,27 @@ pub struct FrameFullRow {
     pub ocr_full_text: String,
 }
 
+/// Aggregated hourly bucket for mechanical runtime reports and vector probes.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HourlyBucket {
+    /// Hour of day (0-23).
+    pub hour: u32,
+    /// Start of this hour in ms (inclusive).
+    pub start_ms: i64,
+    /// End of this hour in ms (inclusive).
+    pub end_ms: i64,
+    /// Number of frames in this hour.
+    pub frame_count: usize,
+    /// Number of distinct segments in this hour.
+    pub segment_count: usize,
+    /// Total OCR characters across all frames in this hour.
+    pub ocr_char_count: usize,
+    /// First frame_id in this hour.
+    pub first_frame_id: String,
+    /// Last frame_id in this hour.
+    pub last_frame_id: String,
+}
+
 /// One window seen during a segment.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SegmentWindowRow {
@@ -86,6 +110,7 @@ impl ScreenMemoryReader {
             &self.db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        conn.busy_timeout(READONLY_BUSY_TIMEOUT)?;
         Ok(conn)
     }
 
@@ -245,7 +270,8 @@ impl ScreenMemoryReader {
         let conn = self.open_readonly()?;
         let mut stmt = conn.prepare(
             "SELECT frame_id, text, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence \
-             FROM ocr_text WHERE frame_id = ?1",
+             FROM ocr_lines WHERE frame_id = ?1 \
+             ORDER BY bbox_y1 ASC, bbox_x1 ASC, source_rowid ASC",
         )?;
 
         let rows = stmt.query_map([frame_id], |row| {
@@ -392,10 +418,10 @@ impl ScreenMemoryReader {
     pub fn ocr_text_for_segment(&self, segment_id: &str) -> rusqlite::Result<String> {
         let conn = self.open_readonly()?;
         let mut stmt = conn.prepare(
-            "SELECT o.text FROM ocr_text o \
+            "SELECT o.text FROM ocr_lines o \
              JOIN frames f ON f.frame_id = o.frame_id \
              WHERE f.segment_id = ?1 \
-             ORDER BY f.timestamp_ms",
+             ORDER BY f.timestamp_ms, o.bbox_y1 ASC, o.bbox_x1 ASC, o.source_rowid ASC",
         )?;
         let rows = stmt.query_map([segment_id], |row| row.get::<_, String>(0))?;
         let mut parts = Vec::new();
@@ -577,8 +603,8 @@ impl ScreenMemoryReader {
 
         // 3. OCR rows in (y, x) order, joined with \n.
         let mut stmt = conn.prepare(
-            "SELECT text FROM ocr_text WHERE frame_id = ?1 \
-             ORDER BY bbox_y1 ASC, bbox_x1 ASC",
+            "SELECT text FROM ocr_lines WHERE frame_id = ?1 \
+             ORDER BY bbox_y1 ASC, bbox_x1 ASC, source_rowid ASC",
         )?;
         let ocr_rows = stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
         let mut lines = Vec::new();
@@ -615,17 +641,92 @@ impl ScreenMemoryReader {
     ) -> rusqlite::Result<Vec<FrameFullRow>> {
         let conn = self.open_readonly()?;
 
-        let mut frame_stmt = conn.prepare(
-            "SELECT frame_id, timestamp_ms, window_event_id FROM frames \
-             WHERE timestamp_ms >= ?1 AND timestamp_ms < ?2 \
-             ORDER BY timestamp_ms ASC",
+        let mut stmt = conn.prepare(
+            "SELECT f.frame_id, f.timestamp_ms, \
+                    COALESCE(we.process_name, '') AS process, \
+                    COALESCE(we.window_title, '') AS window_title, \
+                    o.text \
+             FROM frames f \
+             LEFT JOIN window_events we ON we.event_id = f.window_event_id \
+             LEFT JOIN ocr_lines o ON o.frame_id = f.frame_id \
+             WHERE f.timestamp_ms >= ?1 AND f.timestamp_ms < ?2 \
+             ORDER BY f.timestamp_ms ASC, o.bbox_y1 ASC, o.bbox_x1 ASC, o.source_rowid ASC",
         )?;
-        let frame_rows: Vec<(String, i64, Option<String>)> = frame_stmt
-            .query_map(rusqlite::params![from_ts_ms, to_ts_ms], |r| {
+        let mut rows = stmt.query(rusqlite::params![from_ts_ms, to_ts_ms])?;
+
+        let mut out: Vec<FrameFullRow> = Vec::new();
+        let mut current_frame_id: Option<String> = None;
+        let mut current_ts_ms = 0i64;
+        let mut current_process = String::new();
+        let mut current_window_title = String::new();
+        let mut current_lines: Vec<String> = Vec::new();
+
+        while let Some(row) = rows.next()? {
+            let frame_id: String = row.get(0)?;
+            if current_frame_id.as_deref() != Some(frame_id.as_str()) {
+                if let Some(prev_id) = current_frame_id.replace(frame_id.clone()) {
+                    out.push(FrameFullRow {
+                        frame_id: prev_id,
+                        ts_ms: current_ts_ms,
+                        process: std::mem::take(&mut current_process),
+                        window_title: std::mem::take(&mut current_window_title),
+                        ocr_full_text: current_lines.join("\n"),
+                    });
+                    current_lines.clear();
+                }
+                current_ts_ms = row.get(1)?;
+                current_process = row.get(2)?;
+                current_window_title = row.get(3)?;
+            }
+
+            let text: Option<String> = row.get(4)?;
+            if let Some(text) = text {
+                current_lines.push(text);
+            }
+        }
+
+        if let Some(prev_id) = current_frame_id {
+            out.push(FrameFullRow {
+                frame_id: prev_id,
+                ts_ms: current_ts_ms,
+                process: current_process,
+                window_title: current_window_title,
+                ocr_full_text: current_lines.join("\n"),
+            });
+        }
+
+        Ok(out)
+    }
+
+    /// Return hourly aggregated buckets for a time range.
+    /// Each bucket contains frame_count, segment_count, ocr_char_count,
+    /// and first/last frame_id as mechanical addresses.
+    pub fn hourly_frame_summary(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> rusqlite::Result<Vec<HourlyBucket>> {
+        let conn = self.open_readonly()?;
+
+        // Get all frames in range with their OCR char counts, ordered by ts_ms
+        let mut stmt = conn.prepare(
+            "SELECT f.frame_id, f.segment_id, f.timestamp_ms, \
+                    COALESCE(ocr.char_count, 0) AS ocr_char_count \
+             FROM frames f \
+             LEFT JOIN ( \
+                 SELECT frame_id, SUM(LENGTH(text)) AS char_count \
+                 FROM ocr_lines GROUP BY frame_id \
+             ) ocr ON ocr.frame_id = f.frame_id \
+             WHERE f.timestamp_ms >= ?1 AND f.timestamp_ms < ?2 \
+             ORDER BY f.timestamp_ms ASC",
+        )?;
+        let frame_rows: Vec<(String, String, i64, i64)> = stmt
+            .query_map(rusqlite::params![from_ms, to_ms], |row| {
                 Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
                 ))
             })?
             .filter_map(|r| r.ok())
@@ -635,43 +736,61 @@ impl ScreenMemoryReader {
             return Ok(Vec::new());
         }
 
-        let mut out = Vec::with_capacity(frame_rows.len());
-        for (frame_id, ts_ms, window_event_id) in &frame_rows {
-            let (process, window_title) = match window_event_id {
-                Some(eid) => match conn.query_row(
-                    "SELECT COALESCE(process_name, ''), COALESCE(window_title, '') \
-                     FROM window_events WHERE event_id = ?1",
-                    [eid],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                ) {
-                    Ok(p) => p,
-                    Err(rusqlite::Error::QueryReturnedNoRows) => (String::new(), String::new()),
-                    Err(e) => return Err(e),
-                },
-                None => (String::new(), String::new()),
-            };
+        // Convert from_ms to a local-hour reference point for bucketing.
+        // We compute the local hour for each frame's timestamp.
+        use chrono::{Local, TimeZone, Timelike};
 
-            let mut ocr_stmt = conn.prepare(
-                "SELECT text FROM ocr_text WHERE frame_id = ?1 \
-                 ORDER BY bbox_y1 ASC, bbox_x1 ASC",
-            )?;
-            let ocr_rows = ocr_stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
-            let mut lines = Vec::new();
-            for row in ocr_rows {
-                lines.push(row?);
-            }
-            let ocr_full_text = lines.join("\n");
+        let mut buckets: std::collections::BTreeMap<u32, HourlyBucket> = std::collections::BTreeMap::new();
 
-            out.push(FrameFullRow {
-                frame_id: frame_id.clone(),
-                ts_ms: *ts_ms,
-                process,
-                window_title,
-                ocr_full_text,
+        for (frame_id, _segment_id, ts_ms, ocr_chars) in &frame_rows {
+            let local_dt = Local
+                .timestamp_opt(ts_ms / 1000, ((ts_ms % 1000) * 1_000_000) as u32)
+                .single()
+                .unwrap_or_else(|| Local.timestamp_opt(0, 0).unwrap());
+            let hour = local_dt.time().hour();
+
+            let bucket = buckets.entry(hour).or_insert_with(|| {
+                // Compute hour boundaries in ms
+                let hour_start = local_dt
+                    .date_naive()
+                    .and_hms_opt(hour, 0, 0)
+                    .and_then(|naive| Local.from_local_datetime(&naive).single())
+                    .map(|dt| dt.timestamp_millis())
+                    .unwrap_or(*ts_ms);
+                let hour_end = hour_start + 3_600_000 - 1;
+                HourlyBucket {
+                    hour,
+                    start_ms: hour_start,
+                    end_ms: hour_end,
+                    frame_count: 0,
+                    segment_count: 0,
+                    ocr_char_count: 0,
+                    first_frame_id: frame_id.clone(),
+                    last_frame_id: frame_id.clone(),
+                }
             });
+
+            bucket.frame_count += 1;
+            bucket.ocr_char_count += *ocr_chars as usize;
+            bucket.last_frame_id = frame_id.clone();
         }
 
-        Ok(out)
+        // Count distinct segments per bucket
+        for bucket in buckets.values_mut() {
+            let mut segments: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (_fid, sid, ts_ms, _) in &frame_rows {
+                let local_dt = Local
+                    .timestamp_opt(ts_ms / 1000, ((ts_ms % 1000) * 1_000_000) as u32)
+                    .single()
+                    .unwrap_or_else(|| Local.timestamp_opt(0, 0).unwrap());
+                if local_dt.time().hour() == bucket.hour {
+                    segments.insert(sid.clone());
+                }
+            }
+            bucket.segment_count = segments.len();
+        }
+
+        Ok(buckets.into_values().collect())
     }
 
     /// Return every frame in a segment with full OCR text, plus the
@@ -763,8 +882,8 @@ impl ScreenMemoryReader {
             };
 
             let mut ocr_stmt = conn.prepare(
-                "SELECT text FROM ocr_text WHERE frame_id = ?1 \
-                 ORDER BY bbox_y1 ASC, bbox_x1 ASC",
+                "SELECT text FROM ocr_lines WHERE frame_id = ?1 \
+                 ORDER BY bbox_y1 ASC, bbox_x1 ASC, source_rowid ASC",
             )?;
             let ocr_rows = ocr_stmt.query_map([frame_id], |r| r.get::<_, String>(0))?;
             let mut lines = Vec::new();

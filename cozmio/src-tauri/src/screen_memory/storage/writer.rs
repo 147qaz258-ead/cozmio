@@ -80,6 +80,22 @@ impl ScreenMemoryWriter {
                             "INSERT INTO ocr_text (text, frame_id, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence) VALUES (?1,?2,?3,?4,?5,?6,?7)",
                             rusqlite::params![h.text, h.frame_id, h.bbox_x1, h.bbox_y1, h.bbox_x2, h.bbox_y2, h.confidence],
                         )?;
+                        let source_rowid = tx.last_insert_rowid();
+                        tx.execute(
+                            "INSERT OR REPLACE INTO ocr_lines \
+                             (source_rowid, frame_id, text, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence) \
+                             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                            rusqlite::params![
+                                source_rowid,
+                                h.frame_id,
+                                h.text,
+                                h.bbox_x1,
+                                h.bbox_y1,
+                                h.bbox_x2,
+                                h.bbox_y2,
+                                h.confidence
+                            ],
+                        )?;
                     }
                     ocr_hits_n += hits.len();
                 }
