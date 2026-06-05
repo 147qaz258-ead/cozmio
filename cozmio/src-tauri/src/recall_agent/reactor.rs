@@ -23,6 +23,11 @@ use crate::recall_agent::provider::{
 };
 use crate::model_run_trace::{ModelRunEvent, ModelRunTraceWriter};
 use crate::recall_agent::raw_chunk::{clip_8kb, ErrorKind, RawChunk};
+use crate::recall_agent::runtime_event::{
+    emit_chat_response_status, emit_complete, emit_empty_completion, emit_final_answer_started,
+    emit_length_limit_reached, emit_tool_result_injected, emit_tool_returned, emit_tool_started,
+    RecallRuntimeEvent, RecallRuntimeEventKind,
+};
 use crate::recall_agent::tool_client::RecallToolClient;
 use crate::recall_agent::trace::{TraceEvent, TraceWriter};
 use crate::subagent::types::SubagentResult;
@@ -80,6 +85,20 @@ pub trait ProgressSink: Send + Sync {
             data: serde_json::json!({ "chunks": chunks }),
         });
     }
+
+    /// Emit structured runtime events with request/session/turn identifiers.
+    /// Default impl wraps the events into a `kind="runtime_events"` legacy event.
+    fn emit_runtime_events(&self, events: &[RecallRuntimeEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        self.emit(&RecallProgressEvent {
+            kind: "runtime_events",
+            step: None,
+            ts_ms: TraceWriter::now_ms(),
+            data: serde_json::json!({ "events": events }),
+        });
+    }
 }
 
 /// No-op sink for tests / paths that don't have a Tauri AppHandle.
@@ -127,6 +146,11 @@ struct RecallStreamSink<'a> {
     content_chunk_count: u32,
     thinking_chunk_count: u32,
     raw_line_count: u32,
+    // RP-2: identifiers for structured runtime events emitted by the
+    // model slot lifecycle and provider request callbacks.
+    request_id: String,
+    session_id: String,
+    turn_id: String,
 }
 
 impl<'a> ChatChunkSink for RecallStreamSink<'a> {
@@ -219,6 +243,56 @@ impl<'a> ChatChunkSink for RecallStreamSink<'a> {
         };
         self.progress.emit_chunks(std::slice::from_ref(&rc));
         self.chunks.push(rc);
+    }
+
+    // ── RP-2: model slot lifecycle → runtime events ────────────────
+
+    fn on_model_slot_wait_started(&mut self, _source: &str) {
+        self.progress.emit_runtime_events(&[RecallRuntimeEvent {
+            request_id: self.request_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            ts_ms: TraceWriter::now_ms(),
+            kind: RecallRuntimeEventKind::ModelSlotWaitStarted,
+            step: Some(self.step),
+            data: serde_json::json!({}),
+        }]);
+    }
+
+    fn on_model_slot_acquired(&mut self, _source: &str, wait_ms: u64) {
+        self.progress.emit_runtime_events(&[RecallRuntimeEvent {
+            request_id: self.request_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            ts_ms: TraceWriter::now_ms(),
+            kind: RecallRuntimeEventKind::ModelSlotAcquired,
+            step: Some(self.step),
+            data: serde_json::json!({ "wait_ms": wait_ms }),
+        }]);
+    }
+
+    fn on_model_slot_released(&mut self, _source: &str) {
+        self.progress.emit_runtime_events(&[RecallRuntimeEvent {
+            request_id: self.request_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            ts_ms: TraceWriter::now_ms(),
+            kind: RecallRuntimeEventKind::ModelSlotReleased,
+            step: Some(self.step),
+            data: serde_json::json!({}),
+        }]);
+    }
+
+    fn on_provider_request_started(&mut self, provider: &str, model: &str) {
+        self.progress.emit_runtime_events(&[RecallRuntimeEvent {
+            request_id: self.request_id.clone(),
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            ts_ms: TraceWriter::now_ms(),
+            kind: RecallRuntimeEventKind::ProviderRequestStarted,
+            step: Some(self.step),
+            data: serde_json::json!({ "provider": provider, "model": model }),
+        }]);
     }
 }
 
@@ -346,6 +420,8 @@ pub async fn run_react(
     run_id: &str,
     session_id: &str,
     cancelled: Option<&AtomicBool>,
+    request_id: &str,
+    turn_id: &str,
 ) -> ReactorResult {
     let tools = recall_tool_specs();
     let mut step: u32 = 0;
@@ -454,6 +530,9 @@ pub async fn run_react(
             content_chunk_count: 0,
             thinking_chunk_count: 0,
             raw_line_count: 0,
+            request_id: request_id.to_string(),
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
         };
         let (chat_result, last_raw_line) =
             match provider.chat_with_chunks(messages, &tools, &mut sink).await {
@@ -543,8 +622,14 @@ pub async fn run_react(
         // final answer now" — anchor spec §6 #5 forbids it. Empty content
         // (regardless of thinking) abstains transparently; the tool-calls
         // and content paths fall through to the existing logic below.
+        // RP-3: emit chat_response_status runtime event at the top of each branch.
+        emit_chat_response_status(progress, request_id, session_id, turn_id, step, &chat_result.status);
+
         match &chat_result.status {
             ChatResponseStatus::EmptyCompletion => {
+                // RP-3: emit empty_completion runtime event.
+                emit_empty_completion(progress, request_id, session_id, turn_id, step);
+
                 // EmptyCompletion is not a successful terminal answer.
                 // Surface a mechanical error chunk so quiet-mode UI never
                 // leaves the assistant turn blank. The raw payload remains
@@ -600,6 +685,9 @@ pub async fn run_react(
                 };
             }
             ChatResponseStatus::LengthLimitReached => {
+                // RP-3: emit length_limit_reached runtime event.
+                emit_length_limit_reached(progress, request_id, session_id, turn_id, step);
+
                 // Stream truncated by num_predict. content may still hold a
                 // partial answer; log the warning and let the normal final-
                 // answer path render it. If content is also empty here it
@@ -656,6 +744,9 @@ pub async fn run_react(
                         ts_call, area, run_id, session_id, step, &tool_name,
                     ));
                 }
+                // RP-3: emit tool_call_started runtime event.
+                emit_tool_started(progress, request_id, session_id, turn_id, step, &tool_name);
+
                 // The `agent` tool is handled locally (not via HTTP).
                 // It spawns a subagent with an isolated context.
                 let mut tool_resp = if tool_name == "agent" {
@@ -723,14 +814,27 @@ pub async fn run_react(
                     }),
                 });
                 // Model run trace: tool result.
+                let result_bytes = serde_json::to_string(&result_val)
+                    .map(|s| s.len() as u64)
+                    .unwrap_or(0);
                 if let Some(mrt) = model_run_trace.as_mut() {
-                    let result_bytes = serde_json::to_string(&result_val)
-                        .map(|s| s.len() as u64)
-                        .unwrap_or(0);
                     let _ = mrt.append(&ModelRunEvent::tool_result(
                         ts_result, area, run_id, session_id, step, &tool_name, tool_resp.ok, result_bytes,
                     ));
                 }
+                // RP-3: emit tool_call_returned runtime event.
+                emit_tool_returned(
+                    progress,
+                    request_id,
+                    session_id,
+                    turn_id,
+                    step,
+                    &tool_name,
+                    tool_resp.ok,
+                    tool_resp.duration_ms,
+                    tool_resp.retry_count,
+                    result_bytes,
+                );
                 // Anchor §2.1 #5: the tool's literal HTTP body must be
                 // visible. Surface the result_val as a `RawChunk::ToolCallReturned`
                 // (clipped to 8 KB to keep the IPC channel small) — UI
@@ -753,6 +857,7 @@ pub async fn run_react(
                     images: None,
                 });
                 let tool_content = serde_json::to_string(&result_val).unwrap_or_default();
+                let tool_content_len = tool_content.len() as u64;
                 messages.push(ChatMessage {
                     role: "tool".to_string(),
                     content: clip_8kb(&tool_content),
@@ -760,6 +865,16 @@ pub async fn run_react(
                     tool_calls: None,
                     images: None,
                 });
+                // RP-3: emit tool_result_injected runtime event.
+                emit_tool_result_injected(
+                    progress,
+                    request_id,
+                    session_id,
+                    turn_id,
+                    step,
+                    &tool_name,
+                    tool_content_len,
+                );
             }
 
             // Write model_step_end AFTER tool execution so it includes tool stats.
@@ -845,6 +960,9 @@ pub async fn run_react(
             ));
         }
 
+        // RP-3: emit final_answer_started runtime event.
+        emit_final_answer_started(progress, request_id, session_id, turn_id, step);
+
         let raw_text = chat_result.content.clone();
         let evidence_refs = extract_evidence_refs(&raw_text);
         let no_evidence_warning = evidence_refs.is_empty() && !raw_text.trim().is_empty();
@@ -886,6 +1004,9 @@ pub async fn run_react(
                 ts_final, area, run_id, session_id, step, "complete",
             ));
         }
+
+        // RP-3: emit complete runtime event.
+        emit_complete(progress, request_id, session_id, turn_id, step);
 
         return ReactorResult {
             chunks: all_chunks,
@@ -1299,6 +1420,9 @@ mod tests {
                 content_chunk_count: 0,
                 thinking_chunk_count: 0,
                 raw_line_count: 0,
+                request_id: "test-req".into(),
+                session_id: "test-sess".into(),
+                turn_id: "test-turn".into(),
             };
             sink.on_chunk(ChatChunk {
                 kind: ChatChunkKind::Thinking,
@@ -1355,6 +1479,9 @@ mod tests {
             content_chunk_count: 0,
             thinking_chunk_count: 0,
             raw_line_count: 0,
+            request_id: "test-req".into(),
+            session_id: "test-sess".into(),
+            turn_id: "test-turn".into(),
         };
         sink.on_chunk(ChatChunk {
             kind: ChatChunkKind::Thinking,
@@ -1495,6 +1622,8 @@ mod tests {
             "test_run",
             "test_session",
             None,
+            "test_request",
+            "test_turn",
         )
         .await;
 
@@ -1622,6 +1751,8 @@ mod tests {
             "test_run",
             "test_session",
             None,
+            "test_request",
+            "test_turn",
         )
         .await;
 
@@ -1677,6 +1808,8 @@ mod tests {
             "test_run",
             "test_session",
             None,
+            "test_request",
+            "test_turn",
         )
         .await;
 
@@ -1826,6 +1959,8 @@ mod integration_tests {
             "test_run",
             "test_session",
             None,
+            "test_request",
+            "test_turn",
         )
         .await;
 

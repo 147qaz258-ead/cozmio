@@ -103,6 +103,12 @@ function bindChatEvents(panel) {
         panel.__recall.activeTurn = turn;
         scrollToBottom(panel);
 
+        // Generate request/turn IDs for runtime event correlation.
+        const requestId = crypto.randomUUID();
+        const turnId = crypto.randomUUID();
+        turn.dataset.requestId = requestId;
+        turn.dataset.turnId = turnId;
+
         // Generate a run ID for stop control.
         const runId = crypto.randomUUID();
         panel.__recall.activeRunId = runId;
@@ -147,7 +153,9 @@ function bindChatEvents(panel) {
             const sessionId = await ensureSession(panel);
             const reply = await invoke('recall_send_message', {
                 sessionId,
-                text: question
+                text: question,
+                requestId,
+                turnId
             });
 
             // If this run was stopped, ignore the reply.
@@ -320,6 +328,80 @@ function closeSession(panel, reason) {
     invoke('recall_close_session', { sessionId, reason }).catch(() => {});
 }
 
+function renderRuntimeEvents(turn, events) {
+    if (!events.length) return;
+    if (!turn.__runtime) {
+        turn.__runtime = { events: [] };
+    }
+    for (const ev of events) {
+        turn.__runtime.events.push(ev);
+        appendRuntimeTimelineRow(turn, ev);
+    }
+    const ol = turn.querySelector('.chat-runtime-events');
+    if (ol) {
+        while (ol.children.length > 200) {
+            ol.removeChild(ol.firstChild);
+        }
+    }
+    updateRuntimePill(turn);
+}
+
+function updateRuntimePill(turn) {
+    const pill = turn.querySelector('.chat-runtime-pill');
+    if (!pill) return;
+    const events = (turn.__runtime && turn.__runtime.events) || [];
+    if (!events.length) return;
+    const last = events[events.length - 1];
+    pill.textContent = runtimeLabel(last.kind);
+    const terminal = ['complete', 'empty_completion', 'length_limit_reached', 'error', 'cancel_observed'];
+    if (terminal.includes(last.kind)) {
+        pill.classList.add('chat-runtime-pill-terminal');
+    }
+}
+
+function appendRuntimeTimelineRow(turn, event) {
+    const ol = turn.querySelector('.chat-runtime-events');
+    if (!ol) return;
+    const li = document.createElement('li');
+    li.className = 'chat-runtime-event';
+    const ts = event.ts_ms ? new Date(event.ts_ms).toISOString().slice(11, 23) : '';
+    const kind = String(event.kind || '');
+    const step = event.step != null ? ' step=' + event.step : '';
+    if (displayMode === 'debug') {
+        li.textContent = ts + ' ' + kind + step + ' ' + JSON.stringify(event.data || {});
+    } else {
+        li.textContent = ts + ' ' + runtimeLabel(kind) + step;
+    }
+    ol.appendChild(li);
+}
+
+function runtimeLabel(kind) {
+    var labels = {
+        turn_created: 'turn created',
+        queued: 'queued',
+        model_slot_wait_started: 'waiting for model slot',
+        model_slot_acquired: 'model slot acquired',
+        model_slot_released: 'model slot released',
+        provider_request_started: 'requesting provider',
+        provider_raw_line: 'raw line',
+        thinking_delta: 'thinking',
+        content_delta: 'content',
+        provider_ended: 'provider ended',
+        chat_response_status: 'response status',
+        tool_call_started: 'tool started',
+        tool_call_returned: 'tool returned',
+        tool_result_injected: 'tool result injected',
+        final_answer_started: 'final answer',
+        complete: 'complete',
+        empty_completion: 'empty completion',
+        length_limit_reached: 'length limit',
+        error: 'error',
+        cancel_requested: 'cancel requested',
+        cancel_observed: 'cancelled'
+    };
+    return labels[kind] || kind;
+}
+
 /**
  * Receive a progress event from the backend.
  *
@@ -347,6 +429,11 @@ function handleProgress(panel, payload) {
     if (!stream) return;
 
     const kind = String(payload.kind || '');
+    if (kind === 'runtime_events') {
+        const events = Array.isArray((payload.data || {}).events) ? payload.data.events : [];
+        renderRuntimeEvents(turn, events);
+        return;
+    }
     if (kind !== 'raw_chunks') {
         // Drop legacy events; the matching RawChunk arrives separately.
         return;
@@ -620,6 +707,13 @@ function createAssistantTurn(messagesEl) {
     node.className = 'chat-msg chat-msg-assistant chat-progress-turn chat-msg-loading';
     node.innerHTML =
         `<div class="chat-msg-label">${escapeHtml(AGENT_LABEL)}</div>` +
+        `<div class="chat-runtime-shell">` +
+        `<button class="chat-runtime-pill" type="button"></button>` +
+        `<details class="chat-runtime-timeline">` +
+        `<summary>runtime</summary>` +
+        `<ol class="chat-runtime-events"></ol>` +
+        `</details>` +
+        `</div>` +
         `<div class="chat-progress-stream"></div>`;
     node.__rcState = { thinkingByStep: new Map(), contentByStep: new Map() };
     messagesEl.appendChild(node);

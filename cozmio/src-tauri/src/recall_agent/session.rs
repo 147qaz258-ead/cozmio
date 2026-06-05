@@ -47,12 +47,10 @@ pub fn build_system_prompt() -> String {
 
 /// Build the system prompt for a single `send()` call. Substitutes
 /// `{{MAX_STEPS}}`, `{{NOW_RFC3339}}`, `{{NOW_UNIX_MS}}`, `{{NOW_TZ_OFFSET}}`,
-/// `{{INDEX_MD_CONTENT}}`, and injects the world context bundle into
+/// and injects the world context bundle into
 /// the `<world-snapshot>` placeholder.
 ///
 /// `data_dir` is the root Cozmio data directory (e.g. `~/.cozmio`).
-/// The curator memory root is derived as `data_dir/memory`.
-///
 /// Rebuilt every turn so a session living for tens of minutes still gets a
 /// fresh "now" anchor. Without this the model has no notion of "now" and
 /// hallucinates timestamps when the user asks "现在" / "刚才" / "今天".
@@ -66,26 +64,10 @@ pub fn build_system_prompt_for_send(data_dir: &Path) -> String {
 /// The session ID enables finding session-specific compact summaries
 /// and session md files in the Consumption Ladder.
 pub fn build_system_prompt_for_send_with_session(data_dir: &Path, session_id: &str) -> String {
-    let curator_memory_root = data_dir.join("memory");
-
     let now = Local::now();
     let rfc3339 = now.to_rfc3339_opts(SecondsFormat::Secs, false);
     let unix_ms = now.timestamp_millis().to_string();
     let tz_offset = now.format("%:z").to_string();
-
-    // Read INDEX.md for long-term memory overview.
-    let index_path = curator_memory_root.join("INDEX.md");
-    let index_content = std::fs::read_to_string(&index_path)
-        .unwrap_or_else(|_| "（你还没积累过长期记忆。）".to_string());
-
-    // Refresh context spine if needed (before building bundle).
-    if crate::recall_agent::context_spine::spine_needs_refresh(data_dir, session_id) {
-        if let Err(e) =
-            crate::recall_agent::context_spine::write_context_spine(data_dir, session_id)
-        {
-            log::warn!("[session] context spine refresh failed: {}", e);
-        }
-    }
 
     // Build the context bundle with session-specific Consumption Ladder.
     let context_bundle =
@@ -94,8 +76,7 @@ pub fn build_system_prompt_for_send_with_session(data_dir: &Path, session_id: &s
     let prompt = build_system_prompt()
         .replace("{{NOW_RFC3339}}", &rfc3339)
         .replace("{{NOW_UNIX_MS}}", &unix_ms)
-        .replace("{{NOW_TZ_OFFSET}}", &tz_offset)
-        .replace("{{INDEX_MD_CONTENT}}", &index_content);
+        .replace("{{NOW_TZ_OFFSET}}", &tz_offset);
 
     // Inject context bundle into <world-snapshot> placeholder.
     crate::recall_agent::context_bundle::inject_context_bundle(&prompt, &context_bundle)
@@ -245,7 +226,26 @@ impl RecallSession {
     /// callers can distinguish abstained / no_evidence_warning / steps_used
     /// outcomes (v1 RP-3). The Tauri command layer adapts this into a
     /// `RecallChatReply` for the frontend; tests get the raw struct.
+    ///
+    /// Generates ULID strings for request_id and turn_id when not provided.
     pub async fn send(&mut self, user_text: &str) -> Result<ReactorResult, String> {
+        let request_id = Ulid::new().to_string();
+        let turn_id = Ulid::new().to_string();
+        self.send_with_runtime_ids(user_text, &request_id, &turn_id).await
+    }
+
+    /// Send a user message with explicit request_id and turn_id for
+    /// end-to-end tracing. The frontend provides these identifiers so
+    /// runtime events can be correlated across the full path:
+    ///   Chat.js -> invoke recall_send_message -> RecallSession::send_with_runtime_ids
+    ///   -> run_react -> ProgressSink.emit_runtime_events -> recall_progress:<session_id>
+    ///   -> Chat.js handleProgress
+    pub async fn send_with_runtime_ids(
+        &mut self,
+        user_text: &str,
+        request_id: &str,
+        turn_id: &str,
+    ) -> Result<ReactorResult, String> {
         let _ = self.trace.append(&TraceEvent::UserMessage {
             ts_ms: TraceWriter::now_ms(),
             text: user_text,
@@ -458,6 +458,8 @@ impl RecallSession {
                 &self.run_id,
                 &self.session_id,
                 Some(&self.cancelled),
+                request_id,
+                turn_id,
             )
             .await
         };
@@ -507,6 +509,9 @@ impl RecallSession {
             );
             if let Err(e) = crate::stage1_report::write_stage1_report(&verification_dir, &report) {
                 log::warn!("[session] stage1 report write failed: {}", e);
+            }
+            if let Err(e) = crate::stage1_report::write_context_view(&self.data_dir, &verification_dir, &self.session_id) {
+                log::warn!("[session] stage1 context view write failed: {}", e);
             }
         }
 
@@ -597,6 +602,30 @@ pub async fn warmup_ollama(config: Config) {
         );
         return;
     }
+
+    // Route warmup through the coordinator to serialize GPU access.
+    // warmup source has allow_wait=true so it waits for the model slot
+    // rather than skipping when other requests are active.
+    let coordinator = crate::model_call_coordinator::model_call_coordinator();
+    let class = crate::model_call_coordinator::classify_request_source("warmup", false);
+
+    log::info!(
+        "[recall_agent::warmup] acquiring model slot for warmup: model={} endpoint={}",
+        snapshot.model,
+        snapshot.endpoint
+    );
+    let wait_start = chrono::Utc::now();
+    let wait_start_instant = std::time::Instant::now();
+    let _permit = match coordinator.acquire(class) {
+        Ok(p) => p,
+        Err(e) => {
+            log::warn!("[recall_agent::warmup] coordinator acquire failed: {}", e);
+            return;
+        }
+    };
+    let wait_ms = wait_start_instant.elapsed().as_millis() as u64;
+    log::info!("[recall_agent::warmup] model_slot_acquired wait_ms={}", wait_ms);
+
     log::info!(
         "[recall_agent::warmup] starting ollama warmup: model={} endpoint={} route={}",
         snapshot.model,
@@ -604,8 +633,11 @@ pub async fn warmup_ollama(config: Config) {
         snapshot.route_name
     );
     let start = std::time::Instant::now();
+    // Use a shorter timeout for warmup (120s) to avoid blocking compression
+    // for too long. The model should load within this time.
+    let warmup_timeout = std::cmp::min(snapshot.timeout_secs, 120);
     let provider =
-        OllamaChatProvider::new(&snapshot.endpoint, &snapshot.model, snapshot.timeout_secs);
+        OllamaChatProvider::new(&snapshot.endpoint, &snapshot.model, warmup_timeout);
 
     // Health check first — fast path if ollama is down so we don't burn
     // time on a doomed chat request (which would otherwise sit through the
@@ -619,37 +651,183 @@ pub async fn warmup_ollama(config: Config) {
         return;
     }
 
-    let messages = vec![ChatMessage {
-        role: "user".to_string(),
-        content: "warmup".to_string(),
-        thinking: None,
-        tool_calls: None,
-        images: None,
-    }];
+    let warmup_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let warmup_run_id = format!("warmup-{}", ulid::Ulid::new());
 
-    match provider.chat(&messages, &[]).await {
-        Ok(resp) => {
+    // RP-6: Use a warmup-specific request profile instead of the full
+    // Recall tool-loop profile. Warmup only needs to verify the model
+    // loads onto GPU — it does not need large output budget, tools,
+    // or multi-round loop budget.
+    let warmup_req = serde_json::json!({
+        "model": snapshot.model,
+        "messages": [{"role": "user", "content": "warmup"}],
+        "stream": true,
+        "tools": [],
+        "options": {
+            "temperature": 0.1,
+            "num_predict": 16,
+            "num_ctx": 4096
+        }
+    });
+
+    let http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(warmup_timeout))
+        .build()
+        .map_err(|e| format!("warmup http client: {e}"));
+    let http_client = match http_client {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("[recall_agent::warmup] {}", e);
+            return;
+        }
+    };
+
+    log::info!(
+        "[recall_agent::warmup] sending warmup-specific request: \
+         num_predict=16 num_ctx=4096 no_tools source=warmup"
+    );
+
+    let warmup_url = format!("{}/api/chat", snapshot.endpoint.trim_end_matches('/'));
+    let chat_result = tokio::time::timeout(
+        std::time::Duration::from_secs(warmup_timeout),
+        http_client.post(&warmup_url).json(&warmup_req).send(),
+    )
+    .await;
+
+    match chat_result {
+        Ok(Ok(resp)) => {
+            // Consume the streaming response to completion so the model
+            // actually loads. Extract token counts from the final chunk.
+            let mut prompt_tokens = 0u64;
+            let mut completion_tokens = 0u64;
+            match resp.bytes().await {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    for line in text.lines() {
+                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+                            if let Some(pt) = json["prompt_eval_count"].as_u64() {
+                                prompt_tokens = pt;
+                            }
+                            if let Some(ct) = json["eval_count"].as_u64() {
+                                completion_tokens = ct;
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::warn!("[recall_agent::warmup] stream read failed: {}", e);
+                }
+            }
+
+            let elapsed_ms = start.elapsed().as_millis() as u64;
             log::info!(
                 "[recall_agent::warmup] ollama warmup ok: elapsed={:.1}s prompt_tokens={} completion_tokens={}",
                 start.elapsed().as_secs_f64(),
-                resp.prompt_tokens,
-                resp.completion_tokens
+                prompt_tokens,
+                completion_tokens
             );
-            // Single-GPU resource arbitration: log post-warmup VRAM. By now
-            // ollama has loaded the model + allocated KV cache for num_ctx,
-            // so this snapshot reflects steady-state demand. The companion
-            // `startup` snapshot is logged in main.rs setup before the
-            // warmup task starts.
+
+            // Write warmup run record (RP-6: includes warmup-specific profile info)
+            let warmup_record = serde_json::json!({
+                "run_id": warmup_run_id,
+                "queued_at": wait_start.to_rfc3339(),
+                "started_at": (wait_start + chrono::Duration::milliseconds(wait_ms as i64)).to_rfc3339(),
+                "finished_at": chrono::Utc::now().to_rfc3339(),
+                "model": snapshot.model,
+                "endpoint": snapshot.endpoint,
+                "source": "warmup",
+                "num_predict": 16,
+                "num_ctx": 4096,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "elapsed_ms": elapsed_ms,
+                "wait_ms": wait_ms,
+                "status": "completed",
+                "error": null
+            });
+            write_warmup_record(&warmup_date, &warmup_run_id, &warmup_record);
+
+            // Single-GPU resource arbitration: log post-warmup VRAM.
             crate::resource_probe::log_gpu_snapshot("post_warmup");
         }
-        Err(e) => {
+        Ok(Err(e)) => {
+            let elapsed_ms = start.elapsed().as_millis() as u64;
             log::warn!(
                 "[recall_agent::warmup] ollama warmup chat failed (user's first message will pay reload cost): {}",
                 e
             );
+
+            // Write warmup failure record
+            let warmup_record = serde_json::json!({
+                "run_id": warmup_run_id,
+                "queued_at": wait_start.to_rfc3339(),
+                "started_at": (wait_start + chrono::Duration::milliseconds(wait_ms as i64)).to_rfc3339(),
+                "finished_at": chrono::Utc::now().to_rfc3339(),
+                "model": snapshot.model,
+                "endpoint": snapshot.endpoint,
+                "source": "warmup",
+                "prompt_tokens": null,
+                "completion_tokens": null,
+                "elapsed_ms": elapsed_ms,
+                "wait_ms": wait_ms,
+                "status": "failed",
+                "error": e.to_string()
+            });
+            write_warmup_record(&warmup_date, &warmup_run_id, &warmup_record);
+
             // Even when warmup fails, a snapshot is still useful — it
             // tells us whether the failure correlated with VRAM pressure.
             crate::resource_probe::log_gpu_snapshot("post_warmup_failed");
+        }
+        Err(_timeout) => {
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            log::warn!(
+                "[recall_agent::warmup] ollama warmup timed out after {}s (model loading may be slow)",
+                warmup_timeout
+            );
+
+            // Write warmup timeout record
+            let warmup_record = serde_json::json!({
+                "run_id": warmup_run_id,
+                "queued_at": wait_start.to_rfc3339(),
+                "started_at": (wait_start + chrono::Duration::milliseconds(wait_ms as i64)).to_rfc3339(),
+                "finished_at": chrono::Utc::now().to_rfc3339(),
+                "model": snapshot.model,
+                "endpoint": snapshot.endpoint,
+                "prompt_tokens": null,
+                "completion_tokens": null,
+                "elapsed_ms": elapsed_ms,
+                "wait_ms": wait_ms,
+                "status": "timeout",
+                "error": format!("warmup timed out after {}s", warmup_timeout)
+            });
+            write_warmup_record(&warmup_date, &warmup_run_id, &warmup_record);
+
+            crate::resource_probe::log_gpu_snapshot("post_warmup_timeout");
+        }
+    }
+}
+
+/// Write a warmup run record to disk.
+fn write_warmup_record(date: &str, run_id: &str, record: &serde_json::Value) {
+    // Get data_dir using the same approach as main.rs
+    let data_dir = dirs::data_local_dir()
+        .map(|p| p.join("cozmio"))
+        .unwrap_or_default();
+    let warmup_dir = data_dir.join("memory").join("runs").join("model_warmup").join(date);
+    if let Err(e) = std::fs::create_dir_all(&warmup_dir) {
+        log::warn!("[recall_agent::warmup] create warmup dir failed: {}", e);
+        return;
+    }
+    let path = warmup_dir.join(format!("{}.json", run_id));
+    match serde_json::to_string_pretty(record) {
+        Ok(json) => {
+            if let Err(e) = std::fs::write(&path, json) {
+                log::warn!("[recall_agent::warmup] write warmup record failed: {}", e);
+            }
+        }
+        Err(e) => {
+            log::warn!("[recall_agent::warmup] serialize warmup record failed: {}", e);
         }
     }
 }
@@ -778,6 +956,59 @@ mod tests {
             !first_line.contains("Agent"),
             "system prompt first line must not contain 'Agent' role label, found: '{}'",
             first_line
+        );
+    }
+
+    #[test]
+    fn system_prompt_does_not_handwrite_tool_count() {
+        // Plan 15 RP-7: system.md must not say "你有 N 个工具"
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        for forbidden in &["你有 4 个工具", "你有 3 个工具", "你有 5 个工具", "你有 7 个工具"] {
+            assert!(
+                !s.contains(forbidden),
+                "system prompt must not handwrite tool count '{}'",
+                forbidden
+            );
+        }
+    }
+
+    #[test]
+    fn system_prompt_does_not_claim_tools_are_readonly() {
+        // Plan 15 RP-7: system.md must not say "工具都是只读的"
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        for forbidden in &["工具都是只读", "工具是只读", "所有工具都是只读"] {
+            assert!(
+                !s.contains(forbidden),
+                "system prompt must not claim tools are readonly: '{}'",
+                forbidden
+            );
+        }
+    }
+
+    #[test]
+    fn system_prompt_does_not_handwrite_tool_parameters() {
+        // Plan 15 RP-7: system.md must not contain tool parameter schemas
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        for forbidden in &["\"parameters\"", "\"required\"", "\"properties\"", "\"type\": \"object\""] {
+            assert!(
+                !s.contains(forbidden),
+                "system prompt must not handwrite tool parameter schema: '{}'",
+                forbidden
+            );
+        }
+    }
+
+    #[test]
+    fn system_prompt_defers_to_registry() {
+        // Plan 15 RP-7: system.md must say tool info comes from registry
+        let tmp = tempfile::tempdir().unwrap();
+        let s = build_system_prompt_for_send(tmp.path());
+        assert!(
+            s.contains("工具注册表") || s.contains("tool registry") || s.contains("schema"),
+            "system prompt must defer to tool registry for tool info"
         );
     }
 
@@ -938,11 +1169,11 @@ mod tests {
         );
     }
 
-    // ---- INDEX_MD_CONTENT placeholder tests ----
+    // ---- Retired INDEX.md injection tests ----
 
     // 11
     #[test]
-    fn system_prompt_replaces_index_md_content() {
+    fn system_prompt_does_not_inject_index_md_content() {
         let tmp = tempfile::tempdir().unwrap();
         let memory_dir = tmp.path().join("memory");
         std::fs::create_dir_all(&memory_dir).unwrap();
@@ -954,23 +1185,19 @@ mod tests {
 
         let s = build_system_prompt_for_send(tmp.path());
         assert!(
-            !s.contains("{{INDEX_MD_CONTENT}}"),
-            "INDEX_MD_CONTENT placeholder must be substituted"
-        );
-        assert!(
-            s.contains("decisions/foo.md"),
-            "INDEX.md content must appear in prompt:\n{}",
+            !s.contains("decisions/foo.md"),
+            "INDEX.md content must not be default-injected:\n{}",
             &s[..s.len().min(2000)]
         );
+        assert!(!s.contains("{{INDEX_MD_CONTENT}}"));
     }
 
     // 12
     #[test]
-    fn system_prompt_injects_full_index_no_truncation() {
+    fn system_prompt_ignores_large_index_md() {
         let tmp = tempfile::tempdir().unwrap();
         let memory_dir = tmp.path().join("memory");
         std::fs::create_dir_all(&memory_dir).unwrap();
-        // Create an INDEX.md with 250 lines — must be injected in full.
         let mut content = String::from("# Memory Index\n");
         for i in 0..250 {
             content.push_str(&format!(
@@ -981,35 +1208,30 @@ mod tests {
         std::fs::write(memory_dir.join("INDEX.md"), &content).unwrap();
 
         let s = build_system_prompt_for_send(tmp.path());
-        assert!(!s.contains("truncated"), "must NOT truncate INDEX.md");
         assert!(
-            s.contains("fill_200.md"),
-            "entries beyond 200 lines must still appear"
+            !s.contains("fill_200.md"),
+            "INDEX.md entries must not be default-injected"
         );
-        assert!(s.contains("fill_000.md"), "first entry must remain");
+        assert!(!s.contains("fill_000.md"));
     }
 
     // 13
     #[test]
-    fn system_prompt_falls_back_when_index_missing() {
+    fn system_prompt_has_no_index_missing_fallback() {
         let tmp = tempfile::tempdir().unwrap();
-        // Don't create INDEX.md — the function must not panic.
         let s = build_system_prompt_for_send(tmp.path());
         assert!(
-            s.contains("你还没积累过长期记忆"),
-            "must show Chinese fallback when INDEX.md is missing:\n{}",
+            !s.contains("你还没积累过长期记忆"),
+            "missing INDEX.md fallback must not be injected:\n{}",
             &s[..s.len().min(2000)]
         );
-        assert!(
-            !s.contains("{{INDEX_MD_CONTENT}}"),
-            "placeholder must still be replaced when INDEX.md is missing"
-        );
+        assert!(!s.contains("{{INDEX_MD_CONTENT}}"));
     }
 
     // ---- Context bundle injection tests ----
 
     #[test]
-    fn system_prompt_injects_context_bundle_from_world_files() {
+    fn system_prompt_injects_world_entrypoints_not_world_bodies() {
         let tmp = tempfile::tempdir().unwrap();
         let world = tmp.path().join("world");
         std::fs::create_dir_all(&world).unwrap();
@@ -1020,19 +1242,17 @@ mod tests {
         .unwrap();
 
         let s = build_system_prompt_for_send(tmp.path());
-        // The <world-snapshot> placeholder should be replaced with actual content.
+        // The <world-snapshot> placeholder should be replaced with an
+        // entrypoint map, not raw world file bodies.
         assert!(
             !s.contains("保留位"),
             "placeholder text should be replaced by context bundle"
         );
         assert!(
-            s.contains("event_count: 3"),
-            "current.md content should appear in prompt"
+            s.contains("event_count=3"),
+            "current.md mechanical metadata should appear in prompt"
         );
-        assert!(
-            s.contains("VS Code"),
-            "window title from current.md should appear in prompt"
-        );
+        assert!(!s.contains("VS Code"), "current.md body must be tool-loaded");
     }
 
     #[test]

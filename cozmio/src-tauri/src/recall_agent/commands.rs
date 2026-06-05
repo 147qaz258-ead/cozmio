@@ -1,6 +1,7 @@
 //! Tauri commands exposing the Recall Agent to the frontend.
 
 use serde::Serialize;
+use ulid::Ulid;
 
 use crate::config::Config;
 use crate::recall_agent::raw_chunk::RawChunk;
@@ -56,11 +57,18 @@ pub async fn recall_start_session(app: tauri::AppHandle) -> Result<String, Strin
 /// The session map lock is held only briefly to clone the Arc; the long
 /// provider await runs under the per-session Mutex only. This allows
 /// `recall_stop_generation` to proceed without waiting for the model.
+///
+/// `request_id` and `turn_id` are optional frontend-provided identifiers
+/// for end-to-end tracing. When present, they are threaded through to
+/// runtime events so the frontend can correlate progress events with
+/// specific requests. When absent, ULID strings are generated in Rust.
 #[tauri::command]
 pub async fn recall_send_message(
     app: tauri::AppHandle,
     session_id: String,
     text: String,
+    request_id: Option<String>,
+    turn_id: Option<String>,
 ) -> Result<RecallChatReply, String> {
     log::info!(
         "[recall_agent::commands] recall_send_message session={} text_len={}",
@@ -83,7 +91,12 @@ pub async fn recall_send_message(
     // single window, and a parallel panel mount could otherwise hold a stale
     // handle pointing at a destroyed webview.
     sess.set_app_handle(app);
-    let result = sess.send(&text).await;
+
+    // Use frontend-provided IDs when present; generate ULID strings when absent.
+    let req_id = request_id.unwrap_or_else(|| Ulid::new().to_string());
+    let trn_id = turn_id.unwrap_or_else(|| Ulid::new().to_string());
+
+    let result = sess.send_with_runtime_ids(&text, &req_id, &trn_id).await;
     match result {
         Ok(rr) => {
             log::info!(

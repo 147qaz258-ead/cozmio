@@ -304,6 +304,26 @@ pub trait ChatChunkSink: Send + Sync {
     /// `error` is the verbatim error string from the failed attempt.
     /// `wait_secs` is how long the provider will sleep before the next try.
     fn on_retry(&mut self, _attempt: u32, _max_retries: u32, _error: &str, _wait_secs: u64) {}
+
+    // ── Model slot lifecycle callbacks (RP-2) ──────────────────────
+
+    /// The provider is about to block-wait for a model slot from the
+    /// `ModelCallCoordinator`. `source` is the request source tag
+    /// (e.g. "recall_agent", "memory_curator").
+    fn on_model_slot_wait_started(&mut self, _source: &str) {}
+
+    /// A model slot was granted. `source` is the request source tag;
+    /// `wait_ms` is the wall-clock time spent waiting (milliseconds).
+    fn on_model_slot_acquired(&mut self, _source: &str, _wait_ms: u64) {}
+
+    /// The model slot has been released (either after normal completion
+    /// or on error). `source` is the request source tag.
+    fn on_model_slot_released(&mut self, _source: &str) {}
+
+    /// The provider is about to send the HTTP request to the model
+    /// backend. `provider` is the provider kind (e.g. "ollama",
+    /// "openai_compatible"); `model` is the model identifier.
+    fn on_provider_request_started(&mut self, _provider: &str, _model: &str) {}
 }
 
 /// No-op sink for callers that just want the aggregated `ChatResponse` and
@@ -538,6 +558,9 @@ impl ChatProvider for OllamaChatProvider {
         // a Critical request is in flight, and we propagate that "busy" error
         // to the caller so it can skip its tick instead of piling up backlog.
         let request_source = self.request_source;
+        // RP-2: notify sink that we are about to block-wait for a model slot.
+        sink.on_model_slot_wait_started(request_source);
+        let slot_wait_start = std::time::Instant::now();
         let _permit = tokio::task::spawn_blocking(move || {
             crate::model_call_coordinator::model_call_coordinator().acquire(
                 crate::model_call_coordinator::classify_request_source(request_source, true),
@@ -545,6 +568,9 @@ impl ChatProvider for OllamaChatProvider {
         })
         .await
         .map_err(|e| e.to_string())??;
+        // RP-2: slot acquired — report wait duration.
+        let wait_ms = slot_wait_start.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        sink.on_model_slot_acquired(request_source, wait_ms);
 
         let url = format!("{}/api/chat", self.ollama_url);
         let req = OllamaChatRequest {
@@ -599,7 +625,10 @@ impl ChatProvider for OllamaChatProvider {
         }
         let request_start = std::time::Instant::now();
 
-        let resp = self
+        // RP-2: notify sink that the HTTP request is about to be sent.
+        sink.on_provider_request_started(self.provider_type(), &self.model);
+
+        let resp = match self
             .http
             .post(&url)
             .json(&req)
@@ -613,7 +642,13 @@ impl ChatProvider for OllamaChatProvider {
                     elapsed, url, self.model, clip_8kb(&raw),
                 );
                 raw
-            })?;
+            }) {
+            Ok(r) => r,
+            Err(e) => {
+                sink.on_model_slot_released(request_source);
+                return Err(e);
+            }
+        };
 
         let status = resp.status();
         log::info!(
@@ -628,6 +663,7 @@ impl ChatProvider for OllamaChatProvider {
                 "[recall_agent::provider] raw_error_body: kind=http_status status={} elapsed={:.1}s model={} body={}",
                 status.as_u16(), elapsed, self.model, clip_8kb(&txt),
             );
+            sink.on_model_slot_released(request_source);
             return Err(format!("{}\n{}", status.as_u16(), clip_8kb(&txt)));
         }
 
@@ -659,6 +695,7 @@ impl ChatProvider for OllamaChatProvider {
                         "[recall_agent::provider] raw_error_body: kind=stream_heartbeat heartbeat_secs={} elapsed={:.1}s model={}",
                         HEARTBEAT_TIMEOUT.as_secs(), elapsed, self.model,
                     );
+                    sink.on_model_slot_released(request_source);
                     return Err(HEARTBEAT_TIMEOUT.as_secs().to_string());
                 }
                 Ok(Err(e)) => {
@@ -668,6 +705,7 @@ impl ChatProvider for OllamaChatProvider {
                         "[recall_agent::provider] raw_error_body: kind=stream_read_failed elapsed={:.1}s model={} body={}",
                         elapsed, self.model, clip_8kb(&raw),
                     );
+                    sink.on_model_slot_released(request_source);
                     return Err(raw);
                 }
                 Ok(Ok(None)) => break, // stream ended
@@ -823,6 +861,9 @@ impl ChatProvider for OllamaChatProvider {
             &accumulated_content,
             &accumulated_thinking,
         );
+
+        // RP-2: release model slot on successful completion.
+        sink.on_model_slot_released(request_source);
 
         Ok(ChatResponse {
             status,
@@ -1124,6 +1165,11 @@ impl ChatProvider for OpenAICompatibleProvider {
                 clip_8kb(&body),
             );
         }
+
+        // RP-2: notify sink that the HTTP request is about to be sent.
+        // OpenAICompatibleProvider does NOT go through ModelCallCoordinator,
+        // so skip model slot callbacks but still emit provider_request_started.
+        sink.on_provider_request_started(self.provider_type(), &self.model);
 
         // --- Retry loop: connect + initial status check ---
         let mut attempt: u32 = 0;
@@ -1467,25 +1513,12 @@ impl ChatProvider for OpenAICompatibleProvider {
     }
 }
 
-/// Static JSON specs for the 4 recall tools, passed in every /api/chat call.
+/// Model-visible tool specs from the tool registry.
 ///
-/// Tool surface collapsed 7→4 on 2026-05-25 (see
-/// `docs/superpowers/plans/2026-05-25-tools-grep-read-collapse-plan.md`):
-///   - screen: `grep_screen` + `read_screen` replace search_ocr / list_segments
-///     / read_segment / get_screenshot / get_neighbors
-///   - memory: `grep_memory` + `read_memory` are unchanged
+/// Single source of truth: `agent_query_api::tools::registry::model_specs()`.
+/// Do not maintain a parallel list here.
 pub fn recall_tool_specs() -> Vec<serde_json::Value> {
-    // Claude-Code-style放权 tools (read/grep/glob). Legacy 4 tools
-    // (grep_screen/read_screen/grep_memory/read_memory) retired
-    // 2026-05-28 to reduce tool count from 7 → 3 (project limit ≤ 7,
-    // model choice pressure halved). Handler implementations kept in
-    // agent_query_api/handlers.rs as rollback path.
-    vec![
-        crate::agent_query_api::tools::read::prompt::SPEC.clone(),
-        crate::agent_query_api::tools::grep::prompt::SPEC.clone(),
-        crate::agent_query_api::tools::glob::prompt::SPEC.clone(),
-        crate::subagent::prompt::SPEC.clone(),
-    ]
+    crate::agent_query_api::tools::registry::model_specs()
 }
 
 #[cfg(test)]
@@ -1493,18 +1526,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recall_tool_specs_returns_4_tools() {
+    fn recall_tool_specs_returns_registry_specs() {
         let specs = recall_tool_specs();
+        let registry_specs = crate::agent_query_api::tools::registry::model_specs();
         assert_eq!(
             specs.len(),
-            4,
-            "tool surface = 4: read/grep/glob + agent (2026-05-31)"
+            registry_specs.len(),
+            "recall_tool_specs must return same count as registry"
         );
         let names: Vec<&str> = specs
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["read", "grep", "glob", "agent"]);
+        let registry_names: Vec<&str> = registry_specs
+            .iter()
+            .map(|s| s["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, registry_names, "recall_tool_specs names must match registry");
     }
 
     #[test]

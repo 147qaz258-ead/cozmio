@@ -1,64 +1,61 @@
 {
-  "eval_name": "cozmio_pebble_d1_bringup_and_pcb_readiness_2026-06-03",
-  "generated_at": "2026-06-03T18:00:00+08:00",
-  "status": "pass_static",
-  "scope": "Cozmio Pebble D1 台架点亮与 PCB 准备",
-  "result_type": "hardware_firmware_implementation",
-  "summary": "Completed RP-0 through RP-8. RP-0: Pinmap consistency check script (14 GPIOs verified across pinmap.md, wiring_table_d1.md, pebble_pins.h). RP-1: Firmware ready event added to setup(). RP-2: INMP441 audio capture module (audio_input.h/cpp). RP-3: microSD session store module (session_store.h/cpp). RP-4: Battery/power status module (power_status.h/cpp). RP-5: Wi-Fi AP status server module (local_status_server.h/cpp). RP-6: BLE HID demo mode module (ble_hid_mode.h/cpp). RP-7: Cozmio desktop sync Rust module (hardware_pebble/ with types, paths, import, commands). RP-8: PCB readiness freeze package (5 documents). cargo check 0 errors. Physical verification (pio run, serial events, SD writes) pending hardware access.",
+  "eval_name": "chat_request_runtime_visibility_implementation_2026-06-05",
+  "generated_at": "2026-06-05T12:00:00+08:00",
+  "status": "pass_static_runtime_pending",
+  "scope": "Recall chat request runtime visibility — RP-1 through RP-6",
+  "result_type": "implementation",
+  "summary": "Implemented 6 RPs: runtime event contract (RecallRuntimeEvent + 21 kinds), model slot/provider lifecycle events (4 ChatChunkSink callbacks), ChatResponseStatus + tool runtime events (8 helpers), Chat.js runtime pill/timeline, static verification script (11 checks), flywheel sync. All static checks pass. M3 runtime pending.",
   "verification": [
     {
-      "check": "pebble_d1_pinmap_check.ps1",
+      "check": "cargo check -p cozmio --lib",
       "status": "PASS",
-      "notes": "14 required GPIOs consistent across 3 files, strapping pins clean, RGB=GPIO38 confirmed"
+      "notes": "0 errors, 34 warnings (all pre-existing)."
     },
     {
       "check": "cargo check -p cozmio --bin cozmio",
       "status": "PASS",
-      "notes": "0 errors, hardware_pebble module compiles"
+      "notes": "0 errors, 495 warnings (all pre-existing)."
+    },
+    {
+      "check": "node --check cozmio/src-tauri/src/components/Chat.js",
+      "status": "PASS",
+      "notes": "Syntax valid, no errors."
+    },
+    {
+      "check": "verification/scan_stage1_no_field_protocols.ps1",
+      "status": "PASS",
+      "notes": "No Stage 1 field protocols in mainline implementation."
+    },
+    {
+      "check": "verification/stage1/verify_chat_request_runtime_visibility.ps1",
+      "status": "PASS",
+      "notes": "All 11 checks passed: runtime event type exists, fields present, 21 kinds enumerated, forbidden fields absent, ChatResponseStatus mapped, provider_ended not terminal, Chat.js handles runtime_events, runtime pill/timeline created, no renderChunk for runtime, no weird-copy in Rust/prompt, synthesized language scan passes."
     }
   ],
-  "rp_status": {
-    "RP-0": "PASS — pinmap_consistent",
-    "RP-1": "STATIC — firmware_ready event added, pio run pending",
-    "RP-2": "STATIC — audio_input module created, I2S capture pending hardware",
-    "RP-3": "STATIC — session_store module created, SD write pending hardware",
-    "RP-4": "STATIC — power_status module created, ADC read pending hardware",
-    "RP-5": "STATIC — local_status_server module created, Wi-Fi AP pending hardware",
-    "RP-6": "STATIC — ble_hid_mode module created, BLE pending hardware",
-    "RP-7": "STATIC — Rust sync module compiles, runtime pending app restart",
-    "RP-8": "PASS — all 5 PCB readiness documents created"
-  },
   "m1_m2_m3": {
-    "m1": "PASS — changes in worktree (hardware/cozmio-pebble/firmware/, cozmio/src-tauri/src/hardware_pebble/, verification/hardware/)",
-    "m2": "PASS — sync_pebble_session_from_file/list_pebble_sessions/read_pebble_timeline registered in main.rs invoke_handler",
-    "m3": "PENDING — requires: (1) pio run on physical ESP32-S3, (2) serial monitor verification, (3) SD card session write, (4) app restart for Rust sync commands"
+    "m1": "PENDING — implementation files are uncommitted in the current dirty worktree. After commit, verify with: git log master --since=2026-06-05 -- cozmio/src-tauri/src/recall_agent cozmio/src-tauri/src/components/Chat.js cozmio/src-tauri/src/styles.css verification/stage1/verify_chat_request_runtime_visibility.ps1",
+    "m2": "PASS — recall_send_message Tauri command is still registered in main.rs. recall_progress:<session_id> channel remains wired in session.rs. New request_id/turn_id params are Option<String> (backward compatible).",
+    "m3": "PENDING — requires: (1) restart cozmio.exe, (2) send one Recall message, (3) expand runtime timeline, (4) check cozmio.log for [recall_runtime] lines with request_id/session_id."
   },
   "files_changed": [
-    "hardware/cozmio-pebble/README.md",
-    "hardware/cozmio-pebble/firmware/pebble-d1/platformio.ini",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/main.cpp",
-    "hardware/cozmio-pebble/firmware/pebble-d1/include/audio_input.h",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/audio_input.cpp",
-    "hardware/cozmio-pebble/firmware/pebble-d1/include/session_store.h",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/session_store.cpp",
-    "hardware/cozmio-pebble/firmware/pebble-d1/include/power_status.h",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/power_status.cpp",
-    "hardware/cozmio-pebble/firmware/pebble-d1/include/local_status_server.h",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/local_status_server.cpp",
-    "hardware/cozmio-pebble/firmware/pebble-d1/include/ble_hid_mode.h",
-    "hardware/cozmio-pebble/firmware/pebble-d1/src/ble_hid_mode.cpp",
-    "hardware/cozmio-pebble/pcb-readiness/d1_bringup_report.md",
-    "hardware/cozmio-pebble/pcb-readiness/measured_modules.md",
-    "hardware/cozmio-pebble/pcb-readiness/interface_positions.md",
-    "hardware/cozmio-pebble/pcb-readiness/schematic_requirements.md",
-    "hardware/cozmio-pebble/pcb-readiness/pcb_constraints.md",
-    "cozmio/src-tauri/src/hardware_pebble/mod.rs",
-    "cozmio/src-tauri/src/hardware_pebble/types.rs",
-    "cozmio/src-tauri/src/hardware_pebble/paths.rs",
-    "cozmio/src-tauri/src/hardware_pebble/import.rs",
-    "cozmio/src-tauri/src/hardware_pebble/commands.rs",
-    "cozmio/src-tauri/src/main.rs",
-    "verification/hardware/pebble_d1_pinmap_check.ps1",
-    "verification/hardware/pebble_d1/sample_events.jsonl"
+    "cozmio/src-tauri/src/recall_agent/runtime_event.rs (new)",
+    "cozmio/src-tauri/src/recall_agent/mod.rs",
+    "cozmio/src-tauri/src/recall_agent/reactor.rs",
+    "cozmio/src-tauri/src/recall_agent/session.rs",
+    "cozmio/src-tauri/src/recall_agent/commands.rs",
+    "cozmio/src-tauri/src/recall_agent/provider.rs",
+    "cozmio/src-tauri/src/components/Chat.js",
+    "cozmio/src-tauri/src/styles.css",
+    "verification/stage1/verify_chat_request_runtime_visibility.ps1 (new)",
+    "verification/stage1/eval_manifest.json",
+    "feature_list.json",
+    "claude-progress.txt",
+    "verification/last_result.json"
+  ],
+  "next_steps": [
+    "Commit all changes to master.",
+    "Rebuild cozmio.exe (cargo build -p cozmio --bin cozmio --release).",
+    "Restart cozmio.exe, send one Recall message, expand runtime timeline, inspect cozmio.log for request_id/session_id.",
+    "If runtime evidence confirms, update status to pass_static_runtime_pass."
   ]
 }

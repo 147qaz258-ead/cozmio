@@ -41,6 +41,19 @@
   },
   "features": [
     {
+      "id": "CHAT-REQUEST-RUNTIME-VISIBILITY-2026-06-05",
+      "title": "Chat Request Runtime Visibility",
+      "type": "entrance_layer_ui + agent_runtime_observability",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; node --check cozmio/src-tauri/src/components/Chat.js; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify_chat_request_runtime_visibility.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-05",
+        "summary": "6 RPs static-complete. RP-1: Runtime event contract (RecallRuntimeEvent + RecallRuntimeEventKind 21 variants + emit_runtime_events on ProgressSink + request_id/turn_id threaded through session/commands). RP-2: Model slot/provider lifecycle events (4 ChatChunkSink callbacks + OllamaChatProvider wait/acquire/release/request_started + RecallStreamSink forwarding). RP-3: ChatResponseStatus + tool runtime events (8 helper functions in runtime_event.rs + emit calls at all match branches and tool execution points in run_react). RP-4: Chat.js runtime pill/timeline (requestId/turnId generation, runtime_events handler, .chat-runtime-shell/.chat-runtime-pill/.chat-runtime-timeline, renderRuntimeEvents/updateRuntimePill/appendRuntimeTimelineRow/runtimeLabel, CSS styles). RP-5: verify_chat_request_runtime_visibility.ps1 (11 checks) + eval_manifest.json entry. RP-6: flywheel sync. cargo check lib+bin 0 errors. node --check PASS. verify_chat_request_runtime_visibility.ps1 PASS. M3 runtime pending: restart cozmio.exe, send one Recall message, expand runtime timeline, check request_id/session_id in cozmio.log."
+      },
+      "notes": "Spec: docs/superpowers/specs/2026-06-05-chat-request-runtime-visibility-design.md. Plan: docs/superpowers/plans/2026-06-05-chat-request-runtime-visibility-plan.md. Core boundary: UI may show runtime facts and static chrome, including optional weird-copy skin, but must not introduce semantic labels like stuck/task_stage/user_intent or synthesize assistant voice."
+    },
+    {
       "id": "PEBBLE-D1-BRINGUP-AND-PCB-READINESS-2026-06-03",
       "title": "Cozmio Pebble D1 台架点亮与 PCB 准备",
       "type": "hardware + firmware + pcb_readiness",

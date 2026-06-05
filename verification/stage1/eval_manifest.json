@@ -189,19 +189,172 @@
       "produces": ["ocr_information_retention"],
       "requires_runtime": true,
       "notes": "Checks OCR information retention using realistic screenshot fixtures. Executed by L1.5 explicitly."
+    },
+    {
+      "id": "time_segmented_compression_backlog",
+      "path": "verification/stage1/verify_time_segmented_compression_backlog.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["compression_backlog"],
+      "requires_runtime": true,
+      "notes": "Checks backlog segment paths exist, segment metadata has required fields, cursor includes source_kind/date/segment_id/byte_offset."
+    },
+    {
+      "id": "world_compression_model_queue",
+      "path": "verification/stage1/verify_world_compression_model_queue.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["model_arbitration"],
+      "requires_runtime": false,
+      "notes": "Checks scheduler.rs uses coordinator, coordinator has world_compression/warmup sources, warmup goes through coordinator."
+    },
+    {
+      "id": "compression_job_recovery",
+      "path": "verification/stage1/verify_compression_job_recovery.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["compression_recovery"],
+      "requires_runtime": false,
+      "notes": "Checks job.rs exists with CompressionJobRecord, job statuses include waiting/retry states, persistence functions exist."
+    },
+    {
+      "id": "compression_backlog_health",
+      "path": "verification/stage1/verify_compression_backlog_health.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["compression_backlog"],
+      "requires_runtime": true,
+      "notes": "Checks runtime_audit.json includes backlog section with all required fields, missing Gold chunks have explanation."
+    },
+    {
+      "id": "ocr_runtime_dependency_matrix",
+      "path": "verification/stage1/verify_ocr_runtime_dependency_matrix.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["ocr_dependency"],
+      "requires_runtime": true,
+      "notes": "Checks ocr_dependency_report.json exists with candidates array, overall_status, device_policy."
+    },
+    {
+      "id": "real_screen_ocr_probe",
+      "path": "verification/stage1/verify_real_screen_ocr_probe.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["real_screen_ocr"],
+      "requires_runtime": true,
+      "notes": "Checks OCR dependency report has probed candidates, selected backend has device info."
+    },
+    {
+      "id": "ocr_productive_heartbeat",
+      "path": "verification/stage1/verify_ocr_productive_heartbeat.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["ocr_heartbeat"],
+      "requires_runtime": true,
+      "notes": "Checks ocr_health.json exists, is fresh (<120s), has no text payload, has required fields."
+    },
+    {
+      "id": "ocr_mp4_ready_boundary",
+      "path": "verification/stage1/verify_ocr_mp4_ready_boundary.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["ocr_ready_boundary"],
+      "requires_runtime": false,
+      "notes": "Checks MP4-backed OCR jobs use an enqueue-time image override and do not depend on half-written .mp4.tmp files."
+    },
+    {
+      "id": "world_projection_indexes_screen_memory",
+      "path": "verification/stage1/verify_world_projection_indexes_screen_memory.ps1",
+      "layer": "legacy_probe",
+      "active": false,
+      "produces": ["world_indexes"],
+      "requires_runtime": true,
+      "notes": "Obsolete Stage 1.19 ref-only projection probe. It rewards files that generic model tools cannot dereference as primary content."
+    },
+    {
+      "id": "world_projection_content_contract",
+      "path": "verification/stage1/verify_world_projection_content_contract.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["world_content_contract"],
+      "requires_runtime": true,
+      "notes": "Checks current.md and days/<today>.md are model-facing world files: readable OCR, time/window/process/frame provenance, no ref-only projection."
+    },
+    {
+      "id": "world_projector_live_lane",
+      "path": "verification/stage1/verify_world_projector_live_lane.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["world_projector_liveness_design"],
+      "requires_runtime": false,
+      "notes": "Checks current.md foreground projection is not coupled to the full-day day.md rebuild, and health/logs expose projector phases."
+    },
+    {
+      "id": "context_bundle_entrypoints_only",
+      "path": "verification/stage1/verify_context_bundle_entrypoints_only.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["prompt_context_boundary"],
+      "requires_runtime": false,
+      "notes": "Checks Recall system context lists world/memory entrypoints and mechanical metadata without default-injecting world/session/memory file bodies."
+    },
+    {
+      "id": "world_file_growth_bounds",
+      "path": "verification/stage1/verify_world_file_growth_bounds.ps1",
+      "layer": "legacy_probe",
+      "active": false,
+      "produces": ["world_bounds"],
+      "requires_runtime": true,
+      "notes": "Obsolete size-only probe. File bounds must not override content contract; readable OCR projection may legitimately exceed old thin-index targets."
+    },
+    {
+      "id": "packet_source_uses_screen_memory_refs",
+      "path": "verification/stage1/verify_packet_source_uses_screen_memory_refs.ps1",
+      "layer": "runtime_evidence",
+      "active": true,
+      "produces": ["packet_source"],
+      "requires_runtime": true,
+      "notes": "Checks packet cursor has screen_memory fields, backlog has screen-memory segments."
+    },
+    {
+      "id": "raw_world_vector_index",
+      "path": "verification/stage1/verify_raw_world_vector_index.ps1",
+      "layer": "memory_behavior",
+      "active": true,
+      "produces": ["raw_world_vectors"],
+      "requires_runtime": true,
+      "notes": "Checks raw_world_vectors table exists with screen_memory range entries."
+    },
+    {
+      "id": "recall_world_discoverability",
+      "path": "verification/stage1/verify_recall_world_discoverability_from_screen_memory.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["recall_discoverability"],
+      "requires_runtime": false,
+      "notes": "Checks context_bundle.rs includes Screen Memory section with ref convention and path listings."
+    },
+    {
+      "id": "chat_request_runtime_visibility",
+      "path": "verification/stage1/verify_chat_request_runtime_visibility.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["runtime_visibility_contract"],
+      "requires_runtime": false,
+      "notes": "Verifies runtime event contract: RecallRuntimeEvent struct, 21 event kinds, forbidden fields, ChatResponseStatus mapping, Chat.js runtime_events handler, runtime pill/timeline, no weird-copy in Rust/prompt."
     }
   ],
   "summary": {
-    "total_scripts": 20,
-    "active_scripts": 17,
-    "inactive_scripts": 3,
+    "total_scripts": 37,
+    "active_scripts": 32,
+    "inactive_scripts": 5,
     "by_layer": {
-      "static_guard": 2,
-      "runtime_evidence": 7,
-      "memory_behavior": 7,
+      "static_guard": 9,
+      "runtime_evidence": 13,
+      "memory_behavior": 10,
       "agent_behavior": 1,
       "utility": 1,
-      "legacy_probe": 0
+      "legacy_probe": 2
     }
   }
 }

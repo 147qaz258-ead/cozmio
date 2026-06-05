@@ -2763,3 +2763,50 @@ body {
      */
     border-left-color: #f3b8b3;
 }
+
+/* ── Runtime pill and timeline ─────────────────────────── */
+.chat-runtime-shell {
+    margin: 4px 0;
+    font-size: 12px;
+    font-family: var(--font-mono, monospace);
+}
+.chat-runtime-pill {
+    display: inline-block;
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--bg-secondary, #1e1e2e);
+    color: var(--text-secondary, #a0a0b0);
+    border: 1px solid var(--border-color, #333);
+    border-radius: 4px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.chat-runtime-pill-terminal {
+    color: var(--text-primary, #e0e0e0);
+    border-color: var(--border-active, #555);
+}
+.chat-runtime-timeline {
+    margin-top: 4px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+.chat-runtime-timeline summary {
+    cursor: pointer;
+    color: var(--text-secondary, #a0a0b0);
+    font-size: 11px;
+}
+.chat-runtime-events {
+    list-style: none;
+    padding: 0;
+    margin: 4px 0;
+}
+.chat-runtime-event {
+    padding: 1px 0;
+    color: var(--text-secondary, #a0a0b0);
+    font-size: 11px;
+    word-break: break-all;
+}
