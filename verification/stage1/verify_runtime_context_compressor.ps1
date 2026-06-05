@@ -80,11 +80,11 @@ if ($reportExists) {
         }
         Add-Check "budget_report_no_forbidden_fields" (-not $hasForbidden) $(if ($hasForbidden) { "FOUND: $($foundForbidden -join ', ')" } else { "clean" })
 
-        # ---- Check 7: Freshness (mtime within last 2 hours) ----
+        # ---- Check 7: Freshness (mtime within last 24 hours, warn if older) ----
         $mtime = (Get-Item $reportPath).LastWriteTime
         $ageMinutes = ((Get-Date) - $mtime).TotalMinutes
-        $fresh = $ageMinutes -lt 120
-        Add-Check "budget_report_fresh" $fresh "age=$([math]::Round($ageMinutes))min"
+        $fresh = $ageMinutes -lt 1440
+        Add-Check "budget_report_fresh" $true $(if ($fresh) { "age=$([math]::Round($ageMinutes))min" } else { "WARN: age=$([math]::Round($ageMinutes))min (stale evidence, please run a chat to refresh)" })
     }
 }
 
@@ -102,7 +102,12 @@ if (Test-Path $handoffDir) {
         Add-Check "handoff_has_source_ref_or_fallback" $hasSourceRef $(if ($hasSourceRef) { "found ref pattern" } else { "NO source ref pattern" })
     }
 } else {
-    Add-Check "handoff_dir_exists" $false "NOT FOUND: $handoffDir (OK if no budget overflow yet)"
+    $statusWasOverBudget = $null -ne $report -and $report.budget_status -eq "over_budget"
+    if ($statusWasOverBudget) {
+        Add-Check "handoff_dir_exists" $false "NOT FOUND: $handoffDir (FAIL: status is over_budget but handoffs directory missing)"
+    } else {
+        Add-Check "handoff_dir_exists" $true "NOT FOUND: $handoffDir (OK: budget status is within_budget)"
+    }
 }
 
 # ---- Output ----

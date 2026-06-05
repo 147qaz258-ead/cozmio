@@ -40,8 +40,9 @@ fn test_memory_db() -> cozmio_memory::Database {
     db
 }
 
-fn executor_event(event_id: &str, body: &str) -> crate::executor_adapter::ExecutorEvent {
-    crate::executor_adapter::ExecutorEvent {
+#[cfg(feature = "legacy_popup_loop")]
+fn executor_event(event_id: &str, body: &str) -> crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent {
+    crate::archive::legacy_executor_layer::executor_adapter::ExecutorEvent {
         event_id: event_id.to_string(),
         cozmio_session_id: "session-1".to_string(),
         executor_id: "relay".to_string(),
@@ -52,7 +53,7 @@ fn executor_event(event_id: &str, body: &str) -> crate::executor_adapter::Execut
         title: "Executor output".to_string(),
         body: body.to_string(),
         severity: "info".to_string(),
-        raw_ref: Some(crate::executor_adapter::SourceRef {
+        raw_ref: Some(crate::archive::legacy_executor_layer::executor_adapter::SourceRef {
             source_type: "executor_event".to_string(),
             locator: event_id.to_string(),
             timestamp: Some(42),
@@ -60,6 +61,7 @@ fn executor_event(event_id: &str, body: &str) -> crate::executor_adapter::Execut
     }
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[test]
 fn executor_event_with_marker_creates_pending_suggestion_row() {
     let db = test_memory_db();
@@ -86,6 +88,7 @@ fn executor_event_with_marker_creates_pending_suggestion_row() {
     assert_eq!(suggestion.accepted_memory_id, None);
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[test]
 fn executor_event_without_marker_creates_no_suggestion_row() {
     let db = test_memory_db();
@@ -100,6 +103,7 @@ fn executor_event_without_marker_creates_no_suggestion_row() {
     assert!(store.list_all().unwrap().is_empty());
 }
 
+#[cfg(feature = "legacy_popup_loop")]
 #[test]
 fn executor_event_capture_is_idempotent_and_accept_writes_agent_memory() {
     let db = test_memory_db();
