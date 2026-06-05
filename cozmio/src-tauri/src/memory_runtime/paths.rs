@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 /// Canonical paths for the memory runtime system.
 ///
 /// Layout under `<data_dir>/memory/`:
-///   spine.md              — living memory entrance
+///   MEMORY.md             — auto-loaded memory index
+///   USER.md               — user profile and preferences
+///   spine.md              — legacy branch-compression summary, not default context
 ///   branches/             — on-demand branch memory
 ///   chunks/               — small chunks with source refs
 ///   tree_index.json       — mechanical branch/chunk index
@@ -33,12 +35,25 @@ pub struct MemoryRuntimePaths {
     pub packets_dir: PathBuf,
     pub packet_buffers_dir: PathBuf,
     pub packet_cursors_dir: PathBuf,
+    pub packet_backlog_dir: PathBuf,
+    pub packet_backlog_consumed_dir: PathBuf,
+    pub packet_backlog_failed_dir: PathBuf,
+    pub legacy_buffers_dir: PathBuf,
+    pub digestion_jobs_dir: PathBuf,
+    pub model_warmup_runs_dir: PathBuf,
     pub vector_dir: PathBuf,
     pub vector_index_path: PathBuf,
     pub vector_model_status_path: PathBuf,
     pub runs_dir: PathBuf,
     pub digestion_runs_dir: PathBuf,
     pub compaction_runs_dir: PathBuf,
+
+    // ---- World Workspace (Plan 15) ----
+    pub workspace_root: PathBuf,
+    pub write_audit_dir: PathBuf,
+    pub time_index_dir: PathBuf,
+    pub capabilities_dir: PathBuf,
+    pub roots_json_path: PathBuf,
 }
 
 impl MemoryRuntimePaths {
@@ -62,10 +77,23 @@ impl MemoryRuntimePaths {
             sleep_runs_dir: memory_root.join("sleep_runs"),
             packet_buffers_dir: packets_dir.join("buffers"),
             packet_cursors_dir: packets_dir.join("cursors"),
+            packet_backlog_dir: packets_dir.join("backlog"),
+            packet_backlog_consumed_dir: packets_dir.join("backlog_consumed"),
+            packet_backlog_failed_dir: packets_dir.join("backlog_failed"),
+            legacy_buffers_dir: packets_dir.join("legacy_buffers"),
+            digestion_jobs_dir: runs_dir.join("digestion").join("jobs"),
+            model_warmup_runs_dir: runs_dir.join("model_warmup"),
             vector_index_path: vector_dir.join("index.sqlite"),
             vector_model_status_path: vector_dir.join("model_status.json"),
             digestion_runs_dir: runs_dir.join("digestion"),
             compaction_runs_dir: runs_dir.join("compaction"),
+            // World Workspace (Plan 15) — compute before memory_root is moved
+            workspace_root: data_dir.join("workspace"),
+            write_audit_dir: memory_root.join("write_audit"),
+            time_index_dir: data_dir.join("world").join("time_index"),
+            capabilities_dir: data_dir.join("capabilities"),
+            roots_json_path: data_dir.join("capabilities").join("roots.json"),
+
             packets_dir,
             vector_dir,
             runs_dir,
@@ -88,10 +116,21 @@ impl MemoryRuntimePaths {
             &self.packets_dir,
             &self.packet_buffers_dir,
             &self.packet_cursors_dir,
+            &self.packet_backlog_dir,
+            &self.packet_backlog_consumed_dir,
+            &self.packet_backlog_failed_dir,
+            &self.legacy_buffers_dir,
+            &self.digestion_jobs_dir,
+            &self.model_warmup_runs_dir,
             &self.vector_dir,
             &self.runs_dir,
             &self.digestion_runs_dir,
             &self.compaction_runs_dir,
+            // World Workspace (Plan 15)
+            &self.workspace_root,
+            &self.write_audit_dir,
+            &self.time_index_dir,
+            &self.capabilities_dir,
         ];
         for dir in &dirs {
             std::fs::create_dir_all(dir)
@@ -203,12 +242,24 @@ mod tests {
         assert!(paths.sleep_runs_dir.ends_with("memory/sleep_runs"));
         assert!(paths.packets_dir.ends_with("memory/packets"));
         assert!(paths.packet_buffers_dir.ends_with("memory/packets/buffers"));
+        assert!(paths.packet_backlog_dir.ends_with("memory/packets/backlog"));
+        assert!(paths.packet_backlog_consumed_dir.ends_with("memory/packets/backlog_consumed"));
+        assert!(paths.packet_backlog_failed_dir.ends_with("memory/packets/backlog_failed"));
+        assert!(paths.legacy_buffers_dir.ends_with("memory/packets/legacy_buffers"));
+        assert!(paths.digestion_jobs_dir.ends_with("memory/runs/digestion/jobs"));
+        assert!(paths.model_warmup_runs_dir.ends_with("memory/runs/model_warmup"));
         assert!(paths.vector_dir.ends_with("memory/vector"));
         assert!(paths.vector_index_path.ends_with("memory/vector/index.sqlite"));
         assert!(paths.vector_model_status_path.ends_with("memory/vector/model_status.json"));
         assert!(paths.runs_dir.ends_with("memory/runs"));
         assert!(paths.digestion_runs_dir.ends_with("memory/runs/digestion"));
         assert!(paths.compaction_runs_dir.ends_with("memory/runs/compaction"));
+        // World Workspace (Plan 15)
+        assert!(paths.workspace_root.ends_with("workspace"));
+        assert!(paths.write_audit_dir.ends_with("memory/write_audit"));
+        assert!(paths.time_index_dir.ends_with("world/time_index"));
+        assert!(paths.capabilities_dir.ends_with("capabilities"));
+        assert!(paths.roots_json_path.ends_with("capabilities/roots.json"));
     }
 
     #[test]
@@ -228,10 +279,21 @@ mod tests {
         assert!(paths.sleep_runs_dir.exists());
         assert!(paths.packets_dir.exists());
         assert!(paths.packet_buffers_dir.exists());
+        assert!(paths.packet_backlog_dir.exists());
+        assert!(paths.packet_backlog_consumed_dir.exists());
+        assert!(paths.packet_backlog_failed_dir.exists());
+        assert!(paths.legacy_buffers_dir.exists());
+        assert!(paths.digestion_jobs_dir.exists());
+        assert!(paths.model_warmup_runs_dir.exists());
         assert!(paths.vector_dir.exists());
         assert!(paths.runs_dir.exists());
         assert!(paths.digestion_runs_dir.exists());
         assert!(paths.compaction_runs_dir.exists());
+        // World Workspace (Plan 15)
+        assert!(paths.workspace_root.exists());
+        assert!(paths.write_audit_dir.exists());
+        assert!(paths.time_index_dir.exists());
+        assert!(paths.capabilities_dir.exists());
     }
 
     #[test]

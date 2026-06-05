@@ -28,7 +28,7 @@ pub async fn grep_handler(
     State(state): State<AppState>,
     Query(q): Query<GrepQuery>,
 ) -> Response {
-    let ctx = ToolContext::new(state.data_dir.clone());
+    let ctx = ToolContext::from_data_dir(state.data_dir.clone());
     let mode = match GrepMode::parse(q.output_mode.as_deref().unwrap_or("")) {
         Ok(m) => m,
         Err(e) => return map_tool_error(e),

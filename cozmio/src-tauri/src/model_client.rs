@@ -814,6 +814,7 @@ mod tests {
             last_check_at: None,
             update_channel: "stable".to_string(),
             memory_maintenance_mode: "local".to_string(),
+            ..Config::default()
         }
     }
 

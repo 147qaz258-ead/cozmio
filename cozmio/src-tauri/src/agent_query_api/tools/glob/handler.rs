@@ -19,7 +19,7 @@ pub async fn glob_handler(
     State(state): State<AppState>,
     Query(q): Query<GlobQuery>,
 ) -> Response {
-    let ctx = ToolContext::new(state.data_dir.clone());
+    let ctx = ToolContext::from_data_dir(state.data_dir.clone());
     match super::tool_glob(&ctx, &q.pattern) {
         Ok(out) => (
             axum::http::StatusCode::OK,

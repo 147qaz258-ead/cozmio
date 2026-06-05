@@ -5,6 +5,7 @@
 use std::fs;
 
 use super::shared::path_validation::canonicalize_under_roots;
+use super::write::content_hash;
 use super::{ToolContext, ToolError};
 
 pub mod handler;
@@ -41,6 +42,10 @@ pub fn tool_read(
         ToolError::new(kind, e.to_string())
     })?;
 
+    // Hash over full file content (not served slice)
+    let hash = content_hash(content.as_bytes());
+    let byte_size = content.len();
+
     let lines: Vec<&str> = content.split('\n').collect();
     let total_lines = lines.len();
 
@@ -50,9 +55,11 @@ pub fn tool_read(
     if offset_1based > total_lines {
         let mut out = String::new();
         out.push_str(&format!(
-            "<file path=\"{}\" total_lines=\"{}\" served=\"none\" reason=\"offset past end\" />\n",
+            "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" size=\"{}\" served=\"none\" reason=\"offset past end\" />\n",
             canonical.display(),
+            hash,
             total_lines,
+            byte_size,
         ));
         return Ok(out);
     }
@@ -62,9 +69,11 @@ pub fn tool_read(
 
     let mut out = String::new();
     out.push_str(&format!(
-        "<file path=\"{}\" total_lines=\"{}\" served=\"{}-{}\" />\n",
+        "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" size=\"{}\" served=\"{}-{}\" />\n",
         canonical.display(),
+        hash,
         total_lines,
+        byte_size,
         offset_1based,
         end,
     ));
@@ -184,5 +193,58 @@ mod tests {
         write(&path, "x\ny\n");
         let out = tool_read(&ctx, "~/.cozmio/world/current.md", None, None).unwrap();
         assert!(out.contains("     1\tx"));
+    }
+
+    #[test]
+    fn read_includes_hash_in_header() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("current.md");
+        write(&path, "hello\nworld\n");
+        let out = tool_read(&ctx, "world/current.md", None, None).unwrap();
+        assert!(out.contains("hash="), "header must include hash, got: {}", out);
+        // Extract hash value
+        let hash_start = out.find("hash=\"").unwrap() + 6;
+        let hash_end = out[hash_start..].find('"').unwrap();
+        let hash = &out[hash_start..hash_start + hash_end];
+        assert!(!hash.is_empty(), "hash must not be empty");
+        assert!(hash.len() == 64, "SHA-256 hex must be 64 chars, got {}", hash.len());
+    }
+
+    #[test]
+    fn read_hash_is_same_for_full_and_partial_read() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("a.md");
+        let body: String = (1..=10).map(|i| format!("line{}\n", i)).collect();
+        write(&path, &body);
+
+        let full = tool_read(&ctx, "world/a.md", None, None).unwrap();
+        let partial = tool_read(&ctx, "world/a.md", Some(3), Some(2)).unwrap();
+
+        let extract_hash = |s: &str| -> String {
+            let start = s.find("hash=\"").unwrap() + 6;
+            let end = s[start..].find('"').unwrap();
+            s[start..start + end].to_string()
+        };
+
+        assert_eq!(extract_hash(&full), extract_hash(&partial));
+    }
+
+    #[test]
+    fn read_hash_changes_after_write() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("memory").join("test.md");
+        write(&path, "original");
+        let before = tool_read(&ctx, "memory/test.md", None, None).unwrap();
+
+        write(&path, "modified");
+        let after = tool_read(&ctx, "memory/test.md", None, None).unwrap();
+
+        let extract_hash = |s: &str| -> String {
+            let start = s.find("hash=\"").unwrap() + 6;
+            let end = s[start..].find('"').unwrap();
+            s[start..start + end].to_string()
+        };
+
+        assert_ne!(extract_hash(&before), extract_hash(&after));
     }
 }

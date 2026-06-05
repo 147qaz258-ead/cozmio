@@ -89,3 +89,7 @@ path = "src/bin/bench.rs"
 [[bin]]
 name = "cozmio-eval"
 path = "src/bin/cozmio_eval.rs"
+
+[[bin]]
+name = "resource-status"
+path = "src/bin/resource_status.rs"

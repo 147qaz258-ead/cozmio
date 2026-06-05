@@ -7,13 +7,19 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub const ALLOWED_TOOLS: &[&str] = &[
-    // Claude-Code-style放权 tools (read/grep/glob). Legacy 4 tools
-    // (grep_screen/read_screen/grep_memory/read_memory) retired
-    // 2026-05-28 to reduce tool count from 7 → 3 (project limit ≤ 7).
+/// HTTP-executable tool names from the tool registry.
+///
+/// Single source of truth: `agent_query_api::tools::registry::http_executable_names()`.
+/// This static slice is derived from the registry at startup for
+/// backward compatibility with code that checks `ALLOWED_TOOLS.contains()`.
+///
+/// To add a tool: register it in `registry.rs` with `ToolExecutionKind::Http`.
+/// Do not edit this list directly.
+pub static ALLOWED_TOOLS: &[&str] = &[
     "read",
     "grep",
     "glob",
+    "write",
 ];
 
 #[derive(Debug)]

@@ -17,27 +17,133 @@ use serde::Serialize;
 pub mod glob;
 pub mod grep;
 pub mod read;
+pub mod registry;
 pub mod shared;
+pub mod write;
 
 /// Per-call configuration injected by the HTTP layer (or tests). The
 /// pure functions take `data_dir` so they have a stable answer for
 /// "is this path inside our roots?" without consulting any
 /// process-global state.
+///
+/// When a `CapabilityManifest` is loaded, path resolution uses the
+/// manifest's alias→path mapping instead of hardcoded world/memory roots.
 #[derive(Debug, Clone)]
 pub struct ToolContext {
     pub data_dir: PathBuf,
+    /// Optional capability root manifest. When present, all path
+    /// resolution goes through the manifest. When absent, falls back
+    /// to legacy hardcoded world/memory roots.
+    pub manifest: Option<crate::memory_runtime::CapabilityManifest>,
 }
 
 impl ToolContext {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+        Self {
+            data_dir,
+            manifest: None,
+        }
+    }
+
+    /// Construct with an explicit capability manifest.
+    pub fn with_manifest(
+        data_dir: PathBuf,
+        manifest: crate::memory_runtime::CapabilityManifest,
+    ) -> Self {
+        Self {
+            data_dir,
+            manifest: Some(manifest),
+        }
+    }
+
+    /// Construct from data_dir, loading the manifest from disk if present.
+    /// Falls back to no-manifest mode if the file is missing or unparseable.
+    pub fn from_data_dir(data_dir: PathBuf) -> Self {
+        let roots_json = data_dir.join("capabilities").join("roots.json");
+        match crate::memory_runtime::workspace_bootstrap::load_capability_manifest(&roots_json) {
+            Ok(Some(manifest)) => Self {
+                data_dir,
+                manifest: Some(manifest),
+            },
+            _ => Self {
+                data_dir,
+                manifest: None,
+            },
+        }
+    }
+
+    /// Roots where `read=true`. For read/grep/glob tools.
+    /// If no manifest, falls back to legacy world + memory.
+    pub fn readable_roots(&self) -> Vec<PathBuf> {
+        if let Some(m) = &self.manifest {
+            m.roots
+                .iter()
+                .filter(|r| r.read)
+                .map(|r| PathBuf::from(&r.path))
+                .collect()
+        } else {
+            vec![self.data_dir.join("world"), self.data_dir.join("memory")]
+        }
+    }
+
+    /// Roots where `write=true`. For the write tool.
+    pub fn writable_roots(&self) -> Vec<PathBuf> {
+        if let Some(m) = &self.manifest {
+            m.roots
+                .iter()
+                .filter(|r| r.write)
+                .map(|r| PathBuf::from(&r.path))
+                .collect()
+        } else {
+            // Legacy: only memory is writable by default
+            vec![self.data_dir.join("memory")]
+        }
+    }
+
+    /// All known alias→path mappings from the manifest.
+    /// Returns empty vec if no manifest (legacy mode uses hardcoded expansion).
+    pub fn alias_paths(&self) -> Vec<(String, PathBuf)> {
+        if let Some(m) = &self.manifest {
+            m.roots
+                .iter()
+                .map(|r| (r.alias.clone(), PathBuf::from(&r.path)))
+                .collect()
+        } else {
+            vec![
+                ("world".to_string(), self.data_dir.join("world")),
+                ("memory".to_string(), self.data_dir.join("memory")),
+            ]
+        }
+    }
+
+    /// Check if a root alias has a specific capability.
+    pub fn root_has_capability(&self, alias: &str, cap: &str) -> bool {
+        if let Some(m) = &self.manifest {
+            m.roots
+                .iter()
+                .find(|r| r.alias == alias)
+                .map(|r| match cap {
+                    "read" => r.read,
+                    "write" => r.write,
+                    _ => false,
+                })
+                .unwrap_or(false)
+        } else {
+            // Legacy fallback
+            match (alias, cap) {
+                ("world", "read") | ("memory", "read") | ("memory", "write") => true,
+                _ => false,
+            }
+        }
     }
 
     /// `<data_dir>/world` and `<data_dir>/memory`. Both roots are
     /// canonicalized at validation time so symlinks pointing outside
     /// still get rejected.
-    pub fn allowed_roots(&self) -> [PathBuf; 2] {
-        [self.data_dir.join("world"), self.data_dir.join("memory")]
+    ///
+    /// Deprecated: use `readable_roots()` or `writable_roots()` instead.
+    pub fn allowed_roots(&self) -> Vec<PathBuf> {
+        self.readable_roots()
     }
 }
 
@@ -79,6 +185,9 @@ impl ToolError {
     }
 
     /// Build a file_not_found error with recovery information.
+    ///
+    /// Generates accepted path forms for all known aliases (world, memory,
+    /// workspace, skills, and any custom aliases).
     pub fn file_not_found_with_recovery(
         requested: &str,
         resolved: &str,
@@ -86,19 +195,21 @@ impl ToolError {
     ) -> Self {
         let mut forms = Vec::new();
         // Derive accepted path forms from the requested path.
-        if let Some(rest) = requested.strip_prefix("world/") {
-            forms.push(format!("~/.cozmio/world/{}", rest));
-            forms.push(format!("world/{}", rest));
-        } else if let Some(rest) = requested.strip_prefix("memory/") {
-            forms.push(format!("~/.cozmio/memory/{}", rest));
-            forms.push(format!("memory/{}", rest));
-        } else if let Some(rest) = requested.strip_prefix("~/.cozmio/") {
+        // Try all common aliases.
+        for alias in &["world", "memory", "workspace", "skills"] {
+            let prefix_bare = format!("{}/", alias);
+            if let Some(rest) = requested.strip_prefix(&prefix_bare) {
+                forms.push(format!("~/.cozmio/{}/{}", alias, rest));
+                forms.push(format!("{}/{}", alias, rest));
+            }
+        }
+        if let Some(rest) = requested.strip_prefix("~/.cozmio/") {
             forms.push(format!("~/.cozmio/{}", rest));
-            // Also strip the prefix to get bare form.
-            if let Some(bare) = rest.strip_prefix("world/") {
-                forms.push(format!("world/{}", bare));
-            } else if let Some(bare) = rest.strip_prefix("memory/") {
-                forms.push(format!("memory/{}", bare));
+            for alias in &["world", "memory", "workspace", "skills"] {
+                let prefix = format!("{}/", alias);
+                if let Some(bare) = rest.strip_prefix(&prefix) {
+                    forms.push(format!("{}/{}", alias, bare));
+                }
             }
         }
         Self {
@@ -117,11 +228,12 @@ impl ToolError {
 /// Returns a `Router<AppState>` (state generic but state value not yet
 /// applied) so the outer router applies `with_state` once.
 pub fn router() -> axum::Router<super::handlers::AppState> {
-    use axum::routing::get;
+    use axum::routing::{get, post};
     axum::Router::new()
         .route("/tools/read", get(read::handler::read_handler))
         .route("/tools/grep", get(grep::handler::grep_handler))
         .route("/tools/glob", get(glob::handler::glob_handler))
+        .route("/tools/write", post(write::handler::write_handler))
 }
 
 /// Map a `ToolError` to an HTTP response with the right StatusCode.
@@ -136,10 +248,11 @@ pub(crate) fn map_tool_error(err: ToolError) -> axum::response::Response {
     use axum::Json;
 
     let status = match err.error_kind.as_str() {
-        "path_out_of_allowed_roots" => StatusCode::FORBIDDEN,
+        "path_out_of_allowed_roots" | "missing_capability" => StatusCode::FORBIDDEN,
         "file_not_found" => StatusCode::NOT_FOUND,
-        "is_a_directory" | "invalid_argument" | "invalid_pattern" => StatusCode::BAD_REQUEST,
-        "permission_denied" => StatusCode::FORBIDDEN,
+        "is_a_directory" | "invalid_argument" | "invalid_pattern"
+        | "hash_mismatch" | "invalid_range" => StatusCode::BAD_REQUEST,
+        "permission_denied" | "write_failed" => StatusCode::FORBIDDEN,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
 

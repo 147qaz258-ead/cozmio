@@ -24,7 +24,7 @@ pub async fn read_handler(
     State(state): State<AppState>,
     Query(q): Query<ReadQuery>,
 ) -> Response {
-    let ctx = ToolContext::new(state.data_dir.clone());
+    let ctx = ToolContext::from_data_dir(state.data_dir.clone());
     match super::tool_read(&ctx, &q.path, q.offset, q.limit) {
         Ok(out) => (
             axum::http::StatusCode::OK,
