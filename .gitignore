@@ -86,3 +86,4 @@ _tmp_*
 # Build check artifacts
 cozmio/target-check/
 cozmio/target-verify/
+hardware/cozmio-pebble/firmware/pebble-d1/.pio/
