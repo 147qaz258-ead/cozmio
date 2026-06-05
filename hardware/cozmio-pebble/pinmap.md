@@ -31,6 +31,8 @@ D1 接线原则：
 | I2S 麦克风 | I2S_BCLK | GPIO12 | 输出 | 3.3V | 必须 | INMP441 SCK |
 | I2S 麦克风 | I2S_LRCLK | GPIO13 | 输出 | 3.3V | 必须 | INMP441 WS |
 | I2S 麦克风 | I2S_DATA | GPIO14 | 输入 | 3.3V | 必须 | INMP441 SD |
+| I2S 功放 | I2S_SPK_DATA | GPIO40 | 输出 | 3.3V | 可选 | MAX98357 DIN |
+| I2S 功放 | AMP_SD | GPIO41 | 输出 | 3.3V | 可选 | MAX98357 SD/EN；也可先固定接 3V3 |
 | microSD | SD_CS | GPIO10 | 输出 | 3.3V | 第二轮 | SPI 片选 |
 | microSD | SD_SCK | GPIO11 | 输出 | 3.3V | 第二轮 | SPI 时钟 |
 | microSD | SD_MOSI | GPIO15 | 输出 | 3.3V | 第二轮 | SPI MOSI |
@@ -80,4 +82,3 @@ D2 PCB：
 
 - 优先让隐私拨键同时切断麦克风供电，或切断麦克风数据路径。
 - 固件仍记录隐私拨键事件。
-

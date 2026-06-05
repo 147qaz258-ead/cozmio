@@ -9,6 +9,8 @@
 - RGB LED 状态。
 - 震动反馈。
 - 串口 JSONL 事件输出。
+- INMP441 音频采集。
+- MAX98357 提示音输出。
 - session_started。
 - privacy_audio_enabled / privacy_audio_disabled。
 - mark_pressed。
@@ -16,6 +18,8 @@
 - approve_pressed。
 - session_end_requested。
 - battery_status。
+- audio_level。
+- audio_output_ready。
 
 ## 默认接线
 
@@ -32,6 +36,21 @@
 - 电池 ADC：GPIO1，分压后接入。
 - 充电状态 CHRG：GPIO2，可选。
 - 充满状态 STDBY：GPIO21，可选。
+
+INMP441：
+
+- SCK：GPIO12。
+- WS：GPIO13。
+- SD：GPIO14。
+- L/R：GND。
+
+MAX98357：
+
+- BCLK：GPIO12。
+- LRC：GPIO13。
+- DIN：GPIO40。
+- SD/EN：GPIO41。
+- SPK+ / SPK-：只接喇叭两端。
 
 ## 开发环境
 

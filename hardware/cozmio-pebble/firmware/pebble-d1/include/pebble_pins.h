@@ -16,6 +16,11 @@
 #define PIN_I2S_LRCLK 13
 #define PIN_I2S_DATA 14
 
+// MAX98357 I2S 音频功放预留。
+// 与 INMP441 共用 BCLK/LRCLK，功放数据线单独输出。
+#define PIN_I2S_SPK_DATA 40
+#define PIN_AUDIO_AMP_SD 41
+
 // microSD SPI 预留。
 #define PIN_SD_CS 10
 #define PIN_SD_SCK 11

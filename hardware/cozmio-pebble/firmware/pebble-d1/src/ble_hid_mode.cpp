@@ -1,5 +1,6 @@
 #include "ble_hid_mode.h"
 
+#if defined(BLE_HID_ENABLED)
 #include <BleKeyboard.h>
 
 namespace {
@@ -31,3 +32,21 @@ bool ble_hid_send_previous() {
 bool ble_hid_is_connected() {
   return initialized && bleKeyboard && bleKeyboard->isConnected();
 }
+#else
+bool ble_hid_begin(const char* device_name) {
+  (void)device_name;
+  return false;
+}
+
+bool ble_hid_send_next() {
+  return false;
+}
+
+bool ble_hid_send_previous() {
+  return false;
+}
+
+bool ble_hid_is_connected() {
+  return false;
+}
+#endif

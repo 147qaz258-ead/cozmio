@@ -17,6 +17,9 @@ flowchart TD
 
   MIC["INMP441\nSCK GPIO12\nWS GPIO13\nSD GPIO14\nVDD 3V3\nGND GND"] --> MCU
 
+  MCU --> AMP["MAX98357\nBCLK GPIO12\nLRC GPIO13\nDIN GPIO40\nSD/EN GPIO41 或 3V3"]
+  AMP --> SPK["小喇叭\n只接 SPK+ / SPK-"]
+
   SD["microSD SPI\nCS GPIO10\nSCK GPIO11\nMOSI GPIO15\nMISO GPIO16\nVCC 3V3\nGND GND"] <--> MCU
 
   BAT["LiPo 电池"] --> CHG["TP4056 Type-C 充电模块"]
@@ -80,4 +83,3 @@ flowchart LR
 - 震动马达。
 - 电池仓。
 - 底部扩展触点。
-

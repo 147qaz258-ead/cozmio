@@ -79,36 +79,63 @@ MOS 管低边驱动推荐接法：
 
 麦克风线尽量短，远离马达和充电模块。
 
-### microSD 模块 M08
+### MAX98357 I2S 音频功放 M08 + 小喇叭 M09
+
+MAX98357 是声音输出模块，不是麦克风。它用于提示音、语音播放、状态音。
+
+MAX98357 与 INMP441 共用 I2S 时钟：
+
+- BCLK 共用 GPIO12。
+- LRCLK/WS 共用 GPIO13。
+- INMP441 的 SD 是输入，接 GPIO14。
+- MAX98357 的 DIN 是输出，接 GPIO40。
+
+| 线号 | MAX98357 | ESP32-S3 / 电源端 | 线色 | 说明 |
+|---|---|---|---|---|
+| W19 | VIN / VCC | 5V 或 3V3 | 红色/橙色 | D1 台架优先 5V；如果模块标 3.3V 可接 3V3 |
+| W20 | GND | GND | 黑色 | 必须和 ESP32-S3 共地 |
+| W21 | BCLK / BCK | GPIO12 | 蓝色 | 与 INMP441 SCK 共用 |
+| W22 | LRC / LRCLK / WS | GPIO13 | 蓝色 | 与 INMP441 WS 共用 |
+| W23 | DIN / SDIN | GPIO40 | 白色 | I2S_SPK_DATA，ESP32-S3 输出到功放 |
+| W24 | SD / EN / SHDN | GPIO41 或 3V3 | 紫色 | 接 GPIO41 可软件静音；先接 3V3 可常开 |
+| W25 | GAIN | 悬空 | - | 先不接，使用模块默认增益 |
+| W26 | SPK+ | 喇叭一端 | 红色 | 喇叭不要接 GND |
+| W27 | SPK- | 喇叭另一端 | 黑色 | 喇叭只接 SPK+ / SPK- |
+
+不要把喇叭任意一端接 GND。MAX98357 是桥接输出。
+
+如果接上功放后麦克风采集不稳定，先断开 MAX98357，只保留 INMP441 验证收音。
+
+### microSD 模块 M10
 
 | 线号 | microSD | ESP32-S3 端 | 线色 | 说明 |
 |---|---|---|---|---|
-| W19 | VCC | 3V3 | 橙色 | 必须 3.3V 逻辑 |
-| W20 | GND | GND | 黑色 | 共地 |
-| W21 | CS | GPIO10 | 黄色 | SD_CS |
-| W22 | SCK | GPIO11 | 蓝色 | SD_SCK |
-| W23 | MOSI | GPIO15 | 白色 | SD_MOSI |
-| W24 | MISO | GPIO16 | 绿色 | SD_MISO |
+| W28 | VCC | 3V3 | 橙色 | 必须 3.3V 逻辑 |
+| W29 | GND | GND | 黑色 | 共地 |
+| W30 | CS | GPIO10 | 黄色 | SD_CS |
+| W31 | SCK | GPIO11 | 蓝色 | SD_SCK |
+| W32 | MOSI | GPIO15 | 白色 | SD_MOSI |
+| W33 | MISO | GPIO16 | 绿色 | SD_MISO |
 
-### 电池和充电 M09/M10
+### 电池和充电 M11/M12
 
 | 线号 | 模块端 | 连接端 | 线色 | 说明 |
 |---|---|---|---|---|
-| W25 | LiPo + | TP4056 B+ | 红色 | 电池正极 |
-| W26 | LiPo - | TP4056 B- | 黑色 | 电池负极 |
-| W27 | TP4056 OUT+ | 设备 VBAT | 红色 | 给设备供电 |
-| W28 | TP4056 OUT- | GND | 黑色 | 共地 |
-| W29 | USB-C 5V | TP4056 IN+ | 红色 | 充电输入 |
-| W30 | USB-C GND | TP4056 IN- | 黑色 | 充电输入地 |
+| W34 | LiPo + | TP4056 B+ | 红色 | 电池正极 |
+| W35 | LiPo - | TP4056 B- | 黑色 | 电池负极 |
+| W36 | TP4056 OUT+ | 设备 VBAT | 红色 | 给设备供电 |
+| W37 | TP4056 OUT- | GND | 黑色 | 共地 |
+| W38 | USB-C 5V | TP4056 IN+ | 红色 | 充电输入 |
+| W39 | USB-C GND | TP4056 IN- | 黑色 | 充电输入地 |
 
 如果你的 TP4056 模块没有 OUT+/OUT-，只有 B+/B-，台架阶段可直接从 B+/B- 取电，但 PCB 版必须做更安全的电源路径。
 
-### 电池 ADC 分压 M11
+### 电池 ADC 分压 M13
 
 | 线号 | 连接 | ESP32-S3 端 | 线色 | 说明 |
 |---|---|---|---|---|
-| W31 | VBAT -> 100k -> ADC 中点 | GPIO1 | 紫色 | BAT_ADC |
-| W32 | ADC 中点 -> 100k -> GND | GND | 黑色 | 分压下拉 |
+| W40 | VBAT -> 100k -> ADC 中点 | GPIO1 | 紫色 | BAT_ADC |
+| W41 | ADC 中点 -> 100k -> GND | GND | 黑色 | 分压下拉 |
 
 不要把 VBAT 直接接 GPIO1。
 
@@ -116,12 +143,12 @@ MOS 管低边驱动推荐接法：
 
 | 线号 | TP4056 | ESP32-S3 端 | 线色 | 说明 |
 |---|---|---|---|---|
-| W33 | CHRG | GPIO2 | 紫色 | 低电平：充电中 |
-| W34 | STDBY | GPIO21 | 紫色 | 低电平：已充满 |
+| W42 | CHRG | GPIO2 | 紫色 | 低电平：充电中 |
+| W43 | STDBY | GPIO21 | 紫色 | 低电平：已充满 |
 
 如果模块没有引出 CHRG/STDBY，就不接。
 
-## 扩展触点 M12，后置
+## 扩展触点 M14，后置
 
 | 触点 | 信号 | ESP32-S3 端 |
 |---:|---|---|
@@ -141,4 +168,3 @@ MOS 管低边驱动推荐接法：
 - 不要用 GPIO0、GPIO3、GPIO45、GPIO46 做外设。
 - 不要占用原生 USB D+ / D- 做普通 GPIO。
 - 不要让麦克风线和马达线绑在一起。
-

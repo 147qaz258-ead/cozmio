@@ -5,6 +5,7 @@
 #include "session_store.h"
 #include "power_status.h"
 #include "local_status_server.h"
+#include "oled_display.h"
 
 // BLE HID is optional — enable via build flag
 #ifdef BLE_HID_ENABLED
@@ -118,6 +119,7 @@ void emit_battery_status() {
   if (sd_available) {
     session_store_append_json_line(buf);
   }
+  oled_set_battery((uint8_t)ps.percent_bucket, ps.charging);
 }
 
 // ─── Privacy ───
@@ -144,10 +146,14 @@ void handle_privacy_switch() {
       emit_event("privacy_audio_enabled");
       set_led(0, 32, 0);
       vibrate(60);
+      oled_set_privacy(true);
+      oled_show_button_event("MIC ON");
     } else {
       emit_event("privacy_audio_disabled");
       set_led(48, 0, 0);
       vibrate(180);
+      oled_set_privacy(false);
+      oled_show_button_event("MIC OFF");
       // Stop audio capture when privacy is off
       if (audio_active) {
         audio_stop();
@@ -164,15 +170,21 @@ void emit_click_action(uint8_t count) {
   if (count == 1) {
     emit_event("mark_pressed");
     set_led(48, 48, 48);
+    audio_play_tone(1200, 70);
     vibrate(60);
     apply_privacy_led();
+    oled_show_button_event("MARK");
   } else if (count == 2) {
     emit_event("record_toggle_pressed");
     set_led(0, 0, 48);
+    audio_play_tone(880, 70);
+    delay(40);
+    audio_play_tone(880, 70);
     vibrate(60);
     delay(70);
     vibrate(60);
     apply_privacy_led();
+    oled_show_button_event("RECORD");
   }
 }
 
@@ -210,15 +222,19 @@ void handle_main_button() {
       long_emitted = true;
       emit_event("approve_pressed");
       set_led(0, 0, 64);
+      audio_play_tone(660, 160);
       vibrate(220);
       apply_privacy_led();
+      oled_show_button_event("APPROVE");
     }
     if (!very_long_emitted && held >= VERY_LONG_PRESS_MS) {
       very_long_emitted = true;
       emit_event("session_end_requested");
       set_led(64, 32, 0);
+      audio_play_tone(440, 240);
       vibrate(360);
       apply_privacy_led();
+      oled_show_button_event("SESSION END");
     }
   }
 
@@ -232,9 +248,10 @@ void handle_main_button() {
 
 void try_start_audio() {
   if (!audio_active && privacy_audio_enabled()) {
-    if (audio_begin(PIN_I2S_BCLK, PIN_I2S_LRCLK, PIN_I2S_DATA)) {
+    if (audio_begin(PIN_I2S_BCLK, PIN_I2S_LRCLK, PIN_I2S_DATA, PIN_I2S_SPK_DATA, PIN_AUDIO_AMP_SD)) {
       audio_active = true;
       emit_event("audio_input_started");
+      emit_event("audio_output_ready");
     }
   }
 }
@@ -245,6 +262,9 @@ void poll_audio() {
   AudioStats stats;
   if (audio_poll(&stats)) {
     emit_event_with_audio_level("audio_level", stats.frame_index, stats.peak, stats.rms);
+    // Normalize peak to 0-255 for display (peak is 14-bit shifted, typical 0-500)
+    uint8_t level = (stats.peak > 255) ? 255 : (uint8_t)stats.peak;
+    oled_set_audio_level(level, (uint16_t)stats.peak);
   }
 }
 
@@ -261,19 +281,34 @@ void boot_animation() {
 
 }  // namespace
 
+void emit_boot_probe(const char* phase) {
+  char buf[160];
+  snprintf(buf, sizeof(buf),
+    "{\"event_type\":\"boot_probe\",\"phase\":\"%s\"}", phase);
+  Serial.println(buf);
+  Serial.flush();
+}
+
 void setup() {
   Serial.begin(BAUD);
   delay(800);
+  emit_boot_probe("serial_ready");
 
   pinMode(PIN_MAIN_BUTTON, INPUT_PULLUP);
   pinMode(PIN_PRIVACY_SWITCH, INPUT_PULLUP);
   pinMode(PIN_VIBRATION, OUTPUT);
   digitalWrite(PIN_VIBRATION, LOW);
   analogReadResolution(12);
+  emit_boot_probe("gpio_begin");
+
+  // OLED display on I2C (GPIO8=SDA, GPIO9=SCL)
+  oled_begin(PIN_EXT_SDA, PIN_EXT_SCL);
+  oled_show_stage("GPIO OK");
 
   pixels.begin();
   pixels.clear();
   pixels.show();
+  emit_boot_probe("led_begin");
 
   snprintf(session_id, sizeof(session_id), "boot-%lu-%s", millis(), DEVICE_ID);
   last_privacy_state = privacy_audio_enabled();
@@ -285,24 +320,34 @@ void setup() {
   if (sd_available) {
     session_store_start(session_id);
   }
+  emit_boot_probe("storage_begin");
+  oled_show_stage(sd_available ? "SD OK" : "No SD");
 
   // Wi-Fi AP for status page
   status_server_begin_ap(AP_SSID);
+  emit_boot_probe("server_begin");
+  oled_show_stage("WiFi AP");
 
   // BLE HID (optional)
   #ifdef BLE_HID_ENABLED
   ble_hid_begin("Cozmio Pebble D1");
   #endif
+  emit_boot_probe("ble_begin");
 
   emit_event("firmware_ready");
   emit_event("session_started");
 
+  emit_boot_probe("audio_begin");
+  oled_show_stage("Audio");
   if (last_privacy_state) {
     emit_event("privacy_audio_enabled");
     try_start_audio();
   } else {
     emit_event("privacy_audio_disabled");
   }
+
+  emit_boot_probe("setup_done");
+  oled_show_stage("READY");
 }
 
 void loop() {
@@ -326,6 +371,9 @@ void loop() {
 
   // Wi-Fi status server
   status_server_poll();
+
+  // OLED refresh
+  oled_update();
 
   delay(2);
 }
