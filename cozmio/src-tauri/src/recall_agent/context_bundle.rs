@@ -1,26 +1,21 @@
-//! Context Bundle Builder — Progressive Loading assembly for the Recall Agent.
+//! Context Bundle Builder — entrypoint assembly for the Recall Agent.
 //!
-//! Assembles world/session/compact/daily/handoff excerpts into
-//! a Markdown context block for the Recall Agent's system prompt.
+//! Assembles a small Markdown entrypoint map for the Recall Agent's
+//! system prompt.
 //!
 //! The bundle replaces the `<world-snapshot>` placeholder in `system.md`
-//! with actual file content so the model knows what world facts exist
-//! and can use `read` / `grep` / `glob` to drill deeper.
+//! with file paths, roles, and mechanical metadata so the model knows
+//! what world facts exist and can use `read` / `grep` / `glob` to drill
+//! deeper.
 //!
-//! Progressive Loading (Plan 14 RP-4):
+//! Entrypoint Loading:
 //!   L1 (always loaded):
-//!     - Memory Spine excerpt (hard cap)
-//!     - Branch index summary from tree_index.json
-//!     - Latest handoff path + excerpt
-//!     - Project memory meta (path + mtime + chars)
-//!   L2 (loaded when under budget):
-//!     - Small project memory full content
-//!     - Session summary excerpt
-//!     - Compact summary excerpt
-//!     - Current world excerpt
-//!   L3 (loaded by tool only — not injected):
-//!     - Full branch / chunk / project memory / handoff
-//!     - Raw world files (current.md, days/*.md, sessions/*.md)
+//!     - Root/file roles + existence/mtime/byte counts
+//!     - Latest concrete entrypoints for world/session/memory files
+//!   L2/L3 (loaded by tool only — not injected):
+//!     - world/current.md, world/days/*.md, world/sessions/*.md
+//!     - memory/MEMORY.md, user.md, world.md, workflow.md, handoffs,
+//!       compact summaries, project memory, branch/chunk files
 //!
 //! Profile and skills are NOT default-injected. They are available
 //! via `read` / `grep` tools when the model needs them.
@@ -32,41 +27,21 @@
 //!
 //! Hard rules:
 //! - No `FORBIDDEN_FIELDS` in output.
-//! - No semantic interpretation — just file excerpts.
+//! - No semantic interpretation — just entrypoints and mechanical facts.
 //! - No model call — pure mechanical assembly.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-// ---- Ladder caps ----
+use crate::memory_runtime::model_memory_files::MEMORY_INDEX_FILE;
 
-/// L-1: Maximum characters for context spine content.
-const SPINE_MAX_CHARS: usize = 8_000;
-/// L0: Maximum characters to include from `world/current.md`.
-const CURRENT_MD_MAX_CHARS: usize = 2_000;
-/// L1: Maximum characters to include from session `.md` file.
-const SESSION_MD_MAX_CHARS: usize = 3_000;
-/// L2: Maximum characters for compact summary.
-const COMPACT_SUMMARY_MAX_CHARS: usize = 6_000;
-/// L2: Maximum characters for session summary.
-const SESSION_SUMMARY_MAX_CHARS: usize = 4_000;
 /// Maximum number of daily summary paths to list (L3).
 const MAX_DAILY_PATHS: usize = 3;
-/// Maximum number of skill files to list (L4).
-const MAX_SKILL_FILES: usize = 10;
-/// Maximum characters for direct project memory injection.
-/// Files larger than this are listed as path + mtime + char count only.
-const PROJECT_MEMORY_INJECT_MAX_CHARS: usize = 8 * 1024;
 
 /// Build a Markdown context bundle following the Consumption Ladder.
 ///
-/// The bundle is structured as sections the model reads in order:
-/// 1. Context Spine (stable entry point)
-/// 2. Current world excerpt
-/// 3. Current session excerpt
-/// 4. Latest compact/session summaries
-/// 5. Daily summary paths
-/// 6. Profile/skills paths
-/// 7. How-to-ground instructions
+/// The bundle lists entrypoints; it does not inject world/memory file
+/// bodies. Concrete evidence must be loaded by tools.
 pub fn build_context_bundle(data_dir: &Path) -> String {
     build_context_bundle_for_session(data_dir, "default")
 }
@@ -80,204 +55,124 @@ pub fn build_context_bundle_for_session(data_dir: &Path, session_id: &str) -> St
     let world_root = data_dir.join("world");
     let mut parts: Vec<String> = Vec::new();
 
-    // ---- L-1: Memory Spine (new) + Branch Index ----
-    let spine_path = memory_root.join("spine.md");
-    match read_truncated_chars(&spine_path, SPINE_MAX_CHARS) {
-        Some(content) => {
-            parts.push(format!(
-                "## Memory Spine\n\n来源：{}\n{}",
-                tilde_path(&spine_path, data_dir),
-                content
-            ));
-        }
-        None => {
-            // Fallback: try old context_spine.md for backward compatibility
-            let old_spine = memory_root.join("context_spine.md");
-            match read_truncated_chars(&old_spine, SPINE_MAX_CHARS) {
-                Some(content) => {
-                    parts.push(format!(
-                        "## Memory Spine (legacy)\n\n来源：{}\n{}",
-                        tilde_path(&old_spine, data_dir),
-                        content
-                    ));
-                }
-                None => {
-                    parts.push(
-                        "## Memory Spine\n\n（spine.md 不存在。用 memory_runtime::bootstrap 创建。）\n"
-                            .to_string(),
-                    );
-                }
+    // ---- World Workspace: Capability Root Index (Plan 15 RP-6) ----
+    let roots_json_path = data_dir.join("capabilities").join("roots.json");
+    if let Ok(roots_data) = std::fs::read_to_string(&roots_json_path) {
+        if let Ok(manifest) = serde_json::from_str::<crate::memory_runtime::CapabilityManifest>(&roots_data) {
+            let mut root_lines: Vec<String> = Vec::new();
+            for root in &manifest.roots {
+                let caps = match (root.read, root.write) {
+                    (true, true) => "read/write",
+                    (true, false) => "read-only",
+                    (false, true) => "write-only",
+                    (false, false) => "none",
+                };
+                root_lines.push(format!("- `{}/` — {}", root.alias, caps));
             }
-        }
-    }
-
-    // Branch index summary from tree_index.json
-    let tree_index_path = memory_root.join("tree_index.json");
-    if let Ok(data) = std::fs::read_to_string(&tree_index_path) {
-        if let Ok(idx) = serde_json::from_str::<serde_json::Value>(&data) {
-            let branches = idx
-                .get("branches")
-                .and_then(|b| b.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|entry| {
-                            let path = entry.get("path")?.as_str()?;
-                            let size = entry.get("byte_size")?.as_u64()?;
-                            let refs = entry
-                                .get("source_ref_count")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0);
-                            Some(format!("- {} ({:.1} KB, {} refs)", path, size as f64 / 1024.0, refs))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default();
-            if !branches.is_empty() {
-                parts.push(format!("## Branch Index\n\n{}", branches));
-            }
-        }
-    }
-
-    // ---- L1: Latest Handoff (Plan 14 RP-4) ----
-    // Handoff summaries are model-generated context compressions from
-    // previous turns. Always load the latest handoff path + excerpt.
-    let handoff_dir = memory_root.join("handoffs").join(session_id);
-    if let Some(handoff_path) = find_latest_handoff_md(&handoff_dir) {
-        let excerpt = read_truncated_chars(&handoff_path, 2000);
-        let mut handoff_section = format!(
-            "## Latest Handoff\n\n来源：{}",
-            tilde_path(&handoff_path, data_dir),
-        );
-        if let Some(ref content) = excerpt {
-            handoff_section.push_str(&format!("\n{}", content));
-        }
-        parts.push(handoff_section);
-    }
-
-    // ---- Project Memory ----
-    let project_path = memory_root.join("project.md");
-    if project_path.exists() {
-        match std::fs::metadata(&project_path) {
-            Ok(meta) => {
-                let char_count = std::fs::read_to_string(&project_path)
-                    .map(|c| c.chars().count())
-                    .unwrap_or(0);
-                if char_count <= PROJECT_MEMORY_INJECT_MAX_CHARS {
-                    // Small enough — inject full content.
-                    if let Some(content) = read_truncated_chars(&project_path, PROJECT_MEMORY_INJECT_MAX_CHARS) {
-                        parts.push(format!(
-                            "## Project Memory\n\n来源：{}\n{}",
-                            tilde_path(&project_path, data_dir),
-                            content
-                        ));
-                    }
-                } else {
-                    // Too large — inject path + meta only.
-                    let mtime_str = meta.modified()
-                        .ok()
-                        .and_then(|t| {
-                            let dt: chrono::DateTime<chrono::Local> = t.into();
-                            Some(dt.format("%Y-%m-%d %H:%M:%S").to_string())
-                        })
-                        .unwrap_or_else(|| "unknown".to_string());
-                    parts.push(format!(
-                        "## Project Memory\n\n来源：{} (mtime: {}, {} 字符)\n\n（project.md 超过 {} 字符，请用 read 工具查看。）",
-                        tilde_path(&project_path, data_dir),
-                        mtime_str,
-                        char_count,
-                        PROJECT_MEMORY_INJECT_MAX_CHARS
-                    ));
-                }
-            }
-            Err(_) => {
-                // Can't read metadata — list path only.
+            if !root_lines.is_empty() {
                 parts.push(format!(
-                    "## Project Memory\n\n来源：{}\n",
-                    tilde_path(&project_path, data_dir)
+                    "## Capability Roots\n\n路径和权限来自根索引。根是物理能力，不是语义分类。\n\n{}",
+                    root_lines.join("\n")
                 ));
             }
         }
     }
 
-    // ---- L0: Current world excerpt ----
-    let current_path = world_root.join("current.md");
-    match read_truncated_chars(&current_path, CURRENT_MD_MAX_CHARS) {
-        Some(content) => {
-            parts.push(format!(
-                "## 当前世界\n\n来源：{}\n{}",
-                tilde_path(&current_path, data_dir),
-                content
-            ));
-        }
-        None => {
-            parts.push("## 当前世界\n\n（暂无屏幕活动记录。）\n".to_string());
-        }
+    // ---- Minimal Root Contract (Plan 17 RP-3) ----
+    // Tells the model what kind of container each root is.
+    // No per-file metadata, no freshness claims, no semantic labels.
+    // The model discovers files with glob and inspects them with read.
+    parts.push(
+        "## Runtime roots\n\n\
+         - `world/`: projected evidence from captured screen/window/OCR material.\n\
+         - `memory/`: read/write root for model-authored files.\n\
+         - `traces/`: audit records for model/tool/runtime calls.\n\
+         - `memory/packets/`: intermediate/backlog material, not final memory.\n"
+            .to_string(),
+    );
+
+    // ---- RP-7: Screen Memory Discoverability ----
+    // Tell the model about the screen_memory provenance convention without
+    // pretending the current generic tools can read the SQLite database.
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let current_md_path = world_root.join("current.md");
+    let day_md_path = world_root.join("days").join(format!("{}.md", today));
+    let sessions_dir = world_root.join("sessions");
+    let latest_session = find_latest_session_md(&sessions_dir);
+    let sm_db_path = data_dir.join("screen_memory").join("screen_memory.db");
+
+    let mut world_lines = vec![
+        "## World Entrypoints".to_string(),
+        String::new(),
+        "- These are entrypoints only. Use `read`, `grep`, or `glob` to load evidence before answering questions about past activity.".to_string(),
+        "- `screen_memory.db` is Bronze provenance; current generic model tools consume the markdown projections, not the SQLite file directly.".to_string(),
+        file_entry_line(
+            data_dir,
+            &current_md_path,
+            "current 30-minute screen/window/OCR projection",
+        ),
+        file_entry_line(
+            data_dir,
+            &day_md_path,
+            "today's screen/window/OCR timeline",
+        ),
+        format!(
+            "- `{}/` — session timelines; use `glob` then `read` for older sessions",
+            tilde_path(&sessions_dir, data_dir)
+        ),
+    ];
+    if let Some(ref path) = latest_session {
+        world_lines.push(file_entry_line(data_dir, path, "latest known session timeline"));
     }
+    world_lines.push(file_entry_line(
+        data_dir,
+        &sm_db_path,
+        "Bronze SQLite provenance, not a default readable prompt body",
+    ));
+    parts.push(world_lines.join("\n"));
 
-    // ---- L1: Current session excerpt ----
-    let session_md = world_root
-        .join("sessions")
-        .join(format!("{}.md", session_id));
-    match read_truncated_chars(&session_md, SESSION_MD_MAX_CHARS) {
-        Some(content) => {
-            parts.push(format!(
-                "## 本会话最近内容\n\n来源：{}\n{}",
-                tilde_path(&session_md, data_dir),
-                content
-            ));
-        }
-        None => {
-            // Fallback: try to find any recent session
-            let sessions_dir = world_root.join("sessions");
-            let recent = find_latest_session_md(&sessions_dir);
-            if let Some(ref path) = recent {
-                if let Some(content) = read_truncated_chars(path, SESSION_MD_MAX_CHARS) {
-                    parts.push(format!(
-                        "## 本会话最近内容\n\n来源：{}\n{}",
-                        tilde_path(path, data_dir),
-                        content
-                    ));
-                }
-            }
-        }
-    }
-
-    // ---- L2: Compact + session summaries ----
-    let mut summary_parts: Vec<String> = Vec::new();
-
-    // Latest compact summary for this session
+    // ---- Memory/file entrypoints ----
+    let memory_index_path = memory_root.join(MEMORY_INDEX_FILE);
+    let user_memory_path = memory_root.join("user.md");
+    let world_memory_path = memory_root.join("world.md");
+    let workflow_memory_path = memory_root.join("workflow.md");
+    let project_path = memory_root.join("project.md");
+    let time_index_latest = data_dir.join("world").join("time_index").join("latest.md");
+    let handoff_dir = memory_root.join("handoffs").join(session_id);
+    let latest_handoff = find_latest_handoff_md(&handoff_dir);
     let compact_dir = memory_root.join("compact").join(session_id);
-    if let Some(compact_path) = find_latest_summary_md(&compact_dir) {
-        if let Some(content) = read_truncated_chars(&compact_path, COMPACT_SUMMARY_MAX_CHARS) {
-            summary_parts.push(format!(
-                "### 压缩摘要\n\n来源：{}\n{}",
-                tilde_path(&compact_path, data_dir),
-                content
-            ));
-        }
-    }
-
-    // Session summary
+    let latest_compact = find_latest_summary_md(&compact_dir);
     let session_summary = memory_root
         .join("session")
         .join(format!("{}.summary.md", session_id));
-    if let Some(content) = read_truncated_chars(&session_summary, SESSION_SUMMARY_MAX_CHARS) {
-        summary_parts.push(format!(
-            "### 会话摘要\n\n来源：{}\n{}",
-            tilde_path(&session_summary, data_dir),
-            content
-        ));
+
+    let mut memory_lines = vec![
+        "## Memory Entrypoints".to_string(),
+        String::new(),
+        "- Memory files are not injected by default. Read them only when the user's question needs that scope.".to_string(),
+        file_entry_line(data_dir, &memory_index_path, "model-maintained memory index"),
+        file_entry_line(data_dir, &user_memory_path, "long-term user preferences/profile"),
+        file_entry_line(data_dir, &world_memory_path, "model-authored world notes"),
+        file_entry_line(data_dir, &workflow_memory_path, "model-authored repeated workflow notes"),
+        file_entry_line(data_dir, &project_path, "project memory"),
+        file_entry_line(data_dir, &time_index_latest, "mechanical time index"),
+        file_entry_line(data_dir, &session_summary, "current session summary"),
+    ];
+    if let Some(ref path) = latest_handoff {
+        memory_lines.push(file_entry_line(data_dir, path, "latest handoff packet"));
+    }
+    if let Some(ref path) = latest_compact {
+        memory_lines.push(file_entry_line(data_dir, path, "latest compact summary"));
+    }
+    parts.push(memory_lines.join("\n"));
+
+    // Branch index metadata from tree_index.json. It lists branch/chunk
+    // addresses only; branch content itself is tool-loaded.
+    if let Some(branch_index) = render_branch_index_metadata(data_dir, &memory_root) {
+        parts.push(branch_index);
     }
 
-    if !summary_parts.is_empty() {
-        parts.push(format!(
-            "## 已压缩上下文\n\n{}",
-            summary_parts.join("\n\n")
-        ));
-    }
-
-    // ---- L3: Daily summary paths ----
+    // ---- Long-term summary paths ----
     let daily_dir = memory_root.join("daily");
     let daily_paths = find_recent_daily_summaries(&daily_dir, MAX_DAILY_PATHS);
     if !daily_paths.is_empty() {
@@ -289,90 +184,83 @@ pub fn build_context_bundle_for_session(data_dir: &Path, session_id: &str) -> St
         parts.push(daily_lines.join("\n"));
     }
 
-    // ---- Inhabited World Entry ----
-    // Instead of an imperative checklist, we describe the world the agent
-    // is already living in. The model decides whether/when to reach out.
-    let current_path_ref = world_root.join("current.md");
-    let current_freshness = freshness_description(&current_path_ref);
-    let world_entry = format!(
-        "\n## 你当前所在的世界\n\n\
-         你现在在 Cozmio 的本地世界里。\n\n\
-         原始世界证据的当前入口是：\n\
-         ~/.cozmio/world/current.md\n\
-         {}\n\n\
-         今天的连续时间线在：\n\
-         ~/.cozmio/world/days/{}.md\n\n\
-         本会话的时间线在：\n\
-         ~/.cozmio/world/sessions/<session-id>.md\n\n\
-         这些文件是证据层，不是长期记忆入口。\
-         当 Memory Spine 和 Branch Index 不能回答时，你可以伸手查看这些文件。\
-         工具返回的是这个世界里的事实，不是结论。\n",
-        current_freshness,
-        chrono::Local::now().format("%Y-%m-%d"),
-    );
-    parts.push(world_entry);
+    parts.join("\n\n")
+}
 
-    // ---- Memory Entrances ----
-    let mut memory_lines: Vec<String> = Vec::new();
-    memory_lines.push(format!("- {}", tilde_path(&spine_path, data_dir)));
-    if tree_index_path.exists() {
-        memory_lines.push(format!("- {}", tilde_path(&tree_index_path, data_dir)));
+fn render_branch_index_metadata(data_dir: &Path, memory_root: &Path) -> Option<String> {
+    let tree_index_path = memory_root.join("tree_index.json");
+    let data = std::fs::read_to_string(&tree_index_path).ok()?;
+    let idx = serde_json::from_str::<serde_json::Value>(&data).ok()?;
+    let branches = idx
+        .get("branches")
+        .and_then(|b| b.as_array())
+        .map(|a| {
+            a.iter()
+                .take(12)
+                .filter_map(|entry| {
+                    let path = entry.get("path")?.as_str()?;
+                    let size = entry.get("byte_size").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let refs = entry
+                        .get("source_ref_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    Some(format!("- {} ({:.1} KB, {} refs)", path, size as f64 / 1024.0, refs))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    if branches.is_empty() {
+        return None;
     }
-    let branches_dir = memory_root.join("branches");
-    if branches_dir.exists() {
-        let count = std::fs::read_dir(&branches_dir)
-            .ok()
-            .map(|entries| entries.filter_map(|e| e.ok()).count())
-            .unwrap_or(0);
-        memory_lines.push(format!("- ~/.cozmio/memory/branches/ ({} 个入口)", count));
-    }
-    let chunks_dir = memory_root.join("chunks");
-    if chunks_dir.exists() {
-        let count = std::fs::read_dir(&chunks_dir)
-            .ok()
-            .map(|entries| entries.filter_map(|e| e.ok()).count())
-            .unwrap_or(0);
-        memory_lines.push(format!("- ~/.cozmio/memory/chunks/ ({} 个入口)", count));
-    }
-    // Latest curator run digest.
-    let runs_dir = data_dir.join("memory").join("curator_runs");
-    if let Some(latest_run) = find_latest_run_digest(&runs_dir) {
-        memory_lines.push(format!(
-            "- 最近一次记忆整理：{}",
-            tilde_path(&latest_run, data_dir)
-        ));
-    }
-    if !memory_lines.is_empty() {
-        parts.push(format!(
-            "## 你已经拥有的长期记忆入口\n\n{}",
-            memory_lines.join("\n")
-        ));
-    }
+    Some(format!(
+        "## Branch Index\n\n来源：{}\n{}",
+        tilde_path(&tree_index_path, data_dir),
+        branches
+    ))
+}
 
-    if parts.is_empty() {
-        "（世界文件为空，尚未记录任何屏幕活动。）".to_string()
-    } else {
-        parts.join("\n\n")
+fn file_entry_line(data_dir: &Path, path: &Path, role: &str) -> String {
+    let display = tilde_path(path, data_dir);
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .map(|t| {
+                    let dt: chrono::DateTime<chrono::Local> = t.into();
+                    dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+                })
+                .unwrap_or_else(|| "unknown".to_string());
+            let event_count = read_event_count_prefix(path)
+                .map(|count| format!(", event_count={}", count))
+                .unwrap_or_default();
+            format!(
+                "- `{}` — {} (exists, {} bytes, mtime={}{}).",
+                display,
+                role,
+                meta.len(),
+                mtime,
+                event_count
+            )
+        }
+        Err(_) => format!("- `{}` — {} (missing).", display, role),
     }
 }
 
-/// Read a file, truncating to `max_chars` (char-boundary safe).
-/// Returns `None` if the file doesn't exist or is empty.
-fn read_truncated_chars(path: &Path, max_chars: usize) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
-    if content.trim().is_empty() {
-        return None;
-    }
-    let char_count = content.chars().count();
-    if char_count <= max_chars {
-        Some(content)
-    } else {
-        let truncated: String = content.chars().take(max_chars).collect();
-        Some(format!(
-            "{}…\n\n<!-- truncated at {} chars -->",
-            truncated, max_chars
-        ))
-    }
+fn read_event_count_prefix(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; 4096];
+    let n = file.read(&mut buf).ok()?;
+    let prefix = String::from_utf8_lossy(&buf[..n]);
+    prefix.lines().find_map(|line| {
+        let value = line.strip_prefix("event_count:")?.trim();
+        if value.is_empty() {
+            None
+        } else {
+            Some(value.to_string())
+        }
+    })
 }
 
 /// Find the most recent `.summary.md` file in a directory.
@@ -432,57 +320,6 @@ fn find_recent_daily_summaries(daily_dir: &Path, max_count: usize) -> Vec<PathBu
     files.sort();
     files.reverse();
     files.into_iter().take(max_count).collect()
-}
-
-/// Find skill `.md` files in the skills directory.
-fn find_skill_files(skills_dir: &Path, max_count: usize) -> Vec<PathBuf> {
-    let entries = match std::fs::read_dir(skills_dir) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|e| e == "md").unwrap_or(false))
-        .collect();
-    files.sort();
-    files.into_iter().take(max_count).collect()
-}
-
-/// Describe the freshness of a file as a mechanical fact.
-/// Returns a human-readable string like "最新写入时间是 2 分钟前" or
-/// "该文件不存在" for the inhabited world entry.
-fn freshness_description(path: &Path) -> String {
-    match std::fs::metadata(path) {
-        Ok(meta) => match meta.modified() {
-            Ok(mtime) => {
-                let now = std::time::SystemTime::now();
-                let age = now.duration_since(mtime).unwrap_or_default();
-                let secs = age.as_secs();
-                if secs < 60 {
-                    format!("最新写入时间是 {} 秒前。", secs)
-                } else if secs < 3600 {
-                    format!("最新写入时间是 {} 分钟前。", secs / 60)
-                } else {
-                    format!("最新写入时间是 {} 小时前。", secs / 3600)
-                }
-            }
-            Err(_) => "（无法读取文件修改时间。）".to_string(),
-        },
-        Err(_) => "（该文件尚不存在。）".to_string(),
-    }
-}
-
-/// Find the latest run digest in `memory_curator/runs/`.
-fn find_latest_run_digest(runs_dir: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(runs_dir).ok()?;
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|e| e == "md").unwrap_or(false))
-        .collect();
-    files.sort();
-    files.pop()
 }
 
 /// Find the latest handoff `.md` file in a session's handoff directory.
@@ -549,7 +386,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_context_bundle_reads_current_md() {
+    fn build_context_bundle_lists_current_md_without_body() {
         let tmp = tempfile::tempdir().unwrap();
         let world = tmp.path().join("world");
         std::fs::create_dir_all(&world).unwrap();
@@ -560,29 +397,54 @@ mod tests {
         .unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("当前世界"));
-        assert!(bundle.contains("event_count: 5"));
-        assert!(bundle.contains("VS Code"));
+        assert!(bundle.contains("World Entrypoints"));
+        assert!(bundle.contains("current.md"));
+        assert!(bundle.contains("event_count=5"));
+        assert!(!bundle.contains("VS Code"));
     }
 
     #[test]
-    fn build_context_bundle_includes_spine_when_present() {
+    fn build_context_bundle_lists_memory_files_but_not_memory_bodies() {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
         std::fs::write(
-            memory.join("spine.md"),
-            "# Memory Spine\n\ngenerated_at: 2026-05-31\n\n## Now\n\n- test entry\n",
+            memory.join("MEMORY.md"),
+            "# MEMORY\n\n- USER.md — User profile and preferences\n",
+        )
+        .unwrap();
+        std::fs::write(
+            memory.join("USER.md"),
+            "用户明确说过：不要让程序替模型判断语义。\n",
         )
         .unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("Memory Spine"));
-        assert!(bundle.contains("test entry"));
+        assert!(bundle.contains("Memory Entrypoints"));
+        assert!(bundle.contains("MEMORY.md"));
+        assert!(bundle.contains("user.md"));
+        assert!(!bundle.contains("User profile and preferences"));
+        assert!(
+            !bundle.contains("不要让程序替模型判断语义"),
+            "USER.md body must be read on demand, not default-injected"
+        );
     }
 
     #[test]
-    fn build_context_bundle_includes_compact_summary() {
+    fn build_context_bundle_does_not_default_inject_spine_or_core() {
+        let tmp = tempfile::tempdir().unwrap();
+        let memory = tmp.path().join("memory");
+        std::fs::create_dir_all(&memory).unwrap();
+        std::fs::write(memory.join("spine.md"), "# Spine\n\nold spine content\n").unwrap();
+        std::fs::write(memory.join("core.md"), "# Core\n\nold core content\n").unwrap();
+
+        let bundle = build_context_bundle(tmp.path());
+        assert!(!bundle.contains("old spine content"));
+        assert!(!bundle.contains("old core content"));
+    }
+
+    #[test]
+    fn build_context_bundle_lists_compact_summary_without_body() {
         let tmp = tempfile::tempdir().unwrap();
         let compact_dir = tmp
             .path()
@@ -597,13 +459,13 @@ mod tests {
         .unwrap();
 
         let bundle = build_context_bundle_for_session(tmp.path(), "sess-1");
-        assert!(bundle.contains("已压缩上下文"));
-        assert!(bundle.contains("压缩摘要"));
-        assert!(bundle.contains("用户在测试压缩"));
+        assert!(bundle.contains("c-001.summary.md"));
+        assert!(bundle.contains("latest compact summary"));
+        assert!(!bundle.contains("用户在测试压缩"));
     }
 
     #[test]
-    fn build_context_bundle_includes_session_summary() {
+    fn build_context_bundle_lists_session_summary_without_body() {
         let tmp = tempfile::tempdir().unwrap();
         let session_dir = tmp.path().join("memory").join("session");
         std::fs::create_dir_all(&session_dir).unwrap();
@@ -614,8 +476,9 @@ mod tests {
         .unwrap();
 
         let bundle = build_context_bundle_for_session(tmp.path(), "sess-1");
-        assert!(bundle.contains("会话摘要"));
-        assert!(bundle.contains("会话内容摘要"));
+        assert!(bundle.contains("sess-1.summary.md"));
+        assert!(bundle.contains("current session summary"));
+        assert!(!bundle.contains("会话内容摘要"));
     }
 
     #[test]
@@ -634,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn build_context_bundle_lists_profile_and_skills() {
+    fn build_context_bundle_does_not_default_inject_profile_and_skills() {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         let skills = memory.join("skills");
@@ -643,28 +506,25 @@ mod tests {
         std::fs::write(skills.join("coding.md"), "# Coding").unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("profile.md"));
-        assert!(bundle.contains("skills/coding.md"));
+        assert!(!bundle.contains("profile.md"));
+        assert!(!bundle.contains("skills/coding.md"));
     }
 
     #[test]
-    fn build_context_bundle_has_inhabited_world_entry() {
+    fn build_context_bundle_has_minimal_root_contract() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("你当前所在的世界"));
-        assert!(bundle.contains("~/.cozmio/world/current.md"));
-        assert!(bundle.contains("伸手查看"));
-        assert!(bundle.contains("world/days"));
+        assert!(bundle.contains("## Runtime roots"));
+        assert!(bundle.contains("`world/`"));
+        assert!(bundle.contains("`memory/`"));
+        assert!(bundle.contains("`traces/`"));
     }
 
     #[test]
     fn build_context_bundle_empty_when_no_files() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = build_context_bundle(tmp.path());
-        // Should have at least the spine placeholder and inhabited world entry
-        assert!(
-            bundle.contains("暂无") || bundle.contains("不存在") || bundle.contains("你当前所在的世界")
-        );
+        assert!(bundle.contains("## Runtime roots"));
     }
 
     #[test]
@@ -706,28 +566,31 @@ mod tests {
     }
 
     #[test]
-    fn read_truncated_chars_respects_char_boundaries() {
+    fn file_entry_line_reads_event_count_from_prefix_without_body() {
         let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("test.md");
-        // Multi-byte Chinese characters
-        std::fs::write(&file, "你好世界测试内容").unwrap();
-        let result = read_truncated_chars(&file, 4).unwrap();
-        assert!(result.starts_with("你好世界"));
-        assert!(result.contains("truncated"));
+        let file = tmp.path().join("current.md");
+        std::fs::write(&file, "---\nevent_count: 42\n---\n\nsecret body").unwrap();
+        let result = file_entry_line(tmp.path(), &file, "current");
+        assert!(result.contains("event_count=42"));
+        assert!(result.contains("bytes"));
+        assert!(!result.contains("secret body"));
     }
 
     #[test]
-    fn read_truncated_chars_returns_none_for_empty() {
+    fn file_entry_line_marks_empty_file_without_body() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("empty.md");
         std::fs::write(&file, "").unwrap();
-        assert!(read_truncated_chars(&file, 100).is_none());
+        let result = file_entry_line(tmp.path(), &file, "empty");
+        assert!(result.contains("exists"));
+        assert!(result.contains("0 bytes"));
     }
 
     #[test]
-    fn read_truncated_chars_returns_none_for_missing() {
+    fn file_entry_line_marks_missing_file() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(read_truncated_chars(&tmp.path().join("nope.md"), 100).is_none());
+        let result = file_entry_line(tmp.path(), &tmp.path().join("nope.md"), "missing");
+        assert!(result.contains("missing"));
     }
 
     #[test]
@@ -778,9 +641,10 @@ mod tests {
         )
         .unwrap();
 
-        // Requesting sess-A should only show sess-A compact
+        // Requesting sess-A should only show sess-A compact entrypoint.
         let bundle = build_context_bundle_for_session(tmp.path(), "sess-A");
-        assert!(bundle.contains("session A compact"));
+        assert!(bundle.contains("c-001.summary.md"));
+        assert!(!bundle.contains("session A compact"));
         assert!(!bundle.contains("session B compact"));
     }
 
@@ -814,7 +678,7 @@ mod tests {
     // ---- Project Memory tests ----
 
     #[test]
-    fn build_context_bundle_includes_small_project_memory_content() {
+    fn build_context_bundle_lists_project_memory_without_content() {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
@@ -825,121 +689,71 @@ mod tests {
         .unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("Project Memory"));
-        assert!(bundle.contains("Code only passes facts"));
+        assert!(bundle.contains("project.md"));
+        assert!(bundle.contains("project memory"));
+        assert!(!bundle.contains("Code only passes facts"));
     }
 
     #[test]
-    fn build_context_bundle_includes_project_memory_path_when_large() {
+    fn build_context_bundle_lists_large_project_memory_without_content() {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
-        // Create a project.md larger than PROJECT_MEMORY_INJECT_MAX_CHARS.
-        let large_content = "x".repeat(PROJECT_MEMORY_INJECT_MAX_CHARS + 1000);
+        let large_content = "x".repeat(64 * 1024);
         std::fs::write(memory.join("project.md"), &large_content).unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("Project Memory"));
         assert!(bundle.contains("project.md"));
         assert!(
             !bundle.contains("xxxxx"),
             "large project memory must not be inlined"
         );
-        assert!(bundle.contains("请用 read 工具查看"));
+        assert!(bundle.contains("bytes"));
     }
 
     #[test]
-    fn build_context_bundle_no_project_memory_section_when_missing() {
+    fn build_context_bundle_lists_project_memory_entry_when_missing() {
         let tmp = tempfile::tempdir().unwrap();
         // Don't create project.md.
         let bundle = build_context_bundle(tmp.path());
         assert!(
-            !bundle.contains("Project Memory"),
-            "no Project Memory section when file doesn't exist"
+            bundle.contains("project.md"),
+            "project memory entrypoint should still be visible"
         );
+        assert!(bundle.contains("missing"));
     }
 
     #[test]
-    fn build_context_bundle_project_memory_appear_after_spine() {
+    fn build_context_bundle_project_memory_appears_after_memory_index_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&memory).unwrap();
-        std::fs::write(memory.join("spine.md"), "# Spine\n\nspine content\n").unwrap();
+        std::fs::write(memory.join("MEMORY.md"), "# MEMORY\n").unwrap();
         std::fs::write(memory.join("project.md"), "# Project\n\nproject content\n").unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        let spine_pos = bundle.find("Memory Spine").unwrap();
-        let project_pos = bundle.find("Project Memory").unwrap();
+        let memory_index_pos = bundle.find("MEMORY.md").unwrap();
+        let project_pos = bundle.find("project.md").unwrap();
         assert!(
-            spine_pos < project_pos,
-            "Project Memory must appear after Context Spine"
+            memory_index_pos < project_pos,
+            "Project Memory must appear after MEMORY.md"
         );
     }
 
     #[test]
-    fn build_context_bundle_inhabited_world_shows_freshness_fact() {
+    fn build_context_bundle_does_not_add_state_or_memory_entrance_sections() {
         let tmp = tempfile::tempdir().unwrap();
         let world = tmp.path().join("world");
+        let memory = tmp.path().join("memory");
         std::fs::create_dir_all(&world).unwrap();
+        std::fs::create_dir_all(memory.join("branches")).unwrap();
         std::fs::write(world.join("current.md"), "# content\n").unwrap();
 
         let bundle = build_context_bundle(tmp.path());
-        // Should show some freshness fact (seconds ago).
-        assert!(
-            bundle.contains("秒前") || bundle.contains("分钟前"),
-            "inhabited world entry must show freshness fact"
-        );
-    }
-
-    #[test]
-    fn build_context_bundle_lists_memory_entrances() {
-        let tmp = tempfile::tempdir().unwrap();
-        let memory = tmp.path().join("memory");
-        let facts = memory.join("facts");
-        std::fs::create_dir_all(&facts).unwrap();
-        std::fs::write(memory.join("profile.md"), "# Profile\n").unwrap();
-        std::fs::write(facts.join("one.md"), "# Fact\n").unwrap();
-
-        let bundle = build_context_bundle(tmp.path());
-        assert!(bundle.contains("长期记忆入口"));
-        assert!(bundle.contains("profile.md"));
-        assert!(bundle.contains("facts/"));
-        assert!(bundle.contains("1 个文件"));
-    }
-
-    #[test]
-    fn freshness_description_reports_seconds_for_recent_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("test.md");
-        std::fs::write(&file, "content").unwrap();
-        let desc = freshness_description(&file);
-        assert!(desc.contains("秒前") || desc.contains("分钟前"));
-    }
-
-    #[test]
-    fn freshness_description_handles_missing_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let desc = freshness_description(&tmp.path().join("missing.md"));
-        assert!(desc.contains("尚不存在"));
-    }
-
-    #[test]
-    fn find_latest_run_digest_returns_newest() {
-        let tmp = tempfile::tempdir().unwrap();
-        let runs = tmp.path().join("runs");
-        std::fs::create_dir_all(&runs).unwrap();
-        std::fs::write(runs.join("run-a.md"), "# Run A\n").unwrap();
-        std::fs::write(runs.join("run-b.md"), "# Run B\n").unwrap();
-        let latest = find_latest_run_digest(&runs);
-        assert!(latest.is_some());
-        // Should be the last one alphabetically (run-b.md).
-        assert!(latest.unwrap().ends_with("run-b.md"));
-    }
-
-    #[test]
-    fn find_latest_run_digest_returns_none_for_empty() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(find_latest_run_digest(&tmp.path().join("runs")).is_none());
+        assert!(!bundle.contains("你当前所在的世界"));
+        assert!(!bundle.contains("最新写入时间"));
+        assert!(!bundle.contains("长期记忆入口"));
+        assert!(!bundle.contains("memory/branches/ (0 个入口)"));
     }
 
     #[test]
@@ -966,6 +780,74 @@ mod tests {
             assert!(
                 !bundle.contains(forbidden),
                 "FORBIDDEN field '{}' must not appear in context bundle",
+                forbidden
+            );
+        }
+    }
+
+    // ---- Minimal Root Contract tests (Plan 17) ----
+
+    #[test]
+    fn bundle_has_runtime_roots_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = build_context_bundle(tmp.path());
+        assert!(bundle.contains("## Runtime roots"));
+        assert!(bundle.contains("world/:"));
+        assert!(bundle.contains("memory/:"));
+        assert!(bundle.contains("traces/:"));
+        assert!(bundle.contains("memory/packets/:"));
+    }
+
+    #[test]
+    fn bundle_has_no_wide_file_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let memory = tmp.path().join("memory");
+        std::fs::create_dir_all(&memory).unwrap();
+        std::fs::write(memory.join("USER.md"), "").unwrap();
+
+        let bundle = build_context_bundle(tmp.path());
+        assert!(
+            !bundle.contains("Wide File Index"),
+            "old Wide File Index section must be removed"
+        );
+    }
+
+    #[test]
+    fn bundle_has_no_scaffold_file_listing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let memory = tmp.path().join("memory");
+        std::fs::create_dir_all(&memory).unwrap();
+        std::fs::write(memory.join("USER.md"), "").unwrap();
+        std::fs::write(memory.join("world.md"), "").unwrap();
+        std::fs::write(memory.join("workflow.md"), "").unwrap();
+
+        let bundle = build_context_bundle(tmp.path());
+        // The runtime roots section should not list individual scaffold files
+        let roots_start = bundle.find("## Runtime roots").unwrap();
+        let roots_end = bundle[roots_start..].find("\n## ").map(|i| roots_start + i).unwrap_or(bundle.len());
+        let roots_section = &bundle[roots_start..roots_end];
+        assert!(!roots_section.contains("USER.md"));
+        assert!(!roots_section.contains("world.md"));
+        assert!(!roots_section.contains("workflow.md"));
+    }
+
+    #[test]
+    fn runtime_roots_no_forbidden_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = build_context_bundle(tmp.path());
+        for forbidden in [
+            "is_oscillating", "just_arrived", "last_switch_direction",
+            "stuck", "task_stage", "user_intent", "workspace_hint",
+            "urgency", "importance", "is_focused", "auto_remember_model_output",
+            "useful", "useless", "important", "unimportant", "relevant", "irrelevant",
+            "stale", "fresh", "active", "empty",
+        ] {
+            let roots_start = bundle.find("## Runtime roots").unwrap();
+            let roots_end = bundle[roots_start..].find("\n## ").map(|i| roots_start + i).unwrap_or(bundle.len());
+            let roots_section = &bundle[roots_start..roots_end];
+            assert!(
+                !roots_section.contains(forbidden),
+                "FORBIDDEN field '{}' must not appear in runtime roots",
                 forbidden
             );
         }

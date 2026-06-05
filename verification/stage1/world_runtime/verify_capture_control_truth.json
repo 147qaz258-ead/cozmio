@@ -1,0 +1,72 @@
+{
+    "timestamp":  "2026-06-04T20:47:48.2498238+08:00",
+    "pass":  true,
+    "checks":  [
+                   {
+                       "detail":  "CaptureLoopsState struct exists: True",
+                       "name":  "ui_state_has_CaptureLoopsState",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "CaptureLoopEntry struct exists: True",
+                       "name":  "ui_state_has_CaptureLoopEntry",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "capture_loops field in StateUpdate: True",
+                       "name":  "state_update_has_capture_loops_field",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "spawned field exists: True",
+                       "name":  "capture_loop_entry_has_spawned",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "controlled_by_running_state field exists: True",
+                       "name":  "capture_loop_entry_has_controlled",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "capture_loops populated in build_state_update: True",
+                       "name":  "build_state_update_populates_capture_loops",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "screen_memory loop entry: True",
+                       "name":  "screen_memory_loop_disclosed",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "fact_stream loop entry: True",
+                       "name":  "fact_stream_loop_disclosed",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "world_projector loop entry: True",
+                       "name":  "world_projector_loop_disclosed",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "controlled_by_running_state=false for all: True",
+                       "name":  "all_loops_not_controlled_by_running",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "supervisor.start() in main.rs: True",
+                       "name":  "main_rs_spawns_screen_memory",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "spawn_sampler_loop in main.rs: True",
+                       "name":  "main_rs_spawns_fact_stream",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "spawn_world_projector_loop in main.rs: True",
+                       "name":  "main_rs_spawns_world_projector",
+                       "passed":  true
+                   }
+               ],
+    "test":  "verify_capture_control_truth"
+}

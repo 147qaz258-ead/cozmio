@@ -1,0 +1,27 @@
+﻿{
+    "timestamp":  "2026-06-04T21:43:26.3349283+08:00",
+    "pass":  true,
+    "checks":  [
+                   {
+                       "detail":  "Ocr queue must carry an OCR image override without overwriting FrameFact video_path.",
+                       "name":  "ocr_job_has_image_override",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "MP4 frames should get an enqueue-time OCR image so worker does not depend on .mp4.tmp readiness.",
+                       "name":  "mp4_enqueue_captures_override",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Worker must prefer the enqueue-time OCR image and only fall back to recorded media.",
+                       "name":  "worker_uses_override_before_recorded_media",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "OCR call should use the already resolved image path, not resolve media twice.",
+                       "name":  "run_ocr_does_not_resolve_media_again",
+                       "passed":  true
+                   }
+               ],
+    "test":  "verify_ocr_mp4_ready_boundary"
+}

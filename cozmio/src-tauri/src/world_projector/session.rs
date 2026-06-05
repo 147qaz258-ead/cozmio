@@ -153,8 +153,27 @@ impl WorldSessionWriter {
             f.write_all(md.as_bytes())?;
             f.flush()?;
         }
-        std::fs::rename(&tmp, &self.md_path)?;
+        replace_file(&tmp, &self.md_path)?;
         Ok(())
+    }
+}
+
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    match std::fs::rename(tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) if path.exists() => {
+            std::fs::remove_file(path)?;
+            std::fs::rename(tmp, path).map_err(|rename_err| {
+                std::io::Error::new(
+                    rename_err.kind(),
+                    format!(
+                        "replace after remove failed: {}; original rename error: {}",
+                        rename_err, e
+                    ),
+                )
+            })
+        }
+        Err(e) => Err(e),
     }
 }
 

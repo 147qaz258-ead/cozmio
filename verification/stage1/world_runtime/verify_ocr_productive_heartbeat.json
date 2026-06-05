@@ -1,0 +1,37 @@
+{
+    "timestamp":  "2026-06-04T23:18:45.7690998+08:00",
+    "pass":  false,
+    "checks":  [
+                   {
+                       "detail":  "age_seconds=7",
+                       "name":  "ocr_health_is_fresh",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "text payload found: False",
+                       "name":  "ocr_health_no_text_payload",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "selected_backend=",
+                       "name":  "ocr_health_has_selected_backend",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "selected_device=",
+                       "name":  "ocr_health_has_selected_device",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "queue_len present: True",
+                       "name":  "ocr_health_has_queue_len",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "frames_skipped_duplicate present: False",
+                       "name":  "ocr_health_has_duplicate_skip_counter",
+                       "passed":  false
+                   }
+               ],
+    "test":  "verify_ocr_productive_heartbeat"
+}

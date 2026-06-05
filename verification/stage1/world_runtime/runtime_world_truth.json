@@ -1,0 +1,86 @@
+{
+    "world_current_projection_fn":  "project_current_md",
+    "screen_memory_db_size_bytes":  151150592,
+    "pass":  false,
+    "world_current_size_bytes":  759843,
+    "checks":  [
+                   {
+                       "detail":  "Size: 151150592 bytes",
+                       "name":  "screen_memory_db_exists",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Size: 759843 bytes",
+                       "name":  "current_md_exists",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Size 759843 vs budget 65536",
+                       "name":  "current_md_size_budget",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "projection_fn: project_current_md",
+                       "name":  "current_md_uses_index_projection",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "fenced ocr blocks: 0",
+                       "name":  "current_md_zero_fenced_ocr",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "screen_memory:frame refs found: False",
+                       "name":  "current_md_has_frame_refs",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "Size: 4238703 bytes",
+                       "name":  "day_md_exists",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Size 4238703 vs budget 262144",
+                       "name":  "day_md_size_budget",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "projection_fn: project_day_md",
+                       "name":  "day_md_uses_index_projection",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "fenced ocr blocks: 0",
+                       "name":  "day_md_zero_fenced_ocr",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "screen_memory:range refs found: False",
+                       "name":  "day_md_has_range_refs",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "Lag: 29244ms",
+                       "name":  "projector_lag_acceptable",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "last_tick_ms: 1780577224350",
+                       "name":  "projector_health_json_readable",
+                       "passed":  true
+                   }
+               ],
+    "projector_lag_ms":  29244,
+    "world_day_projection_fn":  "project_day_md",
+    "screen_memory_latest_frame_ms":  0,
+    "world_day_size_bytes":  4238703,
+    "running_state_controls_world_projector":  false,
+    "world_day_fenced_ocr_blocks":  0,
+    "screen_memory_latest_ocr_done_ms":  0,
+    "world_current_fenced_ocr_blocks":  0,
+    "running_state_controls_capture":  false,
+    "running_state_controls_fact_stream":  false,
+    "test":  "verify_runtime_world_truth",
+    "timestamp":  "2026-06-04T20:47:32.3065914+08:00",
+    "world_current_mtime_ms":  1780577224819
+}

@@ -10,7 +10,8 @@
 //! file. The next tick retries.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone};
 
@@ -29,8 +30,15 @@ use crate::screen_memory::storage::reader::ScreenMemoryReader;
 struct ProjectorHealth {
     /// Timestamp of this heartbeat (Unix ms).
     last_tick_ms: i64,
-    /// Timestamp of last successful current.md + day.md write (Unix ms).
-    last_successful_write_ms: i64,
+    /// Timestamp of last successful projection write on either lane
+    /// (Unix ms). Kept as a broad compatibility heartbeat.
+    last_successful_write_ms: Option<i64>,
+    /// Timestamp of last successful current.md write (Unix ms).
+    last_current_write_ms: Option<i64>,
+    /// Timestamp of last day.md rebuild start (Unix ms).
+    last_day_started_ms: Option<i64>,
+    /// Timestamp of last successful day.md write (Unix ms).
+    last_day_write_ms: Option<i64>,
     /// Absolute path to current.md.
     current_md_path: String,
     /// Absolute path to today's day.md.
@@ -39,6 +47,10 @@ struct ProjectorHealth {
     current_event_count: usize,
     /// Number of events in today's day bucket.
     day_event_count: usize,
+    /// Whether a background day.md rebuild is still running.
+    day_write_in_flight: bool,
+    /// Last mechanical phase observed by the projector.
+    last_phase: String,
     /// mtime of the fact_stream JSONL file (RFC 3339 or null).
     source_fact_stream_mtime: Option<String>,
     /// mtime of the screen_memory.db file (RFC 3339 or null).
@@ -51,9 +63,24 @@ struct ProjectorHealth {
 const SLIDING_WINDOW: Duration = Duration::from_secs(30 * 60);
 /// Tick interval: 1 Hz.
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
+/// Rebuild the full-day ledger less frequently than current.md.
+///
+/// This does not reduce information in day.md; it prevents a growing
+/// all-day read/render from blocking the live current.md lane every
+/// second.
+const DAY_WRITE_INTERVAL: Duration = Duration::from_secs(60);
 /// How often to log a successful write summary (60s = once per minute,
 /// to avoid drowning cozmio.log under 1 Hz INFO lines).
 const WRITE_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Default)]
+struct DayProjectionState {
+    last_started_ms: Option<i64>,
+    last_write_ms: Option<i64>,
+    event_count: usize,
+    in_flight: bool,
+    last_error: Option<String>,
+}
 
 /// Spawn the projector. Detached daemon — main.rs forgets the handle.
 ///
@@ -100,6 +127,7 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                 }
             };
 
+        let day_state = Arc::new(Mutex::new(DayProjectionState::default()));
         let mut tick = tokio::time::interval(TICK_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -107,9 +135,17 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
         // so the sliding window doesn't re-append the same events.
         let mut session_last_ts_ms: i64 = 0;
 
-        let mut last_write_log = std::time::Instant::now()
+        let mut last_current_write_ms: Option<i64> = None;
+        let mut last_current_event_count: usize = 0;
+        let mut last_successful_write_ms: Option<i64> = None;
+        let mut last_error: Option<String> = None;
+
+        let mut last_day_dispatch = Instant::now()
+            .checked_sub(DAY_WRITE_INTERVAL)
+            .unwrap_or_else(Instant::now);
+        let mut last_write_log = Instant::now()
             .checked_sub(WRITE_LOG_INTERVAL)
-            .unwrap_or_else(std::time::Instant::now);
+            .unwrap_or_else(Instant::now);
 
         loop {
             tick.tick().await;
@@ -129,18 +165,31 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                 .map(|dt| dt.timestamp_millis())
                 .unwrap_or(now_ms - 24 * 3600 * 1000);
 
-            // Read events for both windows. spawn_blocking isolates the
-            // sync I/O so the tokio scheduler keeps working other tasks.
+            let day_path = paths.day_md_path(today_local);
+            let fact_jsonl_path = fact_jsonl_path_for_today(&fact_storage_dir, today_local);
+
+            let mut last_phase = "current_read_started".to_string();
+            write_projector_health(
+                &paths,
+                &day_path,
+                now_ms,
+                last_successful_write_ms,
+                last_current_write_ms,
+                last_current_event_count,
+                &day_state,
+                &fact_jsonl_path,
+                &sm_paths.db_path,
+                &last_phase,
+                last_error.clone(),
+            );
+
+            // Read only the live sliding window on the foreground lane.
+            // The full-day ledger is rebuilt on a separate background lane
+            // so a large day query cannot starve current.md.
             let fact_dir = fact_storage_dir.clone();
             let db_path = sm_paths.db_path.clone();
             let read_fut = tokio::task::spawn_blocking(move || {
-                read_events_for_windows(
-                    &fact_dir,
-                    &db_path,
-                    from_ms_current,
-                    from_ms_day,
-                    now_ms,
-                )
+                read_events_for_window(&fact_dir, &db_path, from_ms_current, now_ms)
             })
             .await;
 
@@ -148,20 +197,22 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                 Ok(o) => o,
                 Err(join_err) => {
                     log::warn!(
-                        "[world_projector] read task panicked or was cancelled: {}",
+                        "[world_projector] current read task panicked or was cancelled: {}",
                         join_err
                     );
+                    last_error = Some(format!("current read task join error: {}", join_err));
                     continue;
                 }
             };
 
-            let (current_events, day_events, fact_jsonl_path) = match read_outcome {
+            let (current_events, fact_jsonl_path) = match read_outcome {
                 Ok(t) => t,
                 Err(e) => {
                     log::warn!(
-                        "[world_projector] read events failed: {} (skipping tick)",
+                        "[world_projector] current read events failed: {} (skipping tick)",
                         e
                     );
+                    last_error = Some(e);
                     continue;
                 }
             };
@@ -180,57 +231,110 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                     e,
                     paths.current_md_path.display()
                 );
+                last_error = Some(format!("write current.md failed: {}", e));
                 continue;
             }
+            last_phase = "current_written".to_string();
+            last_current_write_ms = Some(now_ms);
+            last_current_event_count = current_events.len();
+            last_successful_write_ms = Some(now_ms);
+            last_error = None;
 
-            // Project + write days/<today>.md.
-            let day_path = paths.day_md_path(today_local);
-            let day_md = project_day_md(
-                &day_events,
-                today_local,
-                now_utc,
+            write_projector_health(
+                &paths,
+                &day_path,
+                now_ms,
+                last_successful_write_ms,
+                last_current_write_ms,
+                last_current_event_count,
+                &day_state,
                 &fact_jsonl_path,
                 &sm_paths.db_path,
+                &last_phase,
+                last_error.clone(),
             );
-            if let Err(e) = atomic_write(&day_path, &day_md) {
-                log::warn!(
-                    "[world_projector] write days/{}.md failed: {} (path={})",
-                    today_local,
-                    e,
-                    day_path.display()
-                );
-                continue;
-            }
 
-            // Write heartbeat — mechanical facts only.
-            {
-                let fact_stream_mtime = std::fs::metadata(&fact_jsonl_path)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(|t| {
-                        let dt: chrono::DateTime<chrono::Local> = t.into();
-                        dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+            if last_day_dispatch.elapsed() >= DAY_WRITE_INTERVAL {
+                let mut should_spawn_day = false;
+                if let Ok(mut state) = day_state.lock() {
+                    if !state.in_flight {
+                        state.in_flight = true;
+                        state.last_started_ms = Some(now_ms);
+                        state.last_error = None;
+                        should_spawn_day = true;
+                    }
+                }
+
+                if should_spawn_day {
+                    last_day_dispatch = Instant::now();
+                    let day_state_task = Arc::clone(&day_state);
+                    let data_dir_day = fact_storage_dir.clone();
+                    let db_path_day = sm_paths.db_path.clone();
+                    let db_path_day_for_read = db_path_day.clone();
+                    let day_path_task = day_path.clone();
+                    let fact_jsonl_path_task = fact_jsonl_path_for_today(&data_dir_day, today_local);
+                    log::info!(
+                        "[world_projector] day rebuild started, date={}, path={}",
+                        today_local,
+                        day_path_task.display()
+                    );
+                    tauri::async_runtime::spawn(async move {
+                        let read_fut = tokio::task::spawn_blocking(move || {
+                            read_events_for_window(
+                                &data_dir_day,
+                                &db_path_day_for_read,
+                                from_ms_day,
+                                now_ms,
+                            )
+                        })
+                        .await;
+
+                        let result: Result<usize, String> = match read_fut {
+                            Ok(Ok((day_events, fact_jsonl_path))) => {
+                                let day_md = project_day_md(
+                                    &day_events,
+                                    today_local,
+                                    now_utc,
+                                    &fact_jsonl_path,
+                                    &db_path_day,
+                                );
+                                atomic_write(&day_path_task, &day_md)
+                                    .map_err(|e| format!("write day.md failed: {}", e))
+                                    .map(|_| day_events.len())
+                            }
+                            Ok(Err(e)) => Err(e),
+                            Err(join_err) => {
+                                Err(format!("day read task join error: {}", join_err))
+                            }
+                        };
+
+                        if let Ok(mut state) = day_state_task.lock() {
+                            state.in_flight = false;
+                            match result {
+                                Ok(count) => {
+                                    state.last_write_ms =
+                                        Some(chrono::Utc::now().timestamp_millis());
+                                    state.event_count = count;
+                                    state.last_error = None;
+                                    log::info!(
+                                        "[world_projector] wrote days/{}.md, event_count={}",
+                                        today_local,
+                                        count
+                                    );
+                                }
+                                Err(e) => {
+                                    state.last_error = Some(e.clone());
+                                    log::warn!(
+                                        "[world_projector] day rebuild failed: {} (date={}, path={}, fact_stream={})",
+                                        e,
+                                        today_local,
+                                        day_path_task.display(),
+                                        fact_jsonl_path_task.display()
+                                    );
+                                }
+                            }
+                        }
                     });
-                let sm_mtime = std::fs::metadata(&sm_paths.db_path)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(|t| {
-                        let dt: chrono::DateTime<chrono::Local> = t.into();
-                        dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-                    });
-                let health = ProjectorHealth {
-                    last_tick_ms: now_ms,
-                    last_successful_write_ms: now_ms,
-                    current_md_path: paths.current_md_path.display().to_string(),
-                    day_md_path: day_path.display().to_string(),
-                    current_event_count: current_events.len(),
-                    day_event_count: day_events.len(),
-                    source_fact_stream_mtime: fact_stream_mtime,
-                    source_screen_memory_mtime: sm_mtime,
-                    last_error: None,
-                };
-                if let Ok(json) = serde_json::to_string_pretty(&health) {
-                    let _ = atomic_write_json(&paths.projector_health_path, &json);
                 }
             }
 
@@ -260,66 +364,106 @@ pub fn spawn_world_projector_loop(data_dir: &Path) -> tauri::async_runtime::Join
                     "[world_projector] wrote current.md, event_count={}",
                     current_events.len()
                 );
-                log::info!(
-                    "[world_projector] wrote days/{}.md, event_count={}",
-                    today_local,
-                    day_events.len()
-                );
-                last_write_log = std::time::Instant::now();
+                last_write_log = Instant::now();
             }
         }
     })
 }
 
-/// Pull events for both windows in one blocking call so the async loop
-/// only crosses one `spawn_blocking` boundary per tick.
+/// Pull events for one time window.
 ///
-/// Returns `(current_window_events, day_events, fact_jsonl_path_hint)`.
+/// Returns `(window_events, fact_jsonl_path_hint)`.
 /// `fact_jsonl_path_hint` is the JSONL file for `today_local` — used
 /// only as the `provenance.fact_stream` value in the markdown
 /// frontmatter, NOT as a path the model is told to read directly.
-fn read_events_for_windows(
+fn read_events_for_window(
     data_dir: &Path,
     db_path: &Path,
-    from_ms_current: i64,
-    from_ms_day: i64,
+    from_ms: i64,
     now_ms: i64,
-) -> Result<(Vec<ProjectEvent>, Vec<ProjectEvent>, PathBuf), String> {
+) -> Result<(Vec<ProjectEvent>, PathBuf), String> {
     let storage = FactStreamStorage::new(data_dir);
     let reader = FactStreamReader::new(storage);
 
     // FactStreamReader::range takes seconds, not ms.
-    let from_s_current = from_ms_current / 1000;
-    let from_s_day = from_ms_day / 1000;
+    let from_s = from_ms / 1000;
     let to_s = now_ms / 1000;
 
-    let windows_current = reader
-        .range(from_s_current, to_s)
-        .map_err(|e| format!("fact_stream range (current): {}", e))?;
-    let windows_day = reader
-        .range(from_s_day, to_s)
-        .map_err(|e| format!("fact_stream range (day): {}", e))?;
+    let windows = reader
+        .range(from_s, to_s)
+        .map_err(|e| format!("fact_stream range: {}", e))?;
 
     // Frames in range from screen_memory.
     let sm_reader = ScreenMemoryReader::new(db_path);
-    let frames_current = sm_reader
-        .read_frames_in_range(from_ms_current, now_ms)
-        .map_err(|e| format!("screen_memory read_frames_in_range (current): {}", e))?;
-    let frames_day = sm_reader
-        .read_frames_in_range(from_ms_day, now_ms)
-        .map_err(|e| format!("screen_memory read_frames_in_range (day): {}", e))?;
+    let frames = sm_reader
+        .read_frames_in_range(from_ms, now_ms)
+        .map_err(|e| format!("screen_memory read_frames_in_range: {}", e))?;
 
-    let current = merge_events(windows_current, frames_current);
-    let day = merge_events(windows_day, frames_day);
+    let events = merge_events(windows, frames);
 
     // Provenance hint for the markdown frontmatter.
     let today_local = Local::now().date_naive();
-    let fact_jsonl_path = data_dir
+    let fact_jsonl_path = fact_jsonl_path_for_today(data_dir, today_local);
+
+    Ok((events, fact_jsonl_path))
+}
+
+fn fact_jsonl_path_for_today(data_dir: &Path, today_local: chrono::NaiveDate) -> PathBuf {
+    data_dir
         .join("fact_stream")
         .join(format!("{}", today_local.format("%Y-%m-%d")))
-        .join("snapshots.jsonl");
+        .join("snapshots.jsonl")
+}
 
-    Ok((current, day, fact_jsonl_path))
+#[allow(clippy::too_many_arguments)]
+fn write_projector_health(
+    paths: &WorldProjectorPaths,
+    day_path: &Path,
+    now_ms: i64,
+    last_successful_write_ms: Option<i64>,
+    last_current_write_ms: Option<i64>,
+    current_event_count: usize,
+    day_state: &Arc<Mutex<DayProjectionState>>,
+    fact_jsonl_path: &Path,
+    screen_memory_db_path: &Path,
+    last_phase: &str,
+    last_error: Option<String>,
+) {
+    let fact_stream_mtime = std::fs::metadata(fact_jsonl_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| {
+            let dt: chrono::DateTime<chrono::Local> = t.into();
+            dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+        });
+    let sm_mtime = std::fs::metadata(screen_memory_db_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| {
+            let dt: chrono::DateTime<chrono::Local> = t.into();
+            dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+        });
+
+    let day = day_state.lock().ok().map(|state| state.clone()).unwrap_or_default();
+    let health = ProjectorHealth {
+        last_tick_ms: now_ms,
+        last_successful_write_ms,
+        last_current_write_ms,
+        last_day_started_ms: day.last_started_ms,
+        last_day_write_ms: day.last_write_ms,
+        current_md_path: paths.current_md_path.display().to_string(),
+        day_md_path: day_path.display().to_string(),
+        current_event_count,
+        day_event_count: day.event_count,
+        day_write_in_flight: day.in_flight,
+        last_phase: last_phase.to_string(),
+        source_fact_stream_mtime: fact_stream_mtime,
+        source_screen_memory_mtime: sm_mtime,
+        last_error: last_error.or(day.last_error),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&health) {
+        let _ = atomic_write_json(&paths.projector_health_path, &json);
+    }
 }
 
 /// Convert a `ProjectEvent` (from world projection) into a `SessionEvent`
@@ -416,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn read_events_for_windows_returns_empty_vecs_when_no_data() {
+    fn read_events_for_window_returns_empty_vec_when_no_data() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path();
         // Initialize empty schema so reader doesn't error on missing db.
@@ -425,16 +569,14 @@ mod tests {
         crate::screen_memory::storage::schema::ensure_schema(&sm.db_path).unwrap();
 
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let result = read_events_for_windows(
+        let result = read_events_for_window(
             data_dir,
             &sm.db_path,
             now_ms - 30 * 60 * 1000,
-            now_ms - 24 * 3600 * 1000,
             now_ms,
         )
         .unwrap();
-        let (current, day, _) = result;
-        assert!(current.is_empty());
-        assert!(day.is_empty());
+        let (events, _) = result;
+        assert!(events.is_empty());
     }
 }

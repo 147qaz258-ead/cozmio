@@ -723,18 +723,47 @@ mod cozmio {
                     }
                 });
 
-                // Bootstrap and start memory runtime independently of the
-                // curator daemon. World digestion is a default runtime layer,
-                // so it must not depend on curator route validation.
+                // Spawn fact_stream standalone runner first (Layer A —
+                // information acquisition). It must not wait for memory,
+                // curator, vector, warmup, or resource-probe work.
+                let fact_stream_data_dir = data_dir.clone();
+                let _fact_stream_handle =
+                    crate::fact_stream::runner::spawn_sampler_loop(&fact_stream_data_dir);
+                log::info!("[MAIN] fact_stream standalone runner spawned");
+
+                // Spawn world_projector immediately after fact_stream. This
+                // gives Recall a thin world view even if memory digestion or
+                // model warmup later stalls.
+                let projector_data_dir = data_dir.clone();
+                let _world_projector_handle =
+                    crate::world_projector::spawn_world_projector_loop(&projector_data_dir);
+                log::info!("[MAIN] world_projector standalone runner spawned");
+
+                // Bootstrap and start memory runtime in the background. This
+                // path may scan files, initialize vector resources, and run
+                // audits, so it must not block fact_stream/projector setup.
                 let memory_runtime_data_dir = data_dir.clone();
-                if let Err(e) = crate::memory_runtime::bootstrap(&memory_runtime_data_dir) {
-                    log::warn!("[memory_runtime] bootstrap failed: {}", e);
-                }
-                crate::memory_runtime::scheduler::start_world_digestion_runtime(
-                    app.handle().clone(),
-                    memory_runtime_data_dir,
-                );
-                log::info!("[memory_runtime] world digestion runtime started");
+                let memory_runtime_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let bootstrap_data_dir = memory_runtime_data_dir.clone();
+                    let bootstrap_result = tokio::task::spawn_blocking(move || {
+                        crate::memory_runtime::bootstrap(&bootstrap_data_dir)
+                    })
+                    .await;
+
+                    match bootstrap_result {
+                        Ok(Ok(())) => log::info!("[memory_runtime] bootstrap task complete"),
+                        Ok(Err(e)) => log::warn!("[memory_runtime] bootstrap failed: {}", e),
+                        Err(e) => log::warn!("[memory_runtime] bootstrap task join failed: {}", e),
+                    }
+
+                    crate::memory_runtime::scheduler::start_world_digestion_runtime(
+                        memory_runtime_app,
+                        memory_runtime_data_dir,
+                    );
+                    log::info!("[memory_runtime] world digestion runtime started");
+                });
+                log::info!("[memory_runtime] bootstrap/runtime task spawned");
 
                 // Spawn memory_curator trigger loop (Layer C).
                 // Wakes every 60s, fires reactor when any of:
@@ -833,38 +862,11 @@ mod cozmio {
                     // snapshot now (before warmup completes) so cozmio.log
                     // shows who held VRAM at startup. The post-warmup
                     // counterpart is logged inside `warmup_ollama` itself.
-                    crate::resource_probe::log_gpu_snapshot("startup");
+                    tauri::async_runtime::spawn(async move {
+                        crate::resource_probe::log_gpu_snapshot("startup");
+                    });
+                    log::info!("[MAIN] startup resource probe spawned");
                 }
-
-                // Spawn fact_stream standalone runner (Layer A — information
-                // acquisition). WIRE-01 + WIRE-10 (mainline-wiring-anchor §3.1 / §3.4):
-                // before this commit, fact_stream's Sampler was pinned inside
-                // `main_loop::start_main_loop` which only runs under the
-                // `legacy_popup_loop` feature (default OFF) — so default
-                // builds wrote zero rows for ~35 h at a time. The runner
-                // here decouples the sampler from the popup loop and runs
-                // it under all build configurations.
-                let fact_stream_data_dir = data_dir.clone();
-                let _fact_stream_handle =
-                    crate::fact_stream::runner::spawn_sampler_loop(&fact_stream_data_dir);
-                log::info!("[MAIN] fact_stream standalone runner spawned");
-
-                // Spawn world_projector standalone loop (Materialized Views layer).
-                // Reads fact_stream + screen_memory and projects 1 Hz:
-                //   <data_dir>/world/current.md (sliding 30-min window)
-                //   <data_dir>/world/days/<YYYY-MM-DD>.md (natural day bucket)
-                // Runs unconditionally (no feature flag) per
-                // mainline-wiring-anchor §3 M2 + spec
-                // 2026-05-27-event-projection-and-curated-notes-spec.md §6.
-                //
-                // Anchors:
-                // - 2026-05-27-event-projection-and-curated-notes-spec.md
-                // - 2026-05-26-mainline-wiring-anchor.md §3 (M1/M2/M3)
-                // - 2026-05-25-bronze-silver-gold-anchor.md (Silver layer)
-                let projector_data_dir = data_dir.clone();
-                let _world_projector_handle =
-                    crate::world_projector::spawn_world_projector_loop(&projector_data_dir);
-                log::info!("[MAIN] world_projector standalone runner spawned");
 
                 // Load config and start main loop.
                 //

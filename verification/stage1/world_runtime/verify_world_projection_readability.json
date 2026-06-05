@@ -1,0 +1,77 @@
+{
+    "timestamp":  "2026-06-04T20:47:41.2008123+08:00",
+    "pass":  false,
+    "checks":  [
+                   {
+                       "detail":  "Length: 490407 chars",
+                       "name":  "current_md_non_empty",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Found 0 frame refs",
+                       "name":  "current_md_has_frame_refs",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "process= field present: True",
+                       "name":  "current_md_has_process_field",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "ocr_chars= field present: False",
+                       "name":  "current_md_has_ocr_chars_field",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "HH:MM:SS timestamps present: True",
+                       "name":  "current_md_has_timestamps",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Forbidden fields found: ",
+                       "name":  "current_md_no_semantic_labels",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "fenced ocr block present: False",
+                       "name":  "current_md_no_fenced_ocr",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Length: 3709295 chars",
+                       "name":  "day_md_non_empty",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "Found 0 range refs",
+                       "name":  "day_md_has_range_refs",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "Hourly sections present: False",
+                       "name":  "day_md_has_hourly_sections",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "frames= field present: False",
+                       "name":  "day_md_has_frames_count",
+                       "passed":  false
+                   },
+                   {
+                       "detail":  "Forbidden fields found: ",
+                       "name":  "day_md_no_semantic_labels",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "fenced ocr block present: False",
+                       "name":  "day_md_no_fenced_ocr",
+                       "passed":  true
+                   },
+                   {
+                       "detail":  "No screen_memory/db_query/sqlite tool in provider.rs",
+                       "name":  "no_database_specific_tool_added",
+                       "passed":  true
+                   }
+               ],
+    "test":  "verify_world_projection_readability"
+}
