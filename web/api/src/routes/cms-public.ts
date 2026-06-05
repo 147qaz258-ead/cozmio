@@ -1,7 +1,7 @@
 import { FastifyInstance } from "fastify";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, desc, and } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { volumes, articles } from "../db/schema.js";
+import { volumes, articles, posts } from "../db/schema.js";
 import { ok } from "../lib/response.js";
 import fs from "fs/promises";
 import path from "path";
@@ -9,7 +9,7 @@ import path from "path";
 // Resolve content root: try multiple strategies
 const CONTENT_ROOT = (() => {
   // Strategy 1: relative to cozmio-api working directory
-  const fromCwd = path.resolve(process.cwd(), "../web/content/book");
+  const fromCwd = path.resolve(process.cwd(), "../content/book");
   // Strategy 2: hardcoded fallback for this specific project
   const hardcoded = "D:/C_Projects/Agent/cozmio/web/content/book";
   return fromCwd.includes("content") ? fromCwd : hardcoded;
@@ -115,5 +115,40 @@ export async function publicCmsRoutes(app: FastifyInstance) {
       return { ok: false, error: { code: "NOT_FOUND", message: "Volume not found" } };
     }
     return ok(vol);
+  });
+
+  // GET /api/cms/posts — List all published independent blog posts
+  app.get("/posts", async (request: any) => {
+    const { category } = request.query as { category?: string };
+    try {
+      const conditions = [eq(posts.status, "published")];
+      if (category && category !== "all") {
+        conditions.push(eq(posts.category, category));
+      }
+      const rows = await db.select().from(posts)
+        .where(and(...conditions))
+        .orderBy(desc(posts.publishedAt));
+      return ok(rows);
+    } catch (err: any) {
+      request.log.error("DB failed to fetch posts:", err);
+      return { ok: false, error: { code: "DB_ERROR", message: err.message } };
+    }
+  });
+
+  // GET /api/cms/posts/:slug — Get a single blog post by slug
+  app.get("/posts/:slug", async (request: any) => {
+    const { slug } = request.params as { slug: string };
+    try {
+      const [post] = await db.select().from(posts)
+        .where(eq(posts.slug, slug))
+        .limit(1);
+      if (!post) {
+        return { ok: false, error: { code: "NOT_FOUND", message: "Article not found" } };
+      }
+      return ok(post);
+    } catch (err: any) {
+      request.log.error("DB failed to fetch post:", err);
+      return { ok: false, error: { code: "DB_ERROR", message: err.message } };
+    }
   });
 }

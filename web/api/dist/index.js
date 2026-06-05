@@ -3,6 +3,13 @@ import { AppError } from "./lib/errors.js";
 import { registerRoutes } from "./routes/index.js";
 import { registerAdminRoutes } from "./routes/admin/index.js";
 async function main() {
+    // Interest module env check
+    const REQUIRED_ENV = ["INTEREST_IP_SALT", "INTEREST_OWNER_EMAIL", "ADMIN_CRON_TOKEN"];
+    for (const k of REQUIRED_ENV) {
+        if (!process.env[k]) {
+            console.warn(`[interest] ${k} not set — interest module degraded`);
+        }
+    }
     const app = await buildApp();
     app.get("/health", async () => ({ ok: true }));
     // Register routes

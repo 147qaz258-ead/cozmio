@@ -1,4 +1,5 @@
 import { pgTable, uuid, text, timestamp, boolean, jsonb, pgEnum } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 // Enums
 export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
 export const tokenTypeEnum = pgEnum("token_type", ["otp", "magic_link", "session"]);
@@ -112,6 +113,20 @@ export const articles = pgTable("articles", {
     slug: text("slug").unique().notNull(),
     content: text("content").notNull(),
     videoUrl: text("video_url"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+export const posts = pgTable("posts", {
+    id: uuid("id").defaultRandom().primaryKey(),
+    slug: text("slug").unique().notNull(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    content: text("content").notNull(),
+    coverImage: text("cover_image"),
+    category: text("category").default("general").notNull(),
+    tags: jsonb("tags").default(sql `'[]'::jsonb`),
+    status: publishStatusEnum("status").default("draft").notNull(),
+    publishedAt: timestamp("published_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Plus, Book, FileText, ChevronRight, Clock } from "lucide-react";
+import { clsx } from "clsx";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001/api";
 
@@ -53,15 +54,31 @@ export default function CMSPage() {
 
   return (
     <div className="max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">内容管理</h1>
-          <p className="text-gray-500 mt-1 text-sm">管理期刊卷次与文章章节</p>
+          <p className="text-gray-500 mt-1 text-sm">发布和管理独立博客文章与精选期刊合订本</p>
         </div>
         <button className="flex items-center gap-2 px-4 py-2 bg-[#1a1612] text-white rounded-lg text-sm font-medium hover:opacity-90 transition">
           <Plus size={16} />
           新建期刊
         </button>
+      </div>
+
+      {/* CMS Navigation Tabs */}
+      <div className="flex border-b border-gray-200 mb-8 gap-6">
+        <Link
+          href="/admin/cms/posts"
+          className="pb-3 text-sm font-semibold transition-all relative text-gray-400 hover:text-gray-600"
+        >
+          独立博客文章
+        </Link>
+        <Link
+          href="/admin/cms"
+          className="pb-3 text-sm font-semibold transition-all relative text-gray-900 border-b-2 border-[#1a1612]"
+        >
+          期刊合订精选
+        </Link>
       </div>
 
       {loading ? (

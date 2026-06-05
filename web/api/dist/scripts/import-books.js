@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 import { db } from "../db/index.js";
 import { volumes, articles } from "../db/schema.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CONTENT_ROOT = path.resolve(__dirname, "../../../web/content/book");
+const CONTENT_ROOT = path.resolve(__dirname, "../../../content/book");
 async function importBooks() {
     console.log("Starting book import...");
     const volDirs = (await fs.readdir(CONTENT_ROOT)).filter(d => d.startsWith("vol"));

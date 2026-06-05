@@ -1,6 +1,6 @@
 import { eq, desc } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { volumes, articles } from "../../db/schema.js";
+import { volumes, articles, posts } from "../../db/schema.js";
 import { validateSession } from "../../services/session.js";
 import { ok, error } from "../../lib/response.js";
 export async function cmsRoutes(app) {
@@ -90,6 +90,64 @@ export async function cmsRoutes(app) {
         const [row] = await db.delete(articles).where(eq(articles.id, id)).returning();
         if (!row)
             return error("NOT_FOUND", "Article not found", 404);
+        return ok({ id: row.id });
+    });
+    // GET /api/admin/posts - List all posts
+    app.get("/posts", { preHandler: [adminMiddleware] }, async () => {
+        const rows = await db.select().from(posts).orderBy(desc(posts.createdAt));
+        return ok(rows);
+    });
+    // GET /api/admin/posts/:id - Get single post by id
+    app.get("/posts/:id", { preHandler: [adminMiddleware] }, async (request) => {
+        const { id } = request.params;
+        const [row] = await db.select().from(posts).where(eq(posts.id, id)).limit(1);
+        if (!row)
+            return error("NOT_FOUND", "Post not found", 404);
+        return ok(row);
+    });
+    // POST /api/admin/posts - Create post
+    app.post("/posts", { preHandler: [adminMiddleware] }, async (request) => {
+        const { slug, title, summary, content, coverImage, category, tags, status, publishedAt } = request.body;
+        if (!slug || !title || !content) {
+            return error("VALIDATION_ERROR", "Slug, title, and content are required", 400);
+        }
+        const [row] = await db.insert(posts).values({
+            slug,
+            title,
+            summary,
+            content,
+            coverImage,
+            category: category || "general",
+            tags: tags || [],
+            status: status || "draft",
+            publishedAt: status === "published" ? (publishedAt ? new Date(publishedAt) : new Date()) : null,
+        }).returning();
+        return ok(row);
+    });
+    // PATCH /api/admin/posts/:id - Update post
+    app.patch("/posts/:id", { preHandler: [adminMiddleware] }, async (request) => {
+        const { id } = request.params;
+        const updateData = request.body;
+        if (updateData.status === "published" && !updateData.publishedAt) {
+            updateData.publishedAt = new Date();
+        }
+        else if (updateData.status === "draft") {
+            updateData.publishedAt = null;
+        }
+        const [row] = await db.update(posts)
+            .set({ ...updateData, updatedAt: new Date() })
+            .where(eq(posts.id, id))
+            .returning();
+        if (!row)
+            return error("NOT_FOUND", "Post not found", 404);
+        return ok(row);
+    });
+    // DELETE /api/admin/posts/:id - Delete post
+    app.delete("/posts/:id", { preHandler: [adminMiddleware] }, async (request) => {
+        const { id } = request.params;
+        const [row] = await db.delete(posts).where(eq(posts.id, id)).returning();
+        if (!row)
+            return error("NOT_FOUND", "Post not found", 404);
         return ok({ id: row.id });
     });
 }

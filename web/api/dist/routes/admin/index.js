@@ -4,6 +4,7 @@ import { adminTasksRoutes } from "./tasks.js";
 import { adminUsersRoutes } from "./users.js";
 import { adminDownloadsRoutes } from "./downloads.js";
 import { cmsRoutes } from "./cms.js";
+import { adminInterestRoutes } from "./interest.js";
 export async function registerAdminRoutes(app) {
     app.register(adminAuthRoutes, { prefix: "/auth" });
     app.register(adminApplicationsRoutes);
@@ -11,5 +12,6 @@ export async function registerAdminRoutes(app) {
     app.register(adminUsersRoutes);
     app.register(adminDownloadsRoutes);
     app.register(cmsRoutes, { prefix: "/cms" });
+    app.register(adminInterestRoutes);
 }
 //# sourceMappingURL=index.js.map
