@@ -16,6 +16,22 @@ use std::sync::OnceLock;
 
 use super::budget::{estimate_tokens, MODEL_INPUT_HARD_REJECT_TOKENS};
 
+/// Response from a model call for Gold memory writing.
+///
+/// Separates content from thinking to prevent thinking tokens from
+/// being written directly into Gold memory chunks.
+#[derive(Debug, Clone)]
+pub struct GoldModelResponse {
+    /// The main content output (Markdown).
+    pub content: String,
+    /// The thinking/reasoning output (not for Gold).
+    pub thinking: String,
+    /// Prompt tokens used.
+    pub prompt_tokens: u64,
+    /// Completion tokens used.
+    pub completion_tokens: u64,
+}
+
 /// Digestion trigger reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DigestionTrigger {
@@ -46,8 +62,6 @@ fn digestion_lock() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// Source kinds to scan for compression, in priority order.
-const SOURCE_KINDS: &[&str] = &["world-current", "world-day", "world-session", "model-trace"];
 
 /// Run world compression for a curator trigger reason.
 ///
@@ -90,12 +104,12 @@ pub async fn run_world_compression_for_trigger(
     run_one_cycle(data_dir, trigger).await
 }
 
-/// Run one digestion cycle using bounded slice consumption.
+/// Run one digestion cycle using the time-segmented backlog.
 ///
-/// Instead of reading the full buffer, selects a bounded slice from
-/// the buffer cursor, calls the model on the slice, writes Gold chunk,
-/// updates branches, refreshes tree index and spine, then advances
-/// the cursor only after all writes succeed.
+/// Selects a bounded slice from the backlog, calls the model through
+/// the coordinator, handles thinking/content separation, writes Gold
+/// chunk, updates branches, refreshes tree index and spine, then
+/// advances the segment cursor only after all writes succeed.
 pub async fn run_one_cycle(
     data_dir: PathBuf,
     trigger: DigestionTrigger,
@@ -113,16 +127,33 @@ pub async fn run_one_cycle(
     let now = chrono::Utc::now();
     let date_str = now.format("%Y-%m-%d").to_string();
 
-    log::info!("[world_compression] cycle_start trigger={} run_id={}", trigger, run_id);
+    log::info!(
+        "[world_compression] cycle_start trigger={} run_id={}",
+        trigger,
+        run_id
+    );
 
     let paths = super::paths::MemoryRuntimePaths::from_data_dir(&data_dir);
+    log::info!("[world_compression] paths_created");
 
-    // 1. Scan Bronze sources for new packets (same as before)
+    // 1. Scan Bronze sources for new packets (run in blocking thread to avoid
+    // blocking the tokio runtime with synchronous file I/O)
     let cursor_path = data_dir.join("memory").join("packet_cursor.json");
     let cursor = super::packet::load_cursor(&cursor_path);
+    log::info!("[world_compression] cursor_loaded, starting bronze scan");
 
-    let (packets, new_cursor) = match super::packet::scan_bronze_sources(&data_dir, &cursor) {
-        Ok(result) => result,
+    let data_dir_clone = data_dir.clone();
+    let scan_result = tokio::task::spawn_blocking(move || {
+        super::packet::scan_bronze_sources(&data_dir_clone, &cursor)
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking failed: {e}"))?;
+
+    let (packets, new_cursor) = match scan_result {
+        Ok(result) => {
+            log::info!("[world_compression] bronze_scan_complete packets={}", result.0.len());
+            result
+        }
         Err(e) => {
             log::warn!("[world_compression] scan failed: {e}");
             return Ok(make_error_record(&run_id, &now, &trigger, &e));
@@ -133,110 +164,302 @@ pub async fn run_one_cycle(
         log::warn!("[world_compression] save cursor failed: {e}");
     }
 
+    log::info!(
+        "[world_compression] scan_complete packets={} cursor_updated",
+        packets.len()
+    );
+
     if !packets.is_empty() {
-        log::info!("[world_compression] packet_written count={}", packets.len());
+        log::info!(
+            "[world_compression] backlog_segment_written count={}",
+            packets.len()
+        );
     }
 
-    // 2. Write packets to archive and append to buffers
-    log::info!("[world_compression] writing {} packets to buffers", packets.len());
-    for packet in &packets {
-        let packet_date = packet.created_at[..10].to_string();
-        let packet_archive_dir = paths.packets_dir.join(&packet_date);
-        if let Err(e) = std::fs::create_dir_all(&packet_archive_dir) {
-            log::warn!("[world_compression] create packet dir failed: {e}");
-            continue;
-        }
-        let packet_file = packet_archive_dir.join(format!("{}.json", packet.packet_id));
-        if let Ok(json) = serde_json::to_string_pretty(packet) {
-            let _ = std::fs::write(&packet_file, &json);
-        }
+    // 2. Write packets to archive and append to backlog segments
+    // (run in blocking thread to avoid blocking tokio with file I/O)
+    log::info!("[world_compression] writing {} packets to backlog", packets.len());
+    let packet_backlog_dir = paths.packet_backlog_dir.clone();
+    let packets_dir = paths.packets_dir.clone();
+    let packets_clone = packets.clone();
+    let write_result = tokio::task::spawn_blocking(move || {
+        let mut new_segment_count = 0u32;
+        for packet in &packets_clone {
+            let packet_date = (&packet.created_at[..10]).to_string();
+            let packet_archive_dir = packets_dir.join(&packet_date);
+            if let Err(e) = std::fs::create_dir_all(&packet_archive_dir) {
+                log::warn!("[world_compression] create packet dir failed: {e}");
+                continue;
+            }
+            let packet_file = packet_archive_dir.join(format!("{}.json", packet.packet_id));
+            if let Ok(json) = serde_json::to_string_pretty(packet) {
+                let _ = std::fs::write(&packet_file, &json);
+            }
 
-        if let Err(e) = super::packet::append_to_buffer(&paths.packet_buffers_dir, packet) {
-            log::warn!("[world_compression] append buffer failed: {e}");
+            match super::packet::append_to_backlog_segment(&packet_backlog_dir, packet) {
+                Ok(result) => {
+                    if result.is_new_segment {
+                        new_segment_count += 1;
+                        let date = if packet.created_at.len() >= 10 {
+                            &packet.created_at[..10]
+                        } else {
+                            "unknown"
+                        };
+                        log::info!(
+                            "[world_compression] new_segment source={} date={} id={}",
+                            packet.source_kind,
+                            date,
+                            result.segment_id
+                        );
+                    }
+                }
+                Err(e) => {
+                    log::warn!("[world_compression] append backlog failed: {e}");
+                }
+            }
         }
-    }
+        new_segment_count
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking failed: {e}"))?;
 
-    // 3. Find a source kind with unread buffer content
-    log::info!("[world_compression] finding ready source kind");
-    let source_kind = match find_ready_source_kind(&paths) {
-        Some(kind) => kind,
-        None => {
-            log::info!("[world_compression] no buffers with unread content");
-            return Ok(make_skip_record(&trigger, "no_buffers_ready"));
-        }
-    };
+    log::info!(
+        "[world_compression] packet writing complete (new_segments={}), proceeding to slice selection",
+        write_result
+    );
 
-    // 4. Select bounded slice from the buffer
-    let slice = match super::compression_slice::select_next_slice(
-        &paths.packet_cursors_dir,
-        &source_kind,
+    // 3. Select bounded slice from the time-segmented backlog
+    let pending_count = super::packet::list_pending_backlog_segments(&paths.packet_backlog_dir)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    log::info!(
+        "[world_compression] selecting next backlog slice (pending_segments={})",
+        pending_count
+    );
+    let slice = match super::compression_slice::select_next_backlog_slice(
+        &paths,
         MODEL_INPUT_HARD_REJECT_TOKENS,
     ) {
         Ok(Some(s)) => s,
         Ok(None) => {
-            log::info!("[world_compression] buffer fully consumed: {}", source_kind);
-            return Ok(make_skip_record(&trigger, "buffer_fully_consumed"));
+            log::info!("[world_compression] no pending backlog segments");
+            return Ok(make_skip_record(&trigger, "no_pending_segments"));
         }
         Err(e) => {
-            log::warn!("[world_compression] select slice failed: {e}");
+            log::warn!("[world_compression] select backlog slice failed: {e}");
             return Ok(make_error_record(&run_id, &now, &trigger, &e));
         }
     };
 
+    let segment_id = slice.segment_id.clone().unwrap_or_default();
+    let segment_date = slice.date.clone().unwrap_or_else(|| date_str.clone());
+
     log::info!(
-        "[world_compression] slice_ready kind={} tokens={} bytes={}-{}",
+        "[world_compression] slice_ready kind={} segment={} tokens={} bytes={}-{}",
         slice.source_kind,
+        segment_id,
         slice.estimated_tokens,
         slice.start_byte_offset,
         slice.end_byte_offset
     );
 
-    // 5. Build Gold write input from the bounded slice (NOT the full buffer)
-    // Note: We bypass model_call_coordinator because we make a direct Ollama
-    // API call with retry logic. The coordinator would block during warmup.
+    // 4. Create durable job record
+    let segment_path_str = slice.buffer_path.to_string_lossy().to_string();
+    let job = super::job::create_job(
+        &paths.digestion_jobs_dir,
+        &slice.source_kind,
+        &segment_date,
+        &segment_id,
+        &segment_path_str,
+    )?;
+    log::info!("[world_compression] job_queued id={}", job.job_id);
+
+    // 5. Build Gold prompt from the bounded slice
     let input = super::digestion::build_chunk_input(
         &slice.body,
         &slice.source_kind,
         slice.source_refs.clone(),
     );
-
     let prompt = super::gold_writer::build_gold_prompt(&input);
 
-    // 7. Call the model
-    let model_output = match call_model_for_gold(&data_dir, &prompt).await {
-        Ok(output) => output,
+    // 6. Call the model through the coordinator
+    // Update job status to waiting_model_slot
+    super::job::update_job_status(
+        &paths.digestion_jobs_dir,
+        &segment_date,
+        &job.job_id,
+        super::job::CompressionJobStatus::WaitingModelSlot,
+        super::job::JobUpdates::default(),
+    )?;
+
+    let model_response = match call_model_for_gold(&data_dir, &prompt, "world_compression").await {
+        Ok(response) => {
+            // Update job with model metrics
+            super::job::update_job_status(
+                &paths.digestion_jobs_dir,
+                &segment_date,
+                &job.job_id,
+                super::job::CompressionJobStatus::RunningModel,
+                super::job::JobUpdates {
+                    prompt_tokens: Some(response.prompt_tokens),
+                    completion_tokens: Some(response.completion_tokens),
+                    content_chars: Some(response.content.len() as u64),
+                    thinking_chars: Some(response.thinking.len() as u64),
+                    ..Default::default()
+                },
+            )?;
+            response
+        }
         Err(e) => {
             log::warn!("[world_compression] model call failed: {e}");
+            super::job::update_job_status(
+                &paths.digestion_jobs_dir,
+                &segment_date,
+                &job.job_id,
+                super::job::CompressionJobStatus::FailedWaitingRetry,
+                super::job::JobUpdates {
+                    error_layer: Some("model_call".to_string()),
+                    error_message: Some(e.clone()),
+                    ..Default::default()
+                },
+            )?;
             return Ok(make_error_record(&run_id, &now, &trigger, &e));
         }
+    };
+
+    // 7. Handle thinking/content separation (RP-5)
+    let final_content = if model_response.content.trim().is_empty() {
+        if !model_response.thinking.trim().is_empty() {
+            // Content empty but thinking non-empty → needs_finalize
+            log::info!(
+                "[world_compression] thinking_only response, job needs_finalize thinking_chars={}",
+                model_response.thinking.len()
+            );
+            super::job::update_job_status(
+                &paths.digestion_jobs_dir,
+                &segment_date,
+                &job.job_id,
+                super::job::CompressionJobStatus::NeedsFinalize,
+                super::job::JobUpdates {
+                    thinking_chars: Some(model_response.thinking.len() as u64),
+                    ..Default::default()
+                },
+            )?;
+
+            // Attempt finalize: use thinking + source refs to generate final content
+            match finalize_from_thinking(
+                &data_dir,
+                &slice.body,
+                &slice.source_refs,
+                &model_response.thinking,
+            )
+            .await
+            {
+                Ok(finalized) => finalized,
+                Err(e) => {
+                    log::warn!("[world_compression] finalize failed: {e}");
+                    super::job::update_job_status(
+                        &paths.digestion_jobs_dir,
+                        &segment_date,
+                        &job.job_id,
+                        super::job::CompressionJobStatus::FailedWaitingRetry,
+                        super::job::JobUpdates {
+                            error_layer: Some("finalize".to_string()),
+                            error_message: Some(e),
+                            ..Default::default()
+                        },
+                    )?;
+                    return Ok(make_error_record(
+                        &run_id,
+                        &now,
+                        &trigger,
+                        "finalize_failed",
+                    ));
+                }
+            }
+        } else {
+            // Both empty — this shouldn't happen if call_model_for_gold returned Ok
+            log::warn!("[world_compression] model returned empty content and thinking");
+            super::job::update_job_status(
+                &paths.digestion_jobs_dir,
+                &segment_date,
+                &job.job_id,
+                super::job::CompressionJobStatus::FailedWaitingRetry,
+                super::job::JobUpdates {
+                    error_layer: Some("model_output".to_string()),
+                    error_message: Some("empty content and thinking".to_string()),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(make_error_record(&run_id, &now, &trigger, "empty_model_output"));
+        }
+    } else {
+        model_response.content
     };
 
     // 8. Validate model output
-    let validated = match super::digestion::validate_chunk_output(&model_output, &slice.source_refs) {
+    let validated = match super::digestion::validate_chunk_output(&final_content, &slice.source_refs)
+    {
         Ok(v) => v,
         Err(e) => {
             log::warn!("[world_compression] output_rejected: {e}");
+            super::job::update_job_status(
+                &paths.digestion_jobs_dir,
+                &segment_date,
+                &job.job_id,
+                super::job::CompressionJobStatus::FailedWaitingRetry,
+                super::job::JobUpdates {
+                    error_layer: Some("validation".to_string()),
+                    error_message: Some(e.clone()),
+                    ..Default::default()
+                },
+            )?;
             return Ok(make_error_record(&run_id, &now, &trigger, &e));
         }
     };
 
-    // 9. Write chunk
+    // 9. Write Gold chunk
+    super::job::update_job_status(
+        &paths.digestion_jobs_dir,
+        &segment_date,
+        &job.job_id,
+        super::job::CompressionJobStatus::WritingGold,
+        super::job::JobUpdates::default(),
+    )?;
+
     let chunk_id = format!("{}-{}", date_str, &run_id);
-    let source_paths = vec![format!("packets/buffers/{}.md", source_kind)];
-    let packet_ids: Vec<String> = packets.iter().map(|p| p.packet_id.clone()).collect();
+    let source_paths = vec![format!(
+        "packets/backlog/{}/{}/{}.md",
+        slice.source_kind, segment_date, segment_id
+    )];
 
     if let Err(e) = super::digestion::write_chunk_with_footer(
         &paths.chunks_dir,
         &chunk_id,
         &validated.markdown,
         &source_paths,
-        &packet_ids,
+        &[],
     ) {
         log::warn!("[world_compression] write chunk failed: {e}");
+        super::job::update_job_status(
+            &paths.digestion_jobs_dir,
+            &segment_date,
+            &job.job_id,
+            super::job::CompressionJobStatus::FailedWaitingRetry,
+            super::job::JobUpdates {
+                error_layer: Some("write_chunk".to_string()),
+                error_message: Some(e.clone()),
+                ..Default::default()
+            },
+        )?;
         return Ok(make_error_record(&run_id, &now, &trigger, &e));
     }
 
-    log::info!("[world_compression] chunk_written id={} tokens={}", chunk_id, validated.estimated_tokens);
+    log::info!(
+        "[world_compression] chunk_written id={} tokens={}",
+        chunk_id,
+        validated.estimated_tokens
+    );
 
     // 10. Embed chunk
     let mut vector_rows_added = 0;
@@ -263,9 +486,9 @@ pub async fn run_one_cycle(
         }
     }
 
-    // 11. Update source branch (rolling history)
+    // 11. Update source branch
     let (source_branch_rel, daily_branch_rel) =
-        super::branch_compactor::route_chunk_to_branches(&source_kind, &date_str);
+        super::branch_compactor::route_chunk_to_branches(&slice.source_kind, &date_str);
 
     let chunk_summary = format!(
         "Chunk {} ({} tokens): {}",
@@ -277,7 +500,6 @@ pub async fn run_one_cycle(
     let mut branch_updated: Option<String> = None;
     let mut branch_tokens: Option<u32> = None;
 
-    // Update source branch
     match update_branch(
         &data_dir,
         &paths,
@@ -286,7 +508,9 @@ pub async fn run_one_cycle(
         &validated.markdown,
         &run_id,
         &date_str,
-    ) {
+    )
+    .await
+    {
         Ok((path, tokens)) => {
             branch_updated = Some(path);
             branch_tokens = Some(tokens);
@@ -310,7 +534,9 @@ pub async fn run_one_cycle(
         &validated.markdown,
         &run_id,
         &date_str,
-    ) {
+    )
+    .await
+    {
         Ok((path, tokens)) => {
             log::info!(
                 "[world_compression] branch_rewritten path={} tokens={}",
@@ -341,66 +567,47 @@ pub async fn run_one_cycle(
         }
     }
 
-    // 13. Refresh spine when branch index changed
-    let mut spine_refreshed = false;
-    let mut spine_tokens_val: Option<u32> = None;
+    // 13. Spine refresh disabled.
+    //
+    // The default model-owned long-term file is `memory/user.md`.
+    // `spine.md` belongs to the old branch compression path and should not
+    // be refreshed until its file-level contract and write source are fixed.
+    let spine_refreshed = false;
+    let spine_tokens_val: Option<u32> = None;
 
-    if branch_updated.is_some() || super::spine::spine_needs_refresh(&data_dir) {
-        match refresh_spine(&data_dir, &paths).ok() {
-            Some((content, tokens)) => {
-                if let Err(e) = super::spine::write_spine_atomic(&data_dir, &content) {
-                    log::warn!("[world_compression] write spine failed: {e}");
-                } else {
-                    spine_refreshed = true;
-                    spine_tokens_val = Some(tokens);
-                    log::info!("[world_compression] spine_refreshed tokens={}", tokens);
-                }
-            }
-            None => {
-                log::warn!("[world_compression] spine refresh skipped");
-            }
-        }
-    }
-
-    // 14. Advance cursor and clear consumed buffer content
-    if let Err(e) = super::compression_slice::advance_cursor_after_success(
+    // 14. Advance segment cursor (only after ALL writes succeed)
+    if let Err(e) = super::compression_slice::advance_segment_cursor_after_success(
         &paths.packet_cursors_dir,
         &slice,
     ) {
-        log::warn!("[world_compression] advance cursor failed: {e}");
+        log::warn!("[world_compression] advance segment cursor failed: {e}");
     } else {
         log::info!(
-            "[world_compression] buffer_cursor_advanced kind={} to_byte={}",
+            "[world_compression] segment_cursor_advanced kind={} segment={} to_byte={}",
             slice.source_kind,
+            segment_id,
             slice.end_byte_offset
         );
-
-        // Clear the consumed portion of the buffer to prevent unbounded growth.
-        // The raw evidence is preserved in the archive and the Gold chunk is
-        // the durable memory. The buffer is a Silver queue, not permanent storage.
-        let buffer_path = paths.packet_buffers_dir.join(format!("{}.md", source_kind));
-        if buffer_path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&buffer_path) {
-                let remaining = &content[slice.end_byte_offset as usize..];
-                if let Err(e) = std::fs::write(&buffer_path, remaining) {
-                    log::warn!("[world_compression] trim buffer failed: {e}");
-                } else {
-                    log::info!(
-                        "[world_compression] buffer_trimmed kind={} removed_bytes={}",
-                        source_kind,
-                        slice.end_byte_offset
-                    );
-                }
-            }
-        }
     }
+
+    // Mark job as completed
+    super::job::update_job_status(
+        &paths.digestion_jobs_dir,
+        &segment_date,
+        &job.job_id,
+        super::job::CompressionJobStatus::Completed,
+        super::job::JobUpdates {
+            chunk_id: Some(chunk_id.clone()),
+            ..Default::default()
+        },
+    )?;
 
     // 15. Write run record
     let record = super::digestion::DigestionRunRecord {
         run_id: run_id.clone(),
         run_at: now.to_rfc3339(),
         trigger_reason: trigger.to_string(),
-        source_kind: source_kind.clone(),
+        source_kind: slice.source_kind.clone(),
         buffer_tokens_before: slice.estimated_tokens,
         chunk_id: Some(chunk_id),
         chunk_tokens: Some(validated.estimated_tokens),
@@ -420,52 +627,51 @@ pub async fn run_one_cycle(
     Ok(record)
 }
 
-/// Find a source kind that has unread buffer content.
+
+/// Finalize from thinking-only model response.
 ///
-/// Checks each source kind to see if the cursor is behind the buffer size.
-fn find_ready_source_kind(paths: &super::paths::MemoryRuntimePaths) -> Option<String> {
-    for kind in SOURCE_KINDS {
-        let buffer_path = paths.packet_buffers_dir.join(format!("{}.md", kind));
-        if !buffer_path.exists() {
-            log::debug!("[world_compression] buffer not found: {}", kind);
-            continue;
-        }
-        let buffer_size = match std::fs::metadata(&buffer_path) {
-            Ok(m) => m.len(),
-            Err(e) => {
-                log::debug!("[world_compression] metadata failed for {}: {}", kind, e);
-                continue;
-            }
-        };
-        if buffer_size == 0 {
-            log::debug!("[world_compression] buffer empty: {}", kind);
-            continue;
-        }
+/// When the model returns only thinking (no content), this function
+/// uses the thinking + source refs + bounded evidence to generate
+/// a final Gold-ready Markdown output through a second model call.
+async fn finalize_from_thinking(
+    data_dir: &Path,
+    evidence_slice: &str,
+    source_refs: &[String],
+    thinking: &str,
+) -> Result<String, String> {
+    let finalize_prompt = format!(
+        r#"You are a memory compression assistant. Based on the evidence below and your earlier reasoning, produce a concise Markdown summary suitable for long-term memory storage.
 
-        log::info!("[world_compression] checking kind={} buffer_size={}", kind, buffer_size);
+## Evidence
+{evidence}
 
-        let cursor = super::compression_slice::load_cursor(
-            &paths.packet_cursors_dir,
-            kind,
-            buffer_path,
-        );
+## Your Earlier Reasoning
+{thinking}
 
-        log::info!("[world_compression] cursor offset={} buffer_size={}", cursor.next_byte_offset, buffer_size);
+## Source References
+{refs}
 
-        if cursor.next_byte_offset < buffer_size {
-            log::info!("[world_compression] ready source: {}", kind);
-            return Some(kind.to_string());
-        }
-    }
-    log::info!("[world_compression] no ready source found");
-    None
+## Instructions
+- Write a clear, factual Markdown summary
+- Include all key facts, events, and decisions from the evidence
+- Preserve source references [frame_id:...] and [segment_id:...]
+- Do NOT include your reasoning process in the output
+- Keep the output under 2000 tokens"#,
+        evidence = evidence_slice,
+        thinking = &thinking[..thinking.len().min(2000)],
+        refs = source_refs.join(", ")
+    );
+
+    call_model_for_gold(data_dir, &finalize_prompt, "world_compression_finalize")
+        .await
+        .map(|r| r.content)
 }
 
 /// Update a branch with a new chunk.
 ///
 /// Reads existing branch content, calls model for rewrite, validates,
 /// archives old branch, writes new branch.
-fn update_branch(
+async fn update_branch(
     data_dir: &Path,
     paths: &super::paths::MemoryRuntimePaths,
     branch_rel: &str,
@@ -498,12 +704,19 @@ fn update_branch(
 
         let prompt = super::gold_writer::build_gold_prompt(&input);
 
-        // Call model for branch rewrite
-        let model_output = tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(async {
-                call_model_for_gold(data_dir, &prompt).await
-            })
-        })?;
+        // Call model for branch rewrite through coordinator
+        let model_response = call_model_for_gold(data_dir, &prompt, "world_compression").await?;
+
+        // Use content for branch rewrite (not thinking)
+        let model_output = if !model_response.content.trim().is_empty() {
+            model_response.content
+        } else if !model_response.thinking.trim().is_empty() {
+            // Fall back to thinking for branch rewrites (acceptable for branches)
+            log::warn!("[world_compression] branch rewrite using thinking fallback");
+            model_response.thinking
+        } else {
+            return Err("model returned empty content and thinking for branch".to_string());
+        };
 
         // Validate branch output
         let source_refs = super::compression_slice::extract_source_refs_from_text(&model_output);
@@ -547,7 +760,8 @@ fn update_branch(
 }
 
 /// Refresh the spine from current branch summaries.
-fn refresh_spine(
+#[allow(dead_code)]
+async fn refresh_spine(
     data_dir: &Path,
     paths: &super::paths::MemoryRuntimePaths,
 ) -> Result<(String, u32), String> {
@@ -582,11 +796,18 @@ fn refresh_spine(
 
     let prompt = super::gold_writer::build_gold_prompt(&input);
 
-    let model_output = tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async {
-            call_model_for_gold(data_dir, &prompt).await
-        })
-    })?;
+    // Call model through coordinator
+    let model_response = call_model_for_gold(data_dir, &prompt, "world_compression").await?;
+
+    // Use content for spine (not thinking)
+    let model_output = if !model_response.content.trim().is_empty() {
+        model_response.content
+    } else if !model_response.thinking.trim().is_empty() {
+        log::warn!("[world_compression] spine refresh using thinking fallback");
+        model_response.thinking
+    } else {
+        return Err("model returned empty for spine refresh".to_string());
+    };
 
     // Validate spine
     super::spine::validate_spine(&model_output)
@@ -640,13 +861,30 @@ pub fn start_world_digestion_runtime(_app_handle: tauri::AppHandle, data_dir: Pa
     });
 }
 
-/// Call the model for Gold memory writing.
+/// Call the model for Gold memory writing through the coordinator.
 ///
-/// Makes a direct Ollama API call with thinking disabled to prevent
-/// thinking tokens from consuming the context window. Uses the same
-/// model and endpoint as the memory_curator route but with a smaller
-/// token budget and no thinking.
-async fn call_model_for_gold(_data_dir: &Path, prompt: &str) -> Result<String, String> {
+/// Returns a `GoldModelResponse` with separate content and thinking
+/// fields. Thinking is NOT written directly into Gold memory — it
+/// must go through a finalize step.
+///
+/// Uses the model_call_coordinator to serialize access to the single-GPU
+/// Ollama instance. world_compression source has `allow_wait=true`, so
+/// it will wait for the model slot rather than skipping.
+///
+/// **RP-5**: The model slot permit is acquired *per attempt* and released
+/// immediately after the HTTP response (or error). On 502/busy the permit
+/// is dropped *before* backoff sleep so Critical recall_agent can acquire
+/// the slot during the wait. Previously the permit was held across the
+/// entire retry loop, blocking user-facing Recall for up to 180s.
+async fn call_model_for_gold(
+    _data_dir: &Path,
+    prompt: &str,
+    source: &str,
+) -> Result<GoldModelResponse, String> {
+    let coordinator = crate::model_call_coordinator::model_call_coordinator();
+    let class = crate::model_call_coordinator::classify_request_source(source, false);
+
+    // Resolve model route once (does not require the permit).
     let cfg = crate::config::Config::load().unwrap_or_default();
     let router = crate::agent_model_router::AgentModelRouter::new(&cfg)
         .map_err(|e| format!("model router failed: {e}"))?;
@@ -677,20 +915,48 @@ async fn call_model_for_gold(_data_dir: &Path, prompt: &str) -> Result<String, S
         .build()
         .map_err(|e| format!("build http client failed: {e}"))?;
 
-    // Retry with backoff — Ollama returns 502 when the model is busy
-    // (e.g. during recall_agent warmup which can take 10+ minutes on qwen3-vl:4b).
+    // Retry with backoff — Ollama returns 502 when the model is busy.
+    // RP-5: acquire permit per attempt, release before backoff sleep.
     let mut last_err = String::new();
     for attempt in 0..8 {
         if attempt > 0 {
             let delay = std::time::Duration::from_secs(60 * attempt as u64);
-            log::info!("[world_compression] retrying model call in {}s (attempt {})", delay.as_secs(), attempt + 1);
+            log::info!(
+                "[world_compression] released model slot before backoff; \
+                 retrying in {}s (attempt {})",
+                delay.as_secs(),
+                attempt + 1
+            );
+            // Permit was already dropped at end of previous iteration.
+            // Sleep without holding the model slot so Critical recall_agent
+            // can acquire it during this window.
             tokio::time::sleep(delay).await;
         }
+
+        // Acquire the model slot for this attempt only.
+        log::info!("[world_compression] acquiring model slot source={}", source);
+        let wait_start = std::time::Instant::now();
+        let _permit = match coordinator.acquire(class) {
+            Ok(p) => p,
+            Err(e) => {
+                last_err = format!("model slot acquire failed: {e}");
+                log::warn!("[world_compression] {}", last_err);
+                continue;
+            }
+        };
+        let wait_ms = wait_start.elapsed().as_millis() as u64;
+        log::info!(
+            "[world_compression] model_slot_acquired source={} wait_ms={} attempt={}",
+            source,
+            wait_ms,
+            attempt + 1
+        );
 
         let resp = match client.post(&url).json(&body).send().await {
             Ok(r) => r,
             Err(e) => {
                 last_err = format!("model request failed: {e}");
+                // _permit drops here → slot released before next attempt.
                 continue;
             }
         };
@@ -698,19 +964,32 @@ async fn call_model_for_gold(_data_dir: &Path, prompt: &str) -> Result<String, S
         if !resp.status().is_success() {
             let status = resp.status();
             let txt = resp.text().await.unwrap_or_default();
-            last_err = format!("model returned {}: {}", status, &txt[..txt.len().min(200)]);
+            last_err = format!(
+                "model returned {}: {}",
+                status,
+                &txt[..txt.len().min(200)]
+            );
             log::warn!("[world_compression] {}", last_err);
+            // _permit drops here → slot released before backoff sleep.
             continue;
         }
 
-        // Streaming response — accumulate content from NDJSON lines
+        // Streaming response — accumulate content and thinking separately
         let mut content_buf = String::new();
         let mut thinking_buf = String::new();
-        let bytes = resp.bytes().await.map_err(|e| format!("stream read failed: {e}"))?;
+        let mut prompt_tokens = 0u64;
+        let mut completion_tokens = 0u64;
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("stream read failed: {e}"))?;
         let text = String::from_utf8_lossy(&bytes);
         for line in text.lines() {
             let line = line.trim();
-            if line.is_empty() { continue; }
+            if line.is_empty() {
+                continue;
+            }
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(line) {
                 if let Some(content) = json["message"]["content"].as_str() {
                     content_buf.push_str(content);
@@ -718,18 +997,30 @@ async fn call_model_for_gold(_data_dir: &Path, prompt: &str) -> Result<String, S
                 if let Some(thinking) = json["message"]["thinking"].as_str() {
                     thinking_buf.push_str(thinking);
                 }
+                // Extract token counts if available
+                if let Some(pt) = json["prompt_eval_count"].as_u64() {
+                    prompt_tokens = pt;
+                }
+                if let Some(ct) = json["eval_count"].as_u64() {
+                    completion_tokens = ct;
+                }
             }
         }
 
-        if !content_buf.trim().is_empty() {
-            return Ok(content_buf);
+        // Return structured response — content and thinking are separate.
+        // _permit drops here → slot released.
+        if !content_buf.trim().is_empty() || !thinking_buf.trim().is_empty() {
+            return Ok(GoldModelResponse {
+                content: content_buf,
+                thinking: thinking_buf,
+                prompt_tokens,
+                completion_tokens,
+            });
         }
-        if !thinking_buf.trim().is_empty() {
-            log::warn!("[world_compression] model returned empty content, using thinking output");
-            return Ok(thinking_buf);
-        }
-        last_err = "model returned empty content".to_string();
+
+        last_err = "model returned empty content and thinking".to_string();
         log::warn!("[world_compression] {}", last_err);
+        // _permit drops here → slot released before next attempt.
     }
 
     Err(last_err)

@@ -250,6 +250,250 @@ fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     dot / (mag_a * mag_b)
 }
 
+// ──────────────────────────────────────────────────────────────
+// RP-6: Raw World Vector Index (before Gold chunks exist)
+// ──────────────────────────────────────────────────────────────
+
+/// A neighbor result from raw world vector search.
+#[derive(Debug, Clone)]
+pub struct RawWorldNeighbor {
+    pub source_ref: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub content_hash: String,
+    pub similarity: f32,
+}
+
+/// Initialize the raw_world_vectors table in the vector index database.
+pub fn init_raw_world_vectors(index_path: &Path) -> Result<(), String> {
+    let conn = rusqlite::Connection::open(index_path)
+        .map_err(|e| format!("open vector index failed: {e}"))?;
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS raw_world_vectors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_ref TEXT NOT NULL,
+            db_path TEXT NOT NULL,
+            start_ms INTEGER NOT NULL,
+            end_ms INTEGER NOT NULL,
+            content_hash TEXT NOT NULL,
+            embedding_provider TEXT NOT NULL,
+            embedding_model TEXT NOT NULL,
+            embedding_dim INTEGER NOT NULL,
+            vector_blob BLOB NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_raw_world_vectors_ref
+            ON raw_world_vectors(source_ref);
+        CREATE INDEX IF NOT EXISTS idx_raw_world_vectors_hash
+            ON raw_world_vectors(content_hash);
+        CREATE INDEX IF NOT EXISTS idx_raw_world_vectors_time
+            ON raw_world_vectors(start_ms, end_ms);",
+    )
+    .map_err(|e| format!("create raw_world_vectors table failed: {e}"))?;
+
+    Ok(())
+}
+
+/// Embed a screen-memory range and store in raw_world_vectors.
+///
+/// Returns Ok(true) if embedded and stored, Ok(false) if embedding
+/// failed (non-fatal), Err on storage failure.
+pub fn embed_raw_world_range(
+    index_path: &Path,
+    source_ref: &str,
+    db_path: &str,
+    start_ms: i64,
+    end_ms: i64,
+    content_hash: &str,
+    text: &str,
+    provider: &dyn cozmio_memory::embed_provider::EmbeddingProvider,
+) -> Result<bool, String> {
+    if !provider.is_available() {
+        return Ok(false);
+    }
+
+    let embedding = match provider.embed(text) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("[raw_world_vector] embed failed for {source_ref}: {e}");
+            return Ok(false);
+        }
+    };
+
+    let blob = embedding_to_blob(&embedding);
+    let now = chrono::Utc::now().to_rfc3339();
+
+    let conn = rusqlite::Connection::open(index_path)
+        .map_err(|e| format!("open vector index failed: {e}"))?;
+
+    conn.execute(
+        "INSERT INTO raw_world_vectors (source_ref, db_path, start_ms, end_ms, content_hash, embedding_provider, embedding_model, embedding_dim, vector_blob, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![
+            source_ref,
+            db_path,
+            start_ms,
+            end_ms,
+            content_hash,
+            provider.model_name(),
+            provider.dimension() as i64,
+            blob,
+            now,
+        ],
+    )
+    .map_err(|e| format!("insert raw_world_vector failed: {e}"))?;
+
+    Ok(true)
+}
+
+/// Find nearest neighbors in raw_world_vectors.
+pub fn raw_world_nearest_neighbors(
+    index_path: &Path,
+    vector: &[f32],
+    limit: usize,
+) -> Result<Vec<RawWorldNeighbor>, String> {
+    let conn = rusqlite::Connection::open(index_path)
+        .map_err(|e| format!("open vector index failed: {e}"))?;
+
+    let mut stmt = conn
+        .prepare("SELECT source_ref, start_ms, end_ms, content_hash, vector_blob FROM raw_world_vectors")
+        .map_err(|e| format!("prepare query failed: {e}"))?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Vec<u8>>(4)?,
+            ))
+        })
+        .map_err(|e| format!("query raw_world_vectors failed: {e}"))?;
+
+    let mut scored: Vec<RawWorldNeighbor> = Vec::new();
+    for row in rows {
+        let (source_ref, start_ms, end_ms, content_hash, blob) =
+            row.map_err(|e| format!("read row failed: {e}"))?;
+        let other = blob_to_embedding(&blob);
+        let sim = cosine_similarity(vector, &other);
+        scored.push(RawWorldNeighbor {
+            source_ref,
+            start_ms,
+            end_ms,
+            content_hash,
+            similarity: sim,
+        });
+    }
+
+    scored.sort_by(|a, b| {
+        b.similarity
+            .partial_cmp(&a.similarity)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    scored.truncate(limit);
+    Ok(scored)
+}
+
+/// Check if a raw_world_vector already exists for a given source_ref + content_hash.
+pub fn raw_world_vector_exists(
+    index_path: &Path,
+    source_ref: &str,
+    content_hash: &str,
+) -> Result<bool, String> {
+    let conn = rusqlite::Connection::open(index_path)
+        .map_err(|e| format!("open vector index failed: {e}"))?;
+
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM raw_world_vectors WHERE source_ref = ?1 AND content_hash = ?2",
+            rusqlite::params![source_ref, content_hash],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("query raw_world_vectors failed: {e}"))?;
+
+    Ok(count > 0)
+}
+
+/// Embed recent screen-memory ranges into raw_world_vectors.
+///
+/// Called from bootstrap to ensure raw world vectors exist before Gold chunks.
+/// Reads the last `lookback_hours` of screen memory and embeds hourly ranges
+/// that don't already have vectors.
+pub fn embed_recent_screen_memory_ranges(
+    index_path: &Path,
+    db_path: &Path,
+    lookback_hours: i64,
+    provider: &dyn cozmio_memory::embed_provider::EmbeddingProvider,
+) -> Result<usize, String> {
+    use crate::screen_memory::storage::reader::ScreenMemoryReader;
+
+    if !provider.is_available() {
+        log::info!("[raw_world_vector] provider not available, skipping embed");
+        return Ok(0);
+    }
+
+    let reader = ScreenMemoryReader::new(db_path);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let from_ms = now_ms - lookback_hours * 3_600_000;
+
+    let buckets = reader
+        .hourly_frame_summary(from_ms, now_ms)
+        .map_err(|e| format!("hourly_frame_summary failed: {e}"))?;
+
+    let mut embedded = 0;
+    for bucket in &buckets {
+        let source_ref = format!(
+            "screen_memory:range:{}:{}",
+            bucket.start_ms, bucket.end_ms
+        );
+
+        // Build embedding text from bucket metadata + OCR char count.
+        let text = format!(
+            "range={:02}:00-{:02}:59 frames={} segments={} ocr_chars={} first={} last={}",
+            bucket.hour,
+            bucket.hour,
+            bucket.frame_count,
+            bucket.segment_count,
+            bucket.ocr_char_count,
+            bucket.first_frame_id,
+            bucket.last_frame_id,
+        );
+
+        let hash = super::packet::content_hash(&text);
+
+        // Skip if already embedded.
+        if raw_world_vector_exists(index_path, &source_ref, &hash).unwrap_or(false) {
+            continue;
+        }
+
+        match embed_raw_world_range(
+            index_path,
+            &source_ref,
+            &db_path.to_string_lossy(),
+            bucket.start_ms,
+            bucket.end_ms,
+            &hash,
+            &text,
+            provider,
+        ) {
+            Ok(true) => {
+                embedded += 1;
+                log::debug!("[raw_world_vector] embedded {}", source_ref);
+            }
+            Ok(false) => {
+                log::debug!("[raw_world_vector] embed skipped for {}", source_ref);
+            }
+            Err(e) => {
+                log::warn!("[raw_world_vector] embed failed for {}: {}", source_ref, e);
+            }
+        }
+    }
+
+    Ok(embedded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

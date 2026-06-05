@@ -17,6 +17,71 @@ use super::budget::{
     PACKET_TRIGGER_TOKENS,
 };
 
+/// Status of a backlog segment in the compression queue.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BacklogSegmentStatus {
+    /// Waiting to be processed.
+    Pending,
+    /// Currently being processed by a compression job.
+    Running,
+    /// Successfully consumed — Gold chunk written.
+    Consumed,
+    /// Model call failed, waiting for retry.
+    FailedWaitingRetry,
+    /// Content ready but needs finalize (thinking-only response).
+    NeedsFinalize,
+    /// Archived after successful consumption.
+    Archived,
+}
+
+impl std::fmt::Display for BacklogSegmentStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BacklogSegmentStatus::Pending => write!(f, "pending"),
+            BacklogSegmentStatus::Running => write!(f, "running"),
+            BacklogSegmentStatus::Consumed => write!(f, "consumed"),
+            BacklogSegmentStatus::FailedWaitingRetry => write!(f, "failed_waiting_retry"),
+            BacklogSegmentStatus::NeedsFinalize => write!(f, "needs_finalize"),
+            BacklogSegmentStatus::Archived => write!(f, "archived"),
+        }
+    }
+}
+
+/// Mechanical metadata for a backlog segment.
+///
+/// A segment is a bounded unit in the time-segmented compression queue.
+/// All fields are mechanical facts — no semantic labels.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PacketBacklogSegmentMeta {
+    pub segment_id: String,
+    pub source_kind: String,
+    pub date: String,
+    pub created_at: String,
+    pub time_start: Option<String>,
+    pub time_end: Option<String>,
+    pub source_paths: Vec<String>,
+    pub packet_ids: Vec<String>,
+    pub content_hashes: Vec<String>,
+    pub source_refs: Vec<String>,
+    pub byte_count: u64,
+    pub estimated_tokens: u32,
+    pub status: BacklogSegmentStatus,
+}
+
+/// Result of appending a packet to the backlog.
+#[derive(Debug, Clone)]
+pub struct BacklogAppendResult {
+    /// Path to the segment .md file.
+    pub segment_md_path: std::path::PathBuf,
+    /// Path to the segment .json metadata file.
+    pub segment_json_path: std::path::PathBuf,
+    /// The segment ID.
+    pub segment_id: String,
+    /// Whether this segment is new (just created) or existing (appended to).
+    pub is_new_segment: bool,
+}
+
 /// A canonical packet extracted from a Bronze source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalPacket {
@@ -42,6 +107,14 @@ pub struct PacketCursor {
     pub latest_session_byte_offset: u64,
     pub latest_model_trace_path: Option<String>,
     pub latest_model_trace_line: usize,
+    /// RP-5: Latest screen_memory segment_id processed.
+    pub latest_screen_memory_segment_id: Option<String>,
+    /// RP-5: Latest screen_memory frame_id processed.
+    pub latest_screen_memory_frame_id: Option<String>,
+    /// RP-5: Latest screen_memory time_end_ms processed.
+    pub latest_screen_memory_time_end_ms: Option<i64>,
+    /// RP-5: Content hash of last screen_memory packet (dedup).
+    pub latest_screen_memory_hash: Option<String>,
 }
 
 /// Load the packet cursor from disk.
@@ -102,6 +175,14 @@ pub fn scan_bronze_sources(
     let current_path = data_dir.join("world").join("current.md");
     if current_path.exists() {
         scan_current_file(&current_path, &mut packets, &mut new_cursor)?;
+    }
+
+    // 5. RP-5: Scan screen_memory.db for recent frames (bounded ranges).
+    let sm_db_path = data_dir
+        .join("screen_memory")
+        .join("screen_memory.db");
+    if sm_db_path.exists() {
+        scan_screen_memory_refs(&sm_db_path, &mut packets, &mut new_cursor)?;
     }
 
     Ok((packets, new_cursor))
@@ -179,6 +260,318 @@ pub fn clear_buffer(buffers_dir: &Path, source_kind: &str) -> Result<(), String>
             .map_err(|e| format!("clear buffer failed: {e}"))?;
     }
     Ok(())
+}
+
+/// Append a packet to the time-segmented backlog queue.
+///
+/// Creates a new segment or appends to the current pending segment.
+/// Segments are organized as:
+///   `<backlog_dir>/<source_kind>/<YYYY-MM-DD>/<segment_id>.md`
+///   `<backlog_dir>/<source_kind>/<YYYY-MM-DD>/<segment_id>.json`
+///
+/// Dedup by content_hash within the same source_kind + date (pending/running segments).
+/// Segment rolls over when it would exceed MODEL_INPUT_HARD_REJECT_TOKENS.
+pub fn append_to_backlog_segment(
+    backlog_dir: &Path,
+    packet: &CanonicalPacket,
+) -> Result<BacklogAppendResult, String> {
+    let date = if packet.created_at.len() >= 10 {
+        &packet.created_at[..10]
+    } else {
+        "unknown"
+    };
+
+    let segment_dir = backlog_dir.join(&packet.source_kind).join(date);
+    std::fs::create_dir_all(&segment_dir)
+        .map_err(|e| format!("create backlog segment dir failed: {e}"))?;
+
+    // Find current pending segment for this source_kind + date
+    let (segment_id, segment_md_path, segment_json_path, is_new) =
+        find_or_create_pending_segment(&segment_dir, &packet.source_kind, date, packet)?;
+
+    // Check for duplicate content hash in the segment
+    if segment_md_path.exists() {
+        if let Ok(existing) = std::fs::read_to_string(&segment_md_path) {
+            if existing.contains(&packet.content_hash) {
+                return Ok(BacklogAppendResult {
+                    segment_md_path,
+                    segment_json_path,
+                    segment_id,
+                    is_new_segment: false,
+                });
+            }
+        }
+    }
+
+    // Build the packet header with mechanical metadata
+    let header = format!(
+        "<!-- packet_id:{} source_paths:{} content_hash:{} estimated_tokens:{} -->\n",
+        packet.packet_id,
+        packet.source_paths.join(","),
+        packet.content_hash,
+        packet.estimated_tokens,
+    );
+
+    let entry = format!("{}\n{}\n\n", header, packet.body);
+
+    // Append to segment md file
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&segment_md_path)
+        .map_err(|e| format!("open backlog segment failed: {e}"))?;
+    file.write_all(entry.as_bytes())
+        .map_err(|e| format!("write backlog segment failed: {e}"))?;
+
+    // Update segment metadata
+    update_segment_meta(
+        &segment_json_path,
+        &segment_id,
+        &packet.source_kind,
+        date,
+        packet,
+    )?;
+
+    Ok(BacklogAppendResult {
+        segment_md_path,
+        segment_json_path,
+        segment_id,
+        is_new_segment: is_new,
+    })
+}
+
+/// Find an existing pending segment or create a new one.
+///
+/// Returns (segment_id, md_path, json_path, is_new).
+fn find_or_create_pending_segment(
+    segment_dir: &Path,
+    source_kind: &str,
+    date: &str,
+    packet: &CanonicalPacket,
+) -> Result<(String, std::path::PathBuf, std::path::PathBuf, bool), String> {
+    use super::budget::MODEL_INPUT_HARD_REJECT_TOKENS;
+
+    // List existing segments in date directory
+    let mut segments: Vec<(String, std::path::PathBuf)> = Vec::new();
+    if segment_dir.exists() {
+        for entry in std::fs::read_dir(segment_dir)
+            .map_err(|e| format!("read segment dir failed: {e}"))?
+        {
+            let entry = entry.map_err(|e| format!("read segment entry failed: {e}"))?;
+            let path = entry.path();
+            if path.extension().map(|e| e == "json").unwrap_or(false) {
+                if let Ok(meta) = load_segment_meta(&path) {
+                    if meta.status == BacklogSegmentStatus::Pending
+                        || meta.status == BacklogSegmentStatus::Running
+                    {
+                        segments.push((meta.segment_id, path));
+                    }
+                }
+            }
+        }
+    }
+
+    segments.sort_by(|a, b| a.0.cmp(&b.0));
+
+    // Only check the last N segments to avoid O(n²) performance
+    let check_limit = 10;
+    let start_idx = segments.len().saturating_sub(check_limit);
+    let segments_to_check = &segments[start_idx..];
+
+    // Try to find a segment that can accept this packet
+    for (seg_id, json_path) in segments_to_check {
+        if let Ok(meta) = load_segment_meta(json_path) {
+            // Check if adding this packet would exceed the limit
+            let new_tokens = meta.estimated_tokens + packet.estimated_tokens;
+            if new_tokens <= MODEL_INPUT_HARD_REJECT_TOKENS {
+                // Check for duplicate hash
+                let md_path = segment_dir.join(format!("{}.md", seg_id));
+                if md_path.exists() {
+                    if let Ok(existing) = std::fs::read_to_string(&md_path) {
+                        if existing.contains(&packet.content_hash) {
+                            // Already in this segment
+                            return Ok((seg_id.clone(), md_path, json_path.clone(), false));
+                        }
+                    }
+                }
+                // Can append to this segment
+                return Ok((seg_id.clone(), md_path, json_path.clone(), false));
+            }
+        }
+    }
+
+    // Create new segment
+    let next_id = next_segment_id(segment_dir)?;
+    let md_path = segment_dir.join(format!("{}.md", next_id));
+    let json_path = segment_dir.join(format!("{}.json", next_id));
+
+    Ok((next_id, md_path, json_path, true))
+}
+
+/// Generate the next segment ID (zero-padded 6 digits).
+fn next_segment_id(segment_dir: &Path) -> Result<String, String> {
+    let mut max_id = 0u64;
+    if segment_dir.exists() {
+        for entry in
+            std::fs::read_dir(segment_dir).map_err(|e| format!("read segment dir: {e}"))?
+        {
+            let entry = entry.map_err(|e| format!("read entry: {e}"))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            // Strip extension and parse as number
+            if let Some(stem) = name.split('.').next() {
+                if let Ok(n) = stem.parse::<u64>() {
+                    max_id = max_id.max(n);
+                }
+            }
+        }
+    }
+    Ok(format!("{:06}", max_id + 1))
+}
+
+/// Load segment metadata from a JSON file.
+pub fn load_segment_meta(json_path: &Path) -> Result<PacketBacklogSegmentMeta, String> {
+    let content = std::fs::read_to_string(json_path)
+        .map_err(|e| format!("read segment meta failed: {e}"))?;
+    serde_json::from_str(&content)
+        .map_err(|e| format!("parse segment meta failed: {e}"))
+}
+
+/// Save segment metadata to a JSON file. Atomic write via tmp+rename.
+pub fn save_segment_meta(
+    json_path: &Path,
+    meta: &PacketBacklogSegmentMeta,
+) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(meta)
+        .map_err(|e| format!("serialize segment meta failed: {e}"))?;
+    let tmp_path = json_path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, &json)
+        .map_err(|e| format!("write segment meta tmp failed: {e}"))?;
+    std::fs::rename(&tmp_path, json_path)
+        .map_err(|e| format!("rename segment meta failed: {e}"))?;
+    Ok(())
+}
+
+/// Update segment metadata with a new packet's data.
+fn update_segment_meta(
+    json_path: &Path,
+    segment_id: &str,
+    source_kind: &str,
+    date: &str,
+    packet: &CanonicalPacket,
+) -> Result<(), String> {
+    let mut meta = if json_path.exists() {
+        load_segment_meta(json_path)?
+    } else {
+        PacketBacklogSegmentMeta {
+            segment_id: segment_id.to_string(),
+            source_kind: source_kind.to_string(),
+            date: date.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            time_start: packet.time_start.clone(),
+            time_end: packet.time_end.clone(),
+            source_paths: Vec::new(),
+            packet_ids: Vec::new(),
+            content_hashes: Vec::new(),
+            source_refs: Vec::new(),
+            byte_count: 0,
+            estimated_tokens: 0,
+            status: BacklogSegmentStatus::Pending,
+        }
+    };
+
+    // Append packet data (avoid duplicates)
+    if !meta.packet_ids.contains(&packet.packet_id) {
+        meta.packet_ids.push(packet.packet_id.clone());
+    }
+    if !meta.content_hashes.contains(&packet.content_hash) {
+        meta.content_hashes.push(packet.content_hash.clone());
+    }
+    for sp in &packet.source_paths {
+        if !meta.source_paths.contains(sp) {
+            meta.source_paths.push(sp.clone());
+        }
+    }
+    for sr in &packet.source_refs {
+        if !meta.source_refs.contains(sr) {
+            meta.source_refs.push(sr.clone());
+        }
+    }
+    meta.byte_count += packet.body.len() as u64;
+    meta.estimated_tokens += packet.estimated_tokens;
+
+    // Update time range
+    if let Some(ref start) = packet.time_start {
+        match &meta.time_start {
+            None => meta.time_start = Some(start.clone()),
+            Some(existing) if start < existing => meta.time_start = Some(start.clone()),
+            _ => {}
+        }
+    }
+    if let Some(ref end) = packet.time_end {
+        match &meta.time_end {
+            None => meta.time_end = Some(end.clone()),
+            Some(existing) if end > existing => meta.time_end = Some(end.clone()),
+            _ => {}
+        }
+    }
+
+    save_segment_meta(json_path, &meta)
+}
+
+/// List all pending backlog segments across all source kinds and dates.
+///
+/// Returns segments sorted by date (oldest first) then segment_id (lowest first).
+pub fn list_pending_backlog_segments(
+    backlog_dir: &Path,
+) -> Result<Vec<(std::path::PathBuf, PacketBacklogSegmentMeta)>, String> {
+    let mut result = Vec::new();
+    if !backlog_dir.exists() {
+        return Ok(result);
+    }
+
+    for source_entry in
+        std::fs::read_dir(backlog_dir).map_err(|e| format!("read backlog dir: {e}"))?
+    {
+        let source_entry = source_entry.map_err(|e| format!("read source entry: {e}"))?;
+        if !source_entry.path().is_dir() {
+            continue;
+        }
+        for date_entry in std::fs::read_dir(source_entry.path())
+            .map_err(|e| format!("read date dir: {e}"))?
+        {
+            let date_entry = date_entry.map_err(|e| format!("read date entry: {e}"))?;
+            if !date_entry.path().is_dir() {
+                continue;
+            }
+            for seg_entry in std::fs::read_dir(date_entry.path())
+                .map_err(|e| format!("read segment dir: {e}"))?
+            {
+                let seg_entry = seg_entry.map_err(|e| format!("read segment entry: {e}"))?;
+                let path = seg_entry.path();
+                if path.extension().map(|e| e == "json").unwrap_or(false) {
+                    if let Ok(meta) = load_segment_meta(&path) {
+                        if meta.status == BacklogSegmentStatus::Pending
+                            || meta.status == BacklogSegmentStatus::Running
+                            || meta.status == BacklogSegmentStatus::FailedWaitingRetry
+                            || meta.status == BacklogSegmentStatus::NeedsFinalize
+                        {
+                            result.push((path, meta));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sort by date (oldest first), then segment_id (lowest first)
+    result.sort_by(|a, b| {
+        a.1.date
+            .cmp(&b.1.date)
+            .then(a.1.segment_id.cmp(&b.1.segment_id))
+    });
+
+    Ok(result)
 }
 
 /// Split a large packet body by paragraphs to stay under the model input limit.
@@ -298,6 +691,7 @@ fn scan_session_files(
             let refs = extract_source_refs(new_content);
             let chunks = split_large_packet(new_content, &refs)?;
             for (i, (body, src_refs)) in chunks.into_iter().enumerate() {
+                let body_tokens = estimate_tokens(&body);
                 packets.push(CanonicalPacket {
                     packet_id: format!("{packet_id}-part{i}"),
                     created_at: chrono::Utc::now().to_rfc3339(),
@@ -308,7 +702,7 @@ fn scan_session_files(
                     time_end: None,
                     body,
                     content_hash: content_hash(new_content),
-                    estimated_tokens: estimate_tokens(new_content),
+                    estimated_tokens: body_tokens,
                 });
             }
         } else {
@@ -376,6 +770,7 @@ fn scan_day_files(
             let refs = extract_source_refs(new_content);
             let chunks = split_large_packet(new_content, &refs)?;
             for (i, (body, src_refs)) in chunks.into_iter().enumerate() {
+                let body_tokens = estimate_tokens(&body);
                 packets.push(CanonicalPacket {
                     packet_id: format!("{packet_id}-part{i}"),
                     created_at: chrono::Utc::now().to_rfc3339(),
@@ -386,7 +781,7 @@ fn scan_day_files(
                     time_end: Some(format!("{date}T23:59:59")),
                     body,
                     content_hash: content_hash(new_content),
-                    estimated_tokens: estimate_tokens(new_content),
+                    estimated_tokens: body_tokens,
                 });
             }
         } else {
@@ -534,6 +929,148 @@ fn extract_source_refs(text: &str) -> Vec<String> {
     refs
 }
 
+/// RP-5: Scan screen_memory.db for recent frames and produce bounded packets.
+///
+/// Reads frames since the last cursor position. Each packet contains
+/// frame_id, segment_id, process, window_title, and bounded OCR text.
+/// Source kind is `screen-memory`.
+///
+/// Range reads cap returned text by token budget. When more rows exist
+/// than fit, continuation facts are included.
+fn scan_screen_memory_refs(
+    db_path: &Path,
+    packets: &mut Vec<CanonicalPacket>,
+    cursor: &mut PacketCursor,
+) -> Result<(), String> {
+    use crate::screen_memory::storage::reader::ScreenMemoryReader;
+
+    let reader = ScreenMemoryReader::new(db_path);
+
+    // Read frames since last cursor position. Default: last 30 minutes.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let from_ms = cursor.latest_screen_memory_time_end_ms.unwrap_or(now_ms - 30 * 60 * 1000);
+
+    // Use frames_in_range (returns FrameFact with segment_id) not read_frames_in_range.
+    let frames = reader
+        .frames_in_range(from_ms, now_ms)
+        .map_err(|e| format!("screen_memory frames_in_range: {e}"))?;
+
+    if frames.is_empty() {
+        return Ok(());
+    }
+
+    // Build bounded packet body. Cap at ~2000 tokens (≈7000 chars).
+    let max_chars = 7000usize;
+    let mut body = String::new();
+    let mut frame_count = 0;
+    let mut last_ts_ms = from_ms;
+    let mut last_frame_id = String::new();
+    let mut last_segment_id = String::new();
+    let mut source_refs = Vec::new();
+
+    for frame in &frames {
+        use chrono::{Local, TimeZone};
+        let time_str = Local
+            .timestamp_opt(frame.timestamp_ms / 1000, ((frame.timestamp_ms % 1000) * 1_000_000) as u32)
+            .single()
+            .map(|dt| dt.format("%H:%M:%S").to_string())
+            .unwrap_or_default();
+
+        // Read OCR text for this frame (bounded).
+        let ocr_text = reader
+            .ocr_hits_for_frame(&frame.frame_id)
+            .ok()
+            .map(|hits| {
+                hits.iter()
+                    .map(|h| h.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+
+        let entry = format!(
+            "[frame_id:{}] [segment_id:{}] {} (ocr_chars={})\n",
+            frame.frame_id,
+            frame.segment_id,
+            time_str,
+            ocr_text.len(),
+        );
+
+        let ocr_excerpt = if ocr_text.len() > 200 {
+            format!("{}…\n", &ocr_text[..200])
+        } else if ocr_text.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", ocr_text)
+        };
+
+        if body.len() + entry.len() + ocr_excerpt.len() > max_chars {
+            // Budget exceeded — include continuation note and stop.
+            body.push_str(&format!(
+                "… ({} more frames in range, use screen_memory:range:{}:{} for full data)\n",
+                frames.len() - frame_count,
+                from_ms,
+                now_ms,
+            ));
+            break;
+        }
+
+        body.push_str(&entry);
+        if !ocr_excerpt.is_empty() {
+            body.push_str(&ocr_excerpt);
+        }
+        body.push('\n');
+
+        source_refs.push(format!("[frame_id:{}]", frame.frame_id));
+        last_ts_ms = frame.timestamp_ms;
+        last_frame_id = frame.frame_id.clone();
+        last_segment_id = frame.segment_id.clone();
+        frame_count += 1;
+    }
+
+    if frame_count == 0 {
+        return Ok(());
+    }
+
+    let tokens = estimate_tokens(&body);
+    let hash = content_hash(&body);
+    // Dedup: skip if same hash as last scan.
+    if cursor.latest_screen_memory_hash.as_deref() == Some(&hash) {
+        return Ok(());
+    }
+
+    let packet_id = format!("sm-{}", &hash);
+    let time_start = chrono::DateTime::from_timestamp_millis(from_ms)
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default();
+    let time_end = chrono::DateTime::from_timestamp_millis(last_ts_ms)
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default();
+
+    source_refs.dedup();
+
+    packets.push(CanonicalPacket {
+        packet_id,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        source_kind: "screen-memory".to_string(),
+        source_paths: vec![db_path.to_string_lossy().to_string()],
+        source_refs,
+        time_start: Some(time_start),
+        time_end: Some(time_end),
+        body,
+        content_hash: hash.clone(),
+        estimated_tokens: tokens,
+    });
+
+    // Update cursor
+    cursor.latest_screen_memory_time_end_ms = Some(last_ts_ms);
+    cursor.latest_screen_memory_frame_id = Some(last_frame_id);
+    cursor.latest_screen_memory_segment_id = Some(last_segment_id);
+    cursor.latest_screen_memory_hash = Some(hash);
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,5 +1200,204 @@ mod tests {
         let mut packets2 = Vec::new();
         scan_current_file(&world_dir.join("current.md"), &mut packets2, &mut cursor).unwrap();
         assert_eq!(packets2.len(), 0);
+    }
+
+    #[test]
+    fn backlog_segment_status_display() {
+        assert_eq!(BacklogSegmentStatus::Pending.to_string(), "pending");
+        assert_eq!(BacklogSegmentStatus::Running.to_string(), "running");
+        assert_eq!(BacklogSegmentStatus::Consumed.to_string(), "consumed");
+        assert_eq!(BacklogSegmentStatus::FailedWaitingRetry.to_string(), "failed_waiting_retry");
+        assert_eq!(BacklogSegmentStatus::NeedsFinalize.to_string(), "needs_finalize");
+        assert_eq!(BacklogSegmentStatus::Archived.to_string(), "archived");
+    }
+
+    #[test]
+    fn append_to_backlog_creates_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog_dir = dir.path().join("backlog");
+
+        let packet = CanonicalPacket {
+            packet_id: "test-001".to_string(),
+            created_at: "2026-06-02T10:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec!["test.md".to_string()],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "# Test\nSome content\n".to_string(),
+            content_hash: "abc123".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let result = append_to_backlog_segment(&backlog_dir, &packet).unwrap();
+        assert!(result.is_new_segment);
+        assert_eq!(result.segment_id, "000001");
+        assert!(result.segment_md_path.exists());
+        assert!(result.segment_json_path.exists());
+
+        // Verify metadata
+        let meta = load_segment_meta(&result.segment_json_path).unwrap();
+        assert_eq!(meta.source_kind, "world-session");
+        assert_eq!(meta.date, "2026-06-02");
+        assert_eq!(meta.status, BacklogSegmentStatus::Pending);
+        assert_eq!(meta.packet_ids.len(), 1);
+        assert_eq!(meta.estimated_tokens, 5);
+    }
+
+    #[test]
+    fn append_to_backlog_same_date_appends_to_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog_dir = dir.path().join("backlog");
+
+        let packet1 = CanonicalPacket {
+            packet_id: "test-001".to_string(),
+            created_at: "2026-06-02T10:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec!["test.md".to_string()],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "Content 1\n".to_string(),
+            content_hash: "hash1".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let packet2 = CanonicalPacket {
+            packet_id: "test-002".to_string(),
+            created_at: "2026-06-02T11:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec!["test.md".to_string()],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "Content 2\n".to_string(),
+            content_hash: "hash2".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let r1 = append_to_backlog_segment(&backlog_dir, &packet1).unwrap();
+        assert!(r1.is_new_segment);
+
+        let r2 = append_to_backlog_segment(&backlog_dir, &packet2).unwrap();
+        assert!(!r2.is_new_segment);
+        assert_eq!(r1.segment_id, r2.segment_id);
+
+        // Verify metadata has both packets
+        let meta = load_segment_meta(&r2.segment_json_path).unwrap();
+        assert_eq!(meta.packet_ids.len(), 2);
+        assert_eq!(meta.estimated_tokens, 10);
+    }
+
+    #[test]
+    fn append_to_backlog_different_dates_creates_new_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog_dir = dir.path().join("backlog");
+
+        let packet1 = CanonicalPacket {
+            packet_id: "test-001".to_string(),
+            created_at: "2026-06-01T10:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec![],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "Day 1\n".to_string(),
+            content_hash: "hash1".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let packet2 = CanonicalPacket {
+            packet_id: "test-002".to_string(),
+            created_at: "2026-06-02T10:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec![],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "Day 2\n".to_string(),
+            content_hash: "hash2".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let r1 = append_to_backlog_segment(&backlog_dir, &packet1).unwrap();
+        let r2 = append_to_backlog_segment(&backlog_dir, &packet2).unwrap();
+
+        // Different dates → different segments
+        assert_ne!(r1.segment_id, r2.segment_id);
+        assert!(r2.is_new_segment);
+    }
+
+    #[test]
+    fn append_to_backlog_dedup_same_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog_dir = dir.path().join("backlog");
+
+        let packet = CanonicalPacket {
+            packet_id: "test-001".to_string(),
+            created_at: "2026-06-02T10:00:00Z".to_string(),
+            source_kind: "world-session".to_string(),
+            source_paths: vec![],
+            source_refs: vec![],
+            time_start: None,
+            time_end: None,
+            body: "Same content\n".to_string(),
+            content_hash: "samehash".to_string(),
+            estimated_tokens: 5,
+        };
+
+        let r1 = append_to_backlog_segment(&backlog_dir, &packet).unwrap();
+        let r2 = append_to_backlog_segment(&backlog_dir, &packet).unwrap();
+
+        // Same hash → dedup, no duplicate append
+        assert!(!r2.is_new_segment);
+        let meta = load_segment_meta(&r2.segment_json_path).unwrap();
+        assert_eq!(meta.packet_ids.len(), 1);
+    }
+
+    #[test]
+    fn list_pending_backlog_segments_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog_dir = dir.path().join("backlog");
+
+        // Add packets in reverse date order
+        for i in 0..3 {
+            let packet = CanonicalPacket {
+                packet_id: format!("test-{:03}", i),
+                created_at: format!("2026-06-{:02}T10:00:00Z", 3 - i),
+                source_kind: "world-session".to_string(),
+                source_paths: vec![],
+                source_refs: vec![],
+                time_start: None,
+                time_end: None,
+                body: format!("Content {}\n", i),
+                content_hash: format!("hash{}", i),
+                estimated_tokens: 5,
+            };
+            append_to_backlog_segment(&backlog_dir, &packet).unwrap();
+        }
+
+        let pending = list_pending_backlog_segments(&backlog_dir).unwrap();
+        assert_eq!(pending.len(), 3);
+        // Should be sorted by date (oldest first)
+        assert_eq!(pending[0].1.date, "2026-06-01");
+        assert_eq!(pending[1].1.date, "2026-06-02");
+        assert_eq!(pending[2].1.date, "2026-06-03");
+    }
+
+    #[test]
+    fn next_segment_id_increments() {
+        let dir = tempfile::tempdir().unwrap();
+        let seg_dir = dir.path().join("segments");
+        std::fs::create_dir_all(&seg_dir).unwrap();
+
+        assert_eq!(next_segment_id(&seg_dir).unwrap(), "000001");
+
+        // Create some segment files
+        std::fs::write(seg_dir.join("000001.json"), "{}").unwrap();
+        assert_eq!(next_segment_id(&seg_dir).unwrap(), "000002");
+
+        std::fs::write(seg_dir.join("000005.json"), "{}").unwrap();
+        assert_eq!(next_segment_id(&seg_dir).unwrap(), "000006");
     }
 }

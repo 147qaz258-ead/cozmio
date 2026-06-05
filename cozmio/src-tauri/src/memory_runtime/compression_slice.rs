@@ -51,6 +51,33 @@ pub struct CompressionSlice {
     pub body: String,
     /// Source refs found in the selected range.
     pub source_refs: Vec<String>,
+    /// Date of the segment (for time-segmented backlog).
+    pub date: Option<String>,
+    /// Segment ID (for time-segmented backlog).
+    pub segment_id: Option<String>,
+    /// Path to the segment's JSON metadata file.
+    pub segment_meta_path: Option<PathBuf>,
+}
+
+/// Per-segment consumption cursor for the time-segmented backlog.
+///
+/// Tracks which byte range of a backlog segment has been compacted
+/// into Gold memory. The cursor advances only after a successful
+/// Gold chunk write.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SegmentCursor {
+    /// Source kind (e.g. "world-session").
+    pub source_kind: String,
+    /// Date of the segment (e.g. "2026-06-02").
+    pub date: String,
+    /// Segment ID (e.g. "000001").
+    pub segment_id: String,
+    /// Path to the segment .md file.
+    pub segment_path: PathBuf,
+    /// Next byte offset to read from.
+    pub next_byte_offset: u64,
+    /// When the cursor was last advanced after a successful write.
+    pub last_consumed_at: Option<String>,
 }
 
 /// Return the cursor file path for a given source kind.
@@ -165,6 +192,9 @@ pub fn select_next_slice(
         estimated_tokens: estimate_tokens(slice_text),
         body: slice_text.to_string(),
         source_refs,
+        date: None,
+        segment_id: None,
+        segment_meta_path: None,
     }))
 }
 
@@ -191,6 +221,209 @@ pub fn advance_cursor_after_success(
 /// for extracting source refs from model output and buffer content.
 pub fn extract_source_refs_from_text(text: &str) -> Vec<String> {
     extract_source_refs(text)
+}
+
+// === Time-Segmented Backlog Slice Selection (RP-2) ===
+
+/// Segment cursor file path.
+fn segment_cursor_path(cursors_dir: &Path, source_kind: &str, date: &str, segment_id: &str) -> PathBuf {
+    cursors_dir
+        .join("segments")
+        .join(format!("{}_{}_{}.json", source_kind, date, segment_id))
+}
+
+/// Load a segment cursor from disk.
+pub fn load_segment_cursor(
+    cursors_dir: &Path,
+    source_kind: &str,
+    date: &str,
+    segment_id: &str,
+    segment_path: PathBuf,
+) -> SegmentCursor {
+    let path = segment_cursor_path(cursors_dir, source_kind, date, segment_id);
+    if path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(cursor) = serde_json::from_str::<SegmentCursor>(&content) {
+                return cursor;
+            }
+        }
+    }
+    SegmentCursor {
+        source_kind: source_kind.to_string(),
+        date: date.to_string(),
+        segment_id: segment_id.to_string(),
+        segment_path,
+        next_byte_offset: 0,
+        last_consumed_at: None,
+    }
+}
+
+/// Save a segment cursor to disk. Atomic write via tmp+rename.
+pub fn save_segment_cursor(
+    cursors_dir: &Path,
+    cursor: &SegmentCursor,
+) -> Result<(), String> {
+    let path = segment_cursor_path(cursors_dir, &cursor.source_kind, &cursor.date, &cursor.segment_id);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create segment cursors dir failed: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(cursor)
+        .map_err(|e| format!("serialize segment cursor failed: {e}"))?;
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, &json)
+        .map_err(|e| format!("write segment cursor tmp failed: {e}"))?;
+    std::fs::rename(&tmp_path, &path)
+        .map_err(|e| format!("rename segment cursor failed: {e}"))?;
+    Ok(())
+}
+
+/// Select the next bounded slice from the time-segmented backlog.
+///
+/// Selection order:
+/// 1. Oldest date
+/// 2. Lowest segment ID within that date
+/// 3. Cursor byte offset within that segment
+///
+/// Returns `None` when no pending segments remain.
+pub fn select_next_backlog_slice(
+    paths: &super::paths::MemoryRuntimePaths,
+    max_tokens: u32,
+) -> Result<Option<CompressionSlice>, String> {
+    use super::packet;
+
+    let pending = packet::list_pending_backlog_segments(&paths.packet_backlog_dir)?;
+
+    log::info!(
+        "[compression_slice] select_next_backlog_slice: found {} pending segments",
+        pending.len()
+    );
+
+    for (_json_path, meta) in &pending {
+        let segment_md_path = paths
+            .packet_backlog_dir
+            .join(&meta.source_kind)
+            .join(&meta.date)
+            .join(format!("{}.md", meta.segment_id));
+
+        if !segment_md_path.exists() {
+            log::warn!(
+                "[compression_slice] segment md missing: {}",
+                segment_md_path.display()
+            );
+            continue;
+        }
+
+        let full_content = std::fs::read_to_string(&segment_md_path)
+            .map_err(|e| format!("read segment failed: {e}"))?;
+
+        let cursor = load_segment_cursor(
+            &paths.packet_cursors_dir,
+            &meta.source_kind,
+            &meta.date,
+            &meta.segment_id,
+            segment_md_path.clone(),
+        );
+
+        let start = cursor.next_byte_offset as usize;
+        log::info!(
+            "[compression_slice] checking segment {} date={} content_len={} cursor_offset={} md_path={}",
+            meta.segment_id,
+            meta.date,
+            full_content.len(),
+            start,
+            segment_md_path.display()
+        );
+        if start >= full_content.len() {
+            // This segment is fully consumed — update its status
+            let _ = packet::save_segment_meta(
+                &paths
+                    .packet_backlog_dir
+                    .join(&meta.source_kind)
+                    .join(&meta.date)
+                    .join(format!("{}.json", meta.segment_id)),
+                &packet::PacketBacklogSegmentMeta {
+                    status: packet::BacklogSegmentStatus::Consumed,
+                    ..meta.clone()
+                },
+            );
+            continue;
+        }
+
+        let remaining = &full_content[start..];
+
+        // Find the maximum byte offset we can read while staying under token limit.
+        let max_bytes = (max_tokens as f32 * super::budget::TOKEN_CHARS_DIVISOR) as usize;
+        let cut_bytes = if remaining.len() <= max_bytes {
+            remaining.len()
+        } else {
+            let mut end = max_bytes;
+            while end > 0 && !remaining.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                return Ok(None);
+            }
+            end
+        };
+
+        let mut slice_text = &remaining[..cut_bytes];
+
+        // If we didn't consume everything, try to end on a line boundary.
+        if cut_bytes < remaining.len() {
+            if let Some(last_newline) = slice_text.rfind('\n') {
+                if last_newline > cut_bytes / 2 {
+                    slice_text = &slice_text[..last_newline + 1];
+                }
+            }
+        }
+
+        let source_refs = extract_source_refs(slice_text);
+        let end_byte = start + slice_text.len();
+
+        let meta_path = paths
+            .packet_backlog_dir
+            .join(&meta.source_kind)
+            .join(&meta.date)
+            .join(format!("{}.json", meta.segment_id));
+
+        return Ok(Some(CompressionSlice {
+            source_kind: meta.source_kind.clone(),
+            buffer_path: segment_md_path,
+            start_byte_offset: start as u64,
+            end_byte_offset: end_byte as u64,
+            estimated_tokens: estimate_tokens(slice_text),
+            body: slice_text.to_string(),
+            source_refs,
+            date: Some(meta.date.clone()),
+            segment_id: Some(meta.segment_id.clone()),
+            segment_meta_path: Some(meta_path),
+        }));
+    }
+
+    Ok(None)
+}
+
+/// Advance a segment cursor after a successful Gold chunk write.
+///
+/// Only call this after all downstream artifacts (chunk, branch,
+/// tree index, spine) have been written successfully.
+pub fn advance_segment_cursor_after_success(
+    cursors_dir: &Path,
+    slice: &CompressionSlice,
+) -> Result<(), String> {
+    let date = slice.date.as_deref().unwrap_or("unknown");
+    let segment_id = slice.segment_id.as_deref().unwrap_or("000000");
+
+    let cursor = SegmentCursor {
+        source_kind: slice.source_kind.clone(),
+        date: date.to_string(),
+        segment_id: segment_id.to_string(),
+        segment_path: slice.buffer_path.clone(),
+        next_byte_offset: slice.end_byte_offset,
+        last_consumed_at: Some(chrono::Utc::now().to_rfc3339()),
+    };
+    save_segment_cursor(cursors_dir, &cursor)
 }
 
 /// Extract source refs from text (private).

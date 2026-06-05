@@ -278,6 +278,24 @@ pub fn classify_request_source(request_source: &str, has_image: bool) -> ModelRe
             priority: ModelRequestPriority::Low,
             allow_wait: false,
         },
+        // World compression is a durable memory job — it can wait for
+        // the model slot rather than skipping its tick. busy != failed.
+        "world_compression" => ModelRequestClass {
+            source: "world_compression",
+            priority: ModelRequestPriority::Low,
+            allow_wait: true,
+        },
+        "world_compression_finalize" => ModelRequestClass {
+            source: "world_compression_finalize",
+            priority: ModelRequestPriority::Low,
+            allow_wait: true,
+        },
+        // Warmup can also wait — it's not user-blocking.
+        "warmup" => ModelRequestClass {
+            source: "warmup",
+            priority: ModelRequestPriority::Low,
+            allow_wait: true,
+        },
         _ => ModelRequestClass {
             source: if has_image {
                 "vision_request"
@@ -330,6 +348,24 @@ mod tests {
             assert!(
                 !class.allow_wait,
                 "{} must skip its tick when busy (allow_wait=false)",
+                src
+            );
+        }
+    }
+
+    #[test]
+    fn classify_request_source_allows_compression_to_wait() {
+        for src in ["world_compression", "world_compression_finalize", "warmup"] {
+            let class = classify_request_source(src, false);
+            assert_eq!(
+                class.priority,
+                ModelRequestPriority::Low,
+                "{} must be Low priority",
+                src
+            );
+            assert!(
+                class.allow_wait,
+                "{} must wait for model slot (allow_wait=true), not skip",
                 src
             );
         }
