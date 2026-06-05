@@ -21,15 +21,10 @@ pub fn canonicalize_under_roots(ctx: &ToolContext, raw: &str) -> Result<PathBuf,
             _ => "read_failed",
         };
         if kind == "file_not_found" {
-            let roots: Vec<String> = ctx
-                .allowed_roots()
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect();
             ToolError::file_not_found_with_recovery(
+                ctx,
                 raw,
                 &expanded.display().to_string(),
-                &roots,
             )
         } else {
             ToolError::new(kind, format!("canonicalize {}: {}", expanded.display(), e))
@@ -155,8 +150,12 @@ fn ensure_under_roots_with_cap(
         ),
         requested_path: String::new(),
         resolved_path: canonical.display().to_string(),
-        allowed_roots: roots_str,
+        allowed_roots: roots_str.clone(),
         accepted_path_forms: Vec::new(),
+        root_alias: String::new(),
+        available_roots: roots_str,
+        suggested_paths: Vec::new(),
+        status: String::new(),
     })
 }
 
@@ -330,6 +329,28 @@ mod tests {
                 forbidden
             );
         }
+    }
+
+    #[test]
+    fn file_not_found_error_contains_new_recovery_fields() {
+        let (_t, ctx) = make_ctx();
+        let err = canonicalize_under_roots(&ctx, "world/nope.md").unwrap_err();
+        assert_eq!(err.error_kind, "file_not_found");
+        assert_eq!(err.root_alias, "world");
+        assert_eq!(err.status, "file_not_found");
+        assert!(!err.available_roots.is_empty());
+        assert_eq!(err.allowed_roots, err.available_roots);
+        assert!(err.suggested_paths.iter().any(|s| s == "world/current.md"));
+    }
+
+    #[test]
+    fn file_not_found_tilde_memory_has_new_recovery_fields() {
+        let (_t, ctx) = make_ctx();
+        let err = canonicalize_under_roots(&ctx, "~/.cozmio/memory/foo.md").unwrap_err();
+        assert_eq!(err.root_alias, "memory");
+        assert_eq!(err.status, "file_not_found");
+        assert!(!err.available_roots.is_empty());
+        assert!(err.suggested_paths.iter().any(|s| s == "memory/MEMORY.md"));
     }
 
     #[test]

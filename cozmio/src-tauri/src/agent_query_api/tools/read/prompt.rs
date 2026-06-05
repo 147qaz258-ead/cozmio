@@ -13,7 +13,7 @@ pub const NAME: &str = "read";
 /// ≤100 Chinese characters. The "推荐不传 offset/limit" hint mirrors
 /// Claude Code's "It is preferable to read the whole file" stance.
 pub const DESCRIPTION: &str =
-    "读 ~/.cozmio/{world,memory}/ 下任意文件，推荐不传 offset/limit 直接读全文。";
+    "读取运行时允许 root 下的文件。优先使用动态上下文里的 alias-relative path。推荐不传 offset/limit 直接读全文。";
 
 /// JSON spec served to the model. Lazy so we pay the allocation once.
 pub static SPEC: Lazy<Value> = Lazy::new(|| {

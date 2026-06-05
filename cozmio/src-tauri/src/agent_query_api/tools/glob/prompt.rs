@@ -1,7 +1,7 @@
 //! `glob` tool prompt: name + description + JSON schema.
 //!
 //! Description style follows Claude Code's GlobTool prompt.ts: emphasis
-//! on mtime-desc ordering so the model knows this is the right tool
+//! on ordering so the model knows this is the right tool
 //! for "what changed recently".
 
 use once_cell::sync::Lazy;
@@ -11,7 +11,7 @@ pub const NAME: &str = "glob";
 
 /// ≤100 Chinese characters.
 pub const DESCRIPTION: &str =
-    "按 glob 模式列文件，返回结果按 mtime 倒序（最新在前）。想知道最近变了哪些文件用这个，别靠 grep 模糊猜。";
+    "按模式列出运行时允许 root 下的路径。结果使用 display path。想知道最近变了哪些文件用这个。";
 
 pub static SPEC: Lazy<Value> = Lazy::new(|| {
     json!({

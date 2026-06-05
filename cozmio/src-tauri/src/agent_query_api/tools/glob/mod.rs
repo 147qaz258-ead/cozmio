@@ -1,10 +1,11 @@
-//! `glob(pattern)`: mtime-descending list of paths. Returns a header
-//! tag + zero or more `<rfc3339>\t<path>` lines. Empty result set
+//! `glob(pattern)`: mtime-descending list of display paths. Returns a
+//! header tag + zero or more `DISPLAY_PATH` lines. Empty result set
 //! produces `<glob ... matches="0" />` so the model can detect "no
 //! files" without parsing.
 
 use std::path::PathBuf;
 
+use super::shared::display_path::display_path_for_tool;
 use super::shared::path_validation::{
     ensure_under_allowed_roots, expand_tilde_to_data_dir, longest_non_glob_prefix,
 };
@@ -69,6 +70,7 @@ pub fn tool_glob(ctx: &ToolContext, pattern: &str) -> Result<String, ToolError> 
         matches.push((canonical, mtime));
     }
 
+    // Sort by mtime descending (newest first). Mtime is internal only.
     matches.sort_by(|a, b| b.1.cmp(&a.1));
 
     let mut out = String::new();
@@ -77,13 +79,10 @@ pub fn tool_glob(ctx: &ToolContext, pattern: &str) -> Result<String, ToolError> 
         pattern,
         matches.len()
     ));
-    for (path, mtime) in &matches {
-        let dt: chrono::DateTime<chrono::Utc> = (*mtime).into();
-        out.push_str(&format!(
-            "{}\t{}\n",
-            dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            path.display()
-        ));
+    for (path, _mtime) in &matches {
+        let display = display_path_for_tool(ctx, path);
+        out.push_str(&display);
+        out.push('\n');
     }
     Ok(out)
 }
@@ -174,5 +173,67 @@ mod tests {
         write(&target, "stub");
         let out = tool_glob(&ctx, "~\\.cozmio\\world\\days\\*.md").unwrap();
         assert!(out.contains("matches=\"1\""), "got: {}", out);
+    }
+
+    // === RP-3: Display path and no-mtime tests ===
+
+    #[test]
+    fn glob_output_uses_display_path_not_absolute() {
+        let (_tmp, ctx) = make_ctx();
+        let target = ctx.data_dir.join("world").join("days").join("a.md");
+        write(&target, "x");
+        let out = tool_glob(&ctx, "world/days/*.md").unwrap();
+        // Must contain alias-based path
+        assert!(
+            out.contains("world/days/a.md"),
+            "must use display path, got: {}",
+            out
+        );
+        // Must NOT contain absolute data_dir
+        let data_dir_str = ctx.data_dir.display().to_string();
+        assert!(
+            !out.contains(&data_dir_str),
+            "must not contain absolute data_dir, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn glob_output_does_not_contain_mtime() {
+        let (_tmp, ctx) = make_ctx();
+        let target = ctx.data_dir.join("world").join("days").join("a.md");
+        write(&target, "x");
+        let out = tool_glob(&ctx, "world/days/*.md").unwrap();
+        // Model-facing output should not contain RFC3339 timestamps
+        assert!(
+            !out.contains("T"),
+            "model-facing output must not contain mtime timestamps, got: {}",
+            out
+        );
+        // Verify lines are just display paths (no tab-separated mtime)
+        for line in out.lines().skip(1) {
+            // Skip header line
+            if line.is_empty() {
+                continue;
+            }
+            assert!(
+                !line.contains('\t'),
+                "body lines must not contain tabs (mtime removed), got: {}",
+                line
+            );
+        }
+    }
+
+    #[test]
+    fn glob_memory_path_uses_display_alias() {
+        let (_tmp, ctx) = make_ctx();
+        let target = ctx.data_dir.join("memory").join("test.md");
+        write(&target, "x");
+        let out = tool_glob(&ctx, "memory/*.md").unwrap();
+        assert!(
+            out.contains("memory/test.md"),
+            "memory paths must use display alias, got: {}",
+            out
+        );
     }
 }

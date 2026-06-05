@@ -1,5 +1,5 @@
 {
-  "current_task_id": "STAGE1-PLAN15-WORLD-WORKSPACE-MODEL-OWNED-MEMORY-2026-06-03",
+  "current_task_id": "STAGE1-PLAN20-RECALL-PATH-ROOT-RUNTIME-CONTEXT-2026-06-06",
   "completed_task": {
     "id": "STAGE1-PLAN12B-MODEL-ARBITRATION-AND-TIME-SEGMENTED-COMPRESSION-BACKLOG-2026-06-02",
     "title": "Stage 1 Plan 12B: Model Arbitration And Time-Segmented Compression Backlog",
@@ -12,19 +12,6 @@
       "summary": "Completed all 9 RPs. RP-1: Time-segmented backlog paths and segment metadata (packet.rs, paths.rs). RP-2: Segment cursor and select_next_backlog_slice (compression_slice.rs). RP-3: World compression reconnected to model_call_coordinator. RP-4: Durable compression job records (job.rs). RP-5: Thinking/content separation with finalize flow. RP-6: Warmup routed through coordinator. RP-7: Backlog health report in runtime audit. RP-8: Legacy buffer migration (backlog_migration.rs). RP-9: Verification scripts created. cargo check lib+bin 0 errors. M3 runtime pending."
     },
     "notes": "Plan: docs/superpowers/plans/2026-06-02-stage1-12b-model-arbitration-and-time-segmented-compression-backlog-plan.md. 9 RPs implemented: backlog segments, segment cursor, coordinator integration, durable jobs, thinking/content separation, warmup coordinator, backlog health, legacy migration, verification."
-  },
-  "previous_completed_task": {
-    "id": "STAGE1-PLAN06-MAIN-LOOP-ANCHOR-AND-PROJECT-MEMORY-2026-06-01",
-    "title": "记忆压缩飞轮 — Curator 数据源从 recall traces 切换到 world projection",
-    "type": "agent_system",
-    "status": "pass_static_runtime_pending",
-    "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio",
-    "last_verification": {
-      "status": "pass_static_runtime_pending",
-      "timestamp": "2026-05-28",
-      "summary": "5 RPs static-complete. RP-1: world_reader.rs (cursor + read_world_projection). RP-2: TriggerReason::WorldProjection + IDLE_TRIGGER_SECS=600 + WORLD_EVENTS_THRESHOLD=100. RP-3: CURATOR_ALLOWED_TOOLS read_trace→read_world + dispatch 适配. RP-4: system.md 重写（屏幕活动事实替代聊天日志）。RP-5: flywheel 同步. cargo check lib+bin 0 errors. M3 runtime pending."
-    },
-    "notes": "Spec: docs/superpowers/specs/2026-05-28-memory-compression-flywheel-design.md. Plan: docs/superpowers/plans/2026-05-28-memory-compression-flywheel-plan.md."
   },
   "previous_completed_task": {
     "id": "CLAUDE-CODE-STYLE-MESSAGE-RENDERING-2026-05-28",
@@ -40,6 +27,19 @@
     "notes": "Plan: docs/superpowers/plans/2026-05-28-phase1-bugs-and-diagnostics-plan.md. Spec: docs/superpowers/specs/2026-05-28-cozmio-product-bugs-problem-definition.md. Phase 1 完成 ≠ §2 §3 修好. Phase 1 完成 = 用户实跑日志里出现 4 类证据: [Startup] / [ScreenMemoryWriter] flushed / [OcrRunner] hits empty 或 send failed / [RecallStreamSink] step=N. 拿到证据后按 plan 决策表精确定位 Phase 2 修哪一层 (OCR 候选 A/B/C, 模型不说话候选 prompt/trace/sink). §1 §4 用户可立即主观验证 (glob ok + ffmpeg 不闪). §5 云端 IPv6 / §8.4 死产物清理 / system.md 工具调用总结句 / OCR 走文件 db 退后端 / writer 拆接口 / 全局 let _ = 清扫: 全部不在本 plan 范围, 留 Phase 2/3."
   },
   "features": [
+    {
+      "id": "STAGE1-PLAN20-RECALL-PATH-ROOT-RUNTIME-CONTEXT-2026-06-06",
+      "title": "Stage 1 Plan 20: Recall Path Root Runtime Context",
+      "type": "agent_system + runtime_context + tool_surface",
+      "status": "pass_static_runtime_pending",
+      "verification_script": "cargo check -p cozmio --lib; cargo check -p cozmio --bin cozmio; cargo check -p cozmio --tests; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify_recall_path_root_runtime_context.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1",
+      "last_verification": {
+        "status": "pass_static_runtime_pending",
+        "timestamp": "2026-06-06",
+        "summary": "8 RPs static-complete. RP-0: runtime_context/ module (entry.rs ContextRoot/ContextEntry/ContextAffordance, providers.rs placeholder, render.rs RecallRuntimeContext + render_recall_runtime_context, mod.rs re-exports, forbidden field test, 354 lines total). RP-1: world_projector/context_provider.rs + memory_runtime/context_provider.rs + providers.rs rewritten as pure aggregator. RP-2: context_bundle.rs rewritten to delegate to runtime_context (158 lines, down from 855). RP-3: tools/shared/display_path.rs + read/mod.rs + grep/mod.rs + glob/mod.rs display path changes. RP-4: ToolError gains root_alias/available_roots/suggested_paths/status fields. RP-5: system.md static root list removed. RP-6: verify_recall_path_root_runtime_context.ps1 (45 checks) + eval_manifest.json entry (38 total, 34 active). Gate-0 PASS. M3 runtime pending."
+      },
+      "notes": "Plan: docs/superpowers/plans/2026-06-06-stage1-20-recall-path-root-runtime-context-plan.md. Spec: docs/superpowers/specs/2026-06-05-recall-path-root-tool-contract-design.md. Core change: runtime context is now dynamically assembled at session start from world_projector and memory_runtime context providers, with tool display paths using alias-first rendering instead of absolute paths."
+    },
     {
       "id": "CHAT-REQUEST-RUNTIME-VISIBILITY-2026-06-05",
       "title": "Chat Request Runtime Visibility",

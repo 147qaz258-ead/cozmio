@@ -18,6 +18,7 @@
 //!   decides what is signal.
 //! - No LLM call inside the projection. Pure mechanical view.
 
+pub mod context_provider;
 pub mod paths;
 pub mod project;
 pub mod runner;

@@ -5,6 +5,7 @@ pub mod branch_compactor;
 pub mod budget;
 pub mod chunk;
 pub mod compression_slice;
+pub mod context_provider;
 pub mod digestion;
 pub mod dream_loop;
 pub mod gold_writer;

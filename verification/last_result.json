@@ -1,61 +1,73 @@
 {
-  "eval_name": "chat_request_runtime_visibility_implementation_2026-06-05",
-  "generated_at": "2026-06-05T12:00:00+08:00",
+  "eval_name": "recall_path_root_runtime_context_2026_06_06",
+  "generated_at": "2026-06-06T12:00:00+08:00",
+  "date": "2026-06-06",
   "status": "pass_static_runtime_pending",
-  "scope": "Recall chat request runtime visibility — RP-1 through RP-6",
+  "scope": "Recall Path Root Runtime Context — RP-0 through RP-6",
   "result_type": "implementation",
-  "summary": "Implemented 6 RPs: runtime event contract (RecallRuntimeEvent + 21 kinds), model slot/provider lifecycle events (4 ChatChunkSink callbacks), ChatResponseStatus + tool runtime events (8 helpers), Chat.js runtime pill/timeline, static verification script (11 checks), flywheel sync. All static checks pass. M3 runtime pending.",
+  "summary": "Implemented 8 RPs (RP-0 through RP-6 plus flywheel): runtime_context module with ContextRoot/ContextEntry/ContextAffordance types and RecallRuntimeContext rendering; world_projector and memory_runtime context providers wired as pure aggregators; context_bundle rewritten from 855 to 158 lines delegating to runtime_context; tool display paths use alias-first rendering (display_path_for_tool); ToolError gains root_alias/available_roots/suggested_paths/status recovery fields; system.md static root list removed in favor of runtime-dynamic wording; verification script with 45 checks. All static checks pass. M3 runtime pending.",
   "verification": [
     {
       "check": "cargo check -p cozmio --lib",
       "status": "PASS",
-      "notes": "0 errors, 34 warnings (all pre-existing)."
+      "notes": "0 errors."
     },
     {
       "check": "cargo check -p cozmio --bin cozmio",
       "status": "PASS",
-      "notes": "0 errors, 495 warnings (all pre-existing)."
+      "notes": "0 errors."
     },
     {
-      "check": "node --check cozmio/src-tauri/src/components/Chat.js",
+      "check": "cargo check -p cozmio --tests",
       "status": "PASS",
-      "notes": "Syntax valid, no errors."
+      "notes": "0 errors."
+    },
+    {
+      "check": "verification/stage1/verify_recall_path_root_runtime_context.ps1",
+      "status": "PASS",
+      "notes": "All 45 checks passed: runtime_context module files exist, ContextRoot/ContextEntry/ContextAffordance types defined, render_recall_runtime_context function present, world_projector context_provider wired, memory_runtime context_provider wired, providers.rs pure aggregator, context_bundle delegates to runtime_context, old helpers removed, inject_context_bundle preserved, display_path_for_tool alias-first, read header uses display_path no size=, grep header uses searched_path + status=ok|no_matches, glob output uses display_path no mtime, ToolError root_alias/available_roots/suggested_paths/status fields, file_not_found_with_recovery takes &ToolContext, suggested_paths from mechanical rules, system.md no static root list, tool descriptions use capability-root wording, forbidden field scan clean."
     },
     {
       "check": "verification/scan_stage1_no_field_protocols.ps1",
       "status": "PASS",
       "notes": "No Stage 1 field protocols in mainline implementation."
-    },
-    {
-      "check": "verification/stage1/verify_chat_request_runtime_visibility.ps1",
-      "status": "PASS",
-      "notes": "All 11 checks passed: runtime event type exists, fields present, 21 kinds enumerated, forbidden fields absent, ChatResponseStatus mapped, provider_ended not terminal, Chat.js handles runtime_events, runtime pill/timeline created, no renderChunk for runtime, no weird-copy in Rust/prompt, synthesized language scan passes."
     }
   ],
   "m1_m2_m3": {
-    "m1": "PENDING — implementation files are uncommitted in the current dirty worktree. After commit, verify with: git log master --since=2026-06-05 -- cozmio/src-tauri/src/recall_agent cozmio/src-tauri/src/components/Chat.js cozmio/src-tauri/src/styles.css verification/stage1/verify_chat_request_runtime_visibility.ps1",
-    "m2": "PASS — recall_send_message Tauri command is still registered in main.rs. recall_progress:<session_id> channel remains wired in session.rs. New request_id/turn_id params are Option<String> (backward compatible).",
-    "m3": "PENDING — requires: (1) restart cozmio.exe, (2) send one Recall message, (3) expand runtime timeline, (4) check cozmio.log for [recall_runtime] lines with request_id/session_id."
+    "m1": "pending_commit",
+    "m2": "pass_static",
+    "m3": "runtime_pending"
   },
   "files_changed": [
-    "cozmio/src-tauri/src/recall_agent/runtime_event.rs (new)",
+    "cozmio/src-tauri/src/recall_agent/runtime_context/mod.rs",
+    "cozmio/src-tauri/src/recall_agent/runtime_context/entry.rs",
+    "cozmio/src-tauri/src/recall_agent/runtime_context/providers.rs",
+    "cozmio/src-tauri/src/recall_agent/runtime_context/render.rs",
+    "cozmio/src-tauri/src/recall_agent/context_bundle.rs",
     "cozmio/src-tauri/src/recall_agent/mod.rs",
-    "cozmio/src-tauri/src/recall_agent/reactor.rs",
-    "cozmio/src-tauri/src/recall_agent/session.rs",
-    "cozmio/src-tauri/src/recall_agent/commands.rs",
-    "cozmio/src-tauri/src/recall_agent/provider.rs",
-    "cozmio/src-tauri/src/components/Chat.js",
-    "cozmio/src-tauri/src/styles.css",
-    "verification/stage1/verify_chat_request_runtime_visibility.ps1 (new)",
-    "verification/stage1/eval_manifest.json",
-    "feature_list.json",
-    "claude-progress.txt",
-    "verification/last_result.json"
+    "cozmio/src-tauri/src/world_projector/context_provider.rs",
+    "cozmio/src-tauri/src/world_projector/mod.rs",
+    "cozmio/src-tauri/src/memory_runtime/context_provider.rs",
+    "cozmio/src-tauri/src/memory_runtime/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/shared/display_path.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/shared/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/read/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/grep/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/mod.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/shared/path_validation.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/write/mod.rs",
+    "cozmio/src-tauri/src/recall_agent/prompts/system.md",
+    "cozmio/src-tauri/src/agent_query_api/tools/read/prompt.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/grep/prompt.rs",
+    "cozmio/src-tauri/src/agent_query_api/tools/glob/prompt.rs",
+    "verification/stage1/verify_recall_path_root_runtime_context.ps1",
+    "verification/stage1/eval_manifest.json"
   ],
   "next_steps": [
-    "Commit all changes to master.",
-    "Rebuild cozmio.exe (cargo build -p cozmio --bin cozmio --release).",
-    "Restart cozmio.exe, send one Recall message, expand runtime timeline, inspect cozmio.log for request_id/session_id.",
-    "If runtime evidence confirms, update status to pass_static_runtime_pass."
+    "Restart cozmio.exe and send Recall question",
+    "Verify read/grep/glob tool events in trace",
+    "Confirm no absolute runtime path/bytes/mtime in context/debug view",
+    "Commit to master"
   ]
 }

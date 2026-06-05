@@ -4,6 +4,7 @@
 
 use std::fs;
 
+use super::shared::display_path::display_path_for_tool;
 use super::shared::path_validation::canonicalize_under_roots;
 use super::write::content_hash;
 use super::{ToolContext, ToolError};
@@ -44,7 +45,6 @@ pub fn tool_read(
 
     // Hash over full file content (not served slice)
     let hash = content_hash(content.as_bytes());
-    let byte_size = content.len();
 
     let lines: Vec<&str> = content.split('\n').collect();
     let total_lines = lines.len();
@@ -52,14 +52,15 @@ pub fn tool_read(
     let offset_1based = offset.unwrap_or(1).max(1);
     let limit_clamped = limit.unwrap_or(READ_LIMIT_DEFAULT).min(READ_LIMIT_MAX);
 
+    let display = display_path_for_tool(ctx, &canonical);
+
     if offset_1based > total_lines {
         let mut out = String::new();
         out.push_str(&format!(
-            "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" size=\"{}\" served=\"none\" reason=\"offset past end\" />\n",
-            canonical.display(),
+            "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" served=\"none\" reason=\"offset past end\" />\n",
+            display,
             hash,
             total_lines,
-            byte_size,
         ));
         return Ok(out);
     }
@@ -69,11 +70,10 @@ pub fn tool_read(
 
     let mut out = String::new();
     out.push_str(&format!(
-        "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" size=\"{}\" served=\"{}-{}\" />\n",
-        canonical.display(),
+        "<file path=\"{}\" hash=\"{}\" total_lines=\"{}\" served=\"{}-{}\" />\n",
+        display,
         hash,
         total_lines,
-        byte_size,
         offset_1based,
         end,
     ));
@@ -246,5 +246,59 @@ mod tests {
         };
 
         assert_ne!(extract_hash(&before), extract_hash(&after));
+    }
+
+    // === RP-3: Display path tests (no absolute path / size exposure) ===
+
+    #[test]
+    fn read_header_uses_display_path_not_absolute() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("current.md");
+        write(&path, "hello\n");
+        let out = tool_read(&ctx, "world/current.md", None, None).unwrap();
+        // Must contain alias-based path
+        assert!(out.contains("path=\"world/current.md\""), "got: {}", out);
+        // Must NOT contain the absolute data_dir
+        let data_dir_str = ctx.data_dir.display().to_string();
+        assert!(
+            !out.contains(&data_dir_str),
+            "output must not contain absolute data_dir, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn read_header_does_not_contain_size() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("current.md");
+        write(&path, "hello\nworld\n");
+        let out = tool_read(&ctx, "world/current.md", None, None).unwrap();
+        assert!(
+            !out.contains("size="),
+            "header must not contain size= field, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn read_memory_path_uses_display_alias() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("memory").join("test.md");
+        write(&path, "content\n");
+        let out = tool_read(&ctx, "memory/test.md", None, None).unwrap();
+        assert!(out.contains("path=\"memory/test.md\""), "got: {}", out);
+    }
+
+    #[test]
+    fn read_none_served_uses_display_path() {
+        let (_tmp, ctx) = make_ctx();
+        let path = ctx.data_dir.join("world").join("short.md");
+        write(&path, "one\n");
+        let out = tool_read(&ctx, "world/short.md", Some(100), None).unwrap();
+        assert!(out.contains("path=\"world/short.md\""), "got: {}", out);
+        assert!(out.contains("served=\"none\""), "got: {}", out);
+        // No absolute path leak
+        let data_dir_str = ctx.data_dir.display().to_string();
+        assert!(!out.contains(&data_dir_str), "got: {}", out);
     }
 }

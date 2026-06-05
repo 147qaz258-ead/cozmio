@@ -142,6 +142,7 @@ Stage 1 修正版目标与验收标准详见 `cozmio_stage1_targets.md`（路线
 - reactor 不能替模型说话（禁止注入 retry / 伪造 final answer / 合成占位文本）
 - 正常终态必须是模型产生最终 assistant message；工具调用、provider_ended、`[DONE]` 都不是用户可见回答
 - 聊天页 session 是短期上下文的一部分，panel 切换不能销毁会话；app close / 明确关闭才写 SessionEnd
+- 工具结果和错误返回只允许使用 display path (如 alias-relative path) 且排除 canonical absolute path，杜绝向模型暴露绝对物理根路径和文件大小元数据
 
 ## 当前优先级
 

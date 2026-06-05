@@ -13,7 +13,7 @@ pub const NAME: &str = "grep";
 /// ≤100 Chinese characters. Includes the 3 output_mode hint inline so
 /// the model doesn't need to read parameter docs separately.
 pub const DESCRIPTION: &str =
-    "在 ~/.cozmio/{world,memory}/ 下用正则搜索；output_mode 选 content / files_with_matches / count（默认后者）；可用 glob 过滤文件名。";
+    "在运行时允许 root 下搜索文本。path 省略时使用默认 evidence root。output_mode 选 content / files_with_matches / count（默认后者）。";
 
 pub static SPEC: Lazy<Value> = Lazy::new(|| {
     json!({
@@ -25,11 +25,11 @@ pub static SPEC: Lazy<Value> = Lazy::new(|| {
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string"},
-                    "path": {"type": "string", "description": "默认 ~/.cozmio/world/"},
+                    "path": {"type": "string"},
                     "glob": {"type": "string", "description": "文件名 glob 过滤"},
                     "output_mode": {
                         "type": "string",
-                        "description": "content | files_with_matches | count（默认 files_with_matches）"
+                        "description": "content / files_with_matches / count（默认 files_with_matches）"
                     },
                     "max_results": {"type": "integer", "description": "默认 100，上限 500"}
                 },

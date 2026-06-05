@@ -342,14 +342,23 @@
       "produces": ["runtime_visibility_contract"],
       "requires_runtime": false,
       "notes": "Verifies runtime event contract: RecallRuntimeEvent struct, 21 event kinds, forbidden fields, ChatResponseStatus mapping, Chat.js runtime_events handler, runtime pill/timeline, no weird-copy in Rust/prompt."
+    },
+    {
+      "id": "recall_path_root_runtime_context",
+      "path": "verification/stage1/verify_recall_path_root_runtime_context.ps1",
+      "layer": "static_guard",
+      "active": true,
+      "produces": ["static_guard"],
+      "requires_runtime": false,
+      "notes": "Checks runtime_context module registration, context_bundle has no old render functions/bytes/mtime, system.md has no hardcoded paths, tool results have correct shapes (read no size=, grep has status, glob no mtime), entry literals only in context_provider files, rendered context has memory sub-entry affordance without content state words."
     }
   ],
   "summary": {
-    "total_scripts": 37,
-    "active_scripts": 32,
-    "inactive_scripts": 5,
+    "total_scripts": 38,
+    "active_scripts": 34,
+    "inactive_scripts": 4,
     "by_layer": {
-      "static_guard": 9,
+      "static_guard": 10,
       "runtime_evidence": 13,
       "memory_behavior": 10,
       "agent_behavior": 1,

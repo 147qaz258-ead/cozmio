@@ -176,6 +176,10 @@ pub fn tool_replace(
             resolved_path: canonical.display().to_string(),
             allowed_roots: Vec::new(),
             accepted_path_forms: Vec::new(),
+            root_alias: String::new(),
+            available_roots: Vec::new(),
+            suggested_paths: Vec::new(),
+            status: String::new(),
         });
     }
 
@@ -243,6 +247,10 @@ pub fn tool_patch(
             resolved_path: canonical.display().to_string(),
             allowed_roots: Vec::new(),
             accepted_path_forms: Vec::new(),
+            root_alias: String::new(),
+            available_roots: Vec::new(),
+            suggested_paths: Vec::new(),
+            status: String::new(),
         });
     }
 

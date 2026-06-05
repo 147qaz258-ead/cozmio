@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use super::shared::display_path::display_path_for_tool;
 use super::shared::path_validation::canonicalize_dir_under_roots;
 use super::{ToolContext, ToolError};
 
@@ -88,6 +89,8 @@ pub fn tool_grep(
         }
     };
 
+    let search_root_display = display_path_for_tool(ctx, &search_root);
+
     let max_results = options
         .max_results
         .unwrap_or(GREP_LIMIT_DEFAULT)
@@ -128,6 +131,8 @@ pub fn tool_grep(
             Err(_) => continue, // skip binary / unreadable files silently
         };
 
+        let file_display = display_path_for_tool(ctx, path);
+
         let mut file_count = 0usize;
         for (line_no, line) in content.lines().enumerate() {
             if regex.is_match(line) {
@@ -135,7 +140,7 @@ pub fn tool_grep(
                 if let GrepMode::Content = options.output_mode {
                     content_lines.push(format!(
                         "{}:{}: {}",
-                        path.display(),
+                        file_display,
                         line_no + 1,
                         line
                     ));
@@ -168,16 +173,20 @@ pub fn tool_grep(
         }
     }
 
+    let has_matches = total_emitted > 0;
+    let status = if has_matches { "ok" } else { "no_matches" };
+
     let mut out = String::new();
     out.push_str(&format!(
-        "<grep pattern=\"{}\" mode=\"{}\" root=\"{}\" />\n",
+        "<grep pattern=\"{}\" mode=\"{}\" searched_path=\"{}\" status=\"{}\" />\n",
         pattern,
         match options.output_mode {
             GrepMode::Content => "content",
             GrepMode::FilesWithMatches => "files_with_matches",
             GrepMode::Count => "count",
         },
-        search_root.display(),
+        search_root_display,
+        status,
     ));
     match options.output_mode {
         GrepMode::Content => {
@@ -188,13 +197,15 @@ pub fn tool_grep(
         }
         GrepMode::FilesWithMatches => {
             for p in &files_with_matches {
-                out.push_str(&p.display().to_string());
+                let display = display_path_for_tool(ctx, p);
+                out.push_str(&display);
                 out.push('\n');
             }
         }
         GrepMode::Count => {
             for (p, c) in &counts {
-                out.push_str(&format!("{}\t{}\n", p.display(), c));
+                let display = display_path_for_tool(ctx, p);
+                out.push_str(&format!("{}\t{}\n", display, c));
             }
         }
     }
@@ -318,6 +329,113 @@ mod tests {
                 .unwrap_err()
                 .error_kind,
             "invalid_argument"
+        );
+    }
+
+    // === RP-3: Display path and status tests ===
+
+    #[test]
+    fn grep_header_uses_searched_path_not_root() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "needle\n");
+        let out = tool_grep(&ctx, "needle", &GrepOptions::default()).unwrap();
+        assert!(
+            out.contains("searched_path=\"world\""),
+            "header must use searched_path with display path, got: {}",
+            out
+        );
+        assert!(
+            !out.contains("root="),
+            "header must not use root= field, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_header_has_status_ok_when_matches_found() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "needle\n");
+        let out = tool_grep(&ctx, "needle", &GrepOptions::default()).unwrap();
+        assert!(
+            out.contains("status=\"ok\""),
+            "header must have status=\"ok\" when matches found, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_header_has_status_no_matches_when_empty() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "haystack\n");
+        let out = tool_grep(&ctx, "needle", &GrepOptions::default()).unwrap();
+        assert!(
+            out.contains("status=\"no_matches\""),
+            "header must have status=\"no_matches\" when no matches, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_output_does_not_contain_absolute_paths() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "needle\n");
+        let opts = GrepOptions {
+            output_mode: GrepMode::Content,
+            ..GrepOptions::default()
+        };
+        let out = tool_grep(&ctx, "needle", &opts).unwrap();
+        let data_dir_str = ctx.data_dir.display().to_string();
+        assert!(
+            !out.contains(&data_dir_str),
+            "output must not contain absolute data_dir, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_files_with_matches_uses_display_path() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "needle\n");
+        let out = tool_grep(&ctx, "needle", &GrepOptions::default()).unwrap();
+        assert!(
+            out.contains("world/a.md"),
+            "files_with_matches output must use display path, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_count_mode_uses_display_path() {
+        let (_tmp, ctx) = make_ctx();
+        write(&ctx.data_dir.join("world").join("a.md"), "needle\nneedle\n");
+        let opts = GrepOptions {
+            output_mode: GrepMode::Count,
+            ..GrepOptions::default()
+        };
+        let out = tool_grep(&ctx, "needle", &opts).unwrap();
+        assert!(
+            out.contains("world/a.md\t"),
+            "count output must use display path, got: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn grep_content_mode_uses_display_path_in_lines() {
+        let (_tmp, ctx) = make_ctx();
+        write(
+            &ctx.data_dir.join("world").join("a.md"),
+            "first\nneedle here\n",
+        );
+        let opts = GrepOptions {
+            output_mode: GrepMode::Content,
+            ..GrepOptions::default()
+        };
+        let out = tool_grep(&ctx, "needle", &opts).unwrap();
+        assert!(
+            out.contains("world/a.md:2: needle here"),
+            "content lines must use display path, got: {}",
+            out
         );
     }
 }
