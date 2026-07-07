@@ -1,0 +1,14 @@
+pub mod frame_catalog;
+pub mod ocr_cleaning;
+pub mod ocr_error_log;
+pub mod ocr_line_reconstruction;
+pub mod ocr_noise_diagnostics;
+pub mod ocr_preprocessing;
+pub mod ocr_runner;
+pub mod segment_builder;
+pub mod supervisor;
+pub mod uia_text;
+pub mod video_recorder;
+pub mod win_ocr;
+pub mod window_meta_linker;
+pub mod window_snapshot;

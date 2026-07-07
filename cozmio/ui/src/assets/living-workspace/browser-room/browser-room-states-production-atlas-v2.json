@@ -1,0 +1,122 @@
+{
+  "id": "browser-room-states-production-atlas-v2",
+  "kind": "production_atlas",
+  "image": "./browser-room-states-production-atlas-v2.png",
+  "source": "generated_image",
+  "created_for": "living-workspace-workflow-theater",
+  "dimensions": {
+    "width": 1536,
+    "height": 1024
+  },
+  "grid": {
+    "columns": 3,
+    "rows": 4,
+    "frame_width": 512,
+    "frame_height": 256
+  },
+  "anchor": {
+    "x": 256,
+    "y": 220,
+    "note": "Approximate platform/path anchor for room placement. Verify after slicing."
+  },
+  "states": [
+    {
+      "index": 0,
+      "id": "idle_dim",
+      "row": 0,
+      "column": 0,
+      "duration_ms": 160
+    },
+    {
+      "index": 1,
+      "id": "wake_glow",
+      "row": 0,
+      "column": 1,
+      "duration_ms": 140
+    },
+    {
+      "index": 2,
+      "id": "screen_boot",
+      "row": 0,
+      "column": 2,
+      "duration_ms": 120
+    },
+    {
+      "index": 3,
+      "id": "browser_loading",
+      "row": 1,
+      "column": 0,
+      "duration_ms": 120
+    },
+    {
+      "index": 4,
+      "id": "content_visible",
+      "row": 1,
+      "column": 1,
+      "duration_ms": 140
+    },
+    {
+      "index": 5,
+      "id": "page_scroll_start",
+      "row": 1,
+      "column": 2,
+      "duration_ms": 120
+    },
+    {
+      "index": 6,
+      "id": "page_scroll_mid",
+      "row": 2,
+      "column": 0,
+      "duration_ms": 120
+    },
+    {
+      "index": 7,
+      "id": "analysis_tokens_low",
+      "row": 2,
+      "column": 1,
+      "duration_ms": 140
+    },
+    {
+      "index": 8,
+      "id": "analysis_tokens_high",
+      "row": 2,
+      "column": 2,
+      "duration_ms": 140
+    },
+    {
+      "index": 9,
+      "id": "document_extract",
+      "row": 3,
+      "column": 0,
+      "duration_ms": 140
+    },
+    {
+      "index": 10,
+      "id": "handoff_token_path",
+      "row": 3,
+      "column": 1,
+      "duration_ms": 140
+    },
+    {
+      "index": 11,
+      "id": "completed_calm",
+      "row": 3,
+      "column": 2,
+      "duration_ms": 180
+    }
+  ],
+  "loops": {
+    "idle": [0, 1, 0],
+    "loading": [2, 3, 4],
+    "scrolling": [5, 6, 5, 6],
+    "analyzing": [7, 8, 7, 8],
+    "handoff": [9, 10, 11],
+    "completed": [11]
+  },
+  "production_notes": [
+    "Use cross-fade or frame blending between loop groups to avoid abrupt state changes.",
+    "When transitioning to another room type, keep the platform/path layer persistent and fade only the screen, props, and effect layers.",
+    "Next asset pass should generate separate transparent layers: base, screen, agent, path_fx, floating_tokens.",
+    "This atlas intentionally avoids labels and frame numbers so it can be sliced into runtime frames."
+  ]
+}

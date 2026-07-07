@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "WakeDecision",
+  "description": "Data contract for wake decisions written by Python and read by Rust/Tauri.",
+  "type": "object",
+  "required": ["schema_version", "id", "kind", "event_id", "winner_anchor_id", "decision_type", "ranked_anchor_ids", "evidence_refs", "reason_text", "decided_at"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Schema major version for forward compatibility. Readers must reject unrecognized major versions.",
+      "default": "1"
+    },
+    "id": {
+      "type": "string",
+      "description": "Unique identifier for this wake decision."
+    },
+    "kind": {
+      "type": "string",
+      "const": "wake_decision",
+      "description": "Discriminator field identifying this record as a wake decision."
+    },
+    "event_id": {
+      "type": "string",
+      "description": "Reference to the evidence event that triggered this decision."
+    },
+    "winner_anchor_id": {
+      "type": "string",
+      "description": "ID of the anchor that won the ranking for this decision."
+    },
+    "decision_type": {
+      "type": "string",
+      "enum": ["null", "prepare", "surface"],
+      "description": "Classification of the decision outcome."
+    },
+    "ranked_anchor_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Ordered list of anchor IDs ranked by relevance."
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "List of evidence event IDs considered in this decision."
+    },
+    "reason_text": {
+      "type": "string",
+      "description": "Human-readable explanation of the decision rationale."
+    },
+    "decided_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 timestamp when the decision was made."
+    }
+  },
+  "additionalProperties": true
+}

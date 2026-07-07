@@ -86,6 +86,39 @@ bool audio_poll(AudioStats* stats) {
   return true;
 }
 
+int audio_read_raw(int32_t* out_buffer, int max_samples, AudioStats* stats) {
+  if (!i2s_running || !out_buffer || !stats) return 0;
+
+  size_t read_bytes = max_samples * sizeof(int32_t);
+  if (read_bytes > sizeof(rx_buffer)) {
+    read_bytes = sizeof(rx_buffer);
+  }
+
+  size_t bytes_read = 0;
+  esp_err_t err = i2s_read(I2S_NUM_0, rx_buffer, read_bytes, &bytes_read, pdMS_TO_TICKS(40));
+  if (err != ESP_OK || bytes_read == 0) {
+    return 0;
+  }
+
+  int samples = bytes_read / sizeof(int32_t);
+  int64_t sum_sq = 0;
+  int32_t peak = 0;
+
+  for (int i = 0; i < samples; i++) {
+    int32_t val = rx_buffer[i] >> 14;
+    sum_sq += (int64_t)val * val;
+    int32_t abs_val = val < 0 ? -val : val;
+    if (abs_val > peak) peak = abs_val;
+    out_buffer[i] = rx_buffer[i];  // raw unshifted sample
+  }
+
+  stats->frame_index = frame_counter++;
+  stats->peak = peak;
+  stats->rms = sqrtf((float)sum_sq / samples);
+
+  return samples;
+}
+
 bool audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
   if (!i2s_running) return false;
 

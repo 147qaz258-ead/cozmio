@@ -1,0 +1,51 @@
+[package]
+name = "cozmio_memory"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+log = "0.4"
+dirs = "5"
+tracing = "0.1"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.8"
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+url = "2"
+serde_yaml = "0.9"
+sha256 = "1"
+ulid = { version = "1", features = ["serde"] }
+sqlite-vec = { version = "0.1.10-alpha.3", optional = true }
+cozmio_core = { path = "../core" }
+cozmio_perception = { path = "../perception" }
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+async-trait = "0.1"
+once_cell = "1"
+regex = "1"
+anyhow = "1"
+walkdir = "2"
+base64 = "0.22"
+image = "0.25"
+tauri = { version = "2" }
+
+[dependencies.fastembed]
+version = "5"
+optional = true
+default-features = false
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = []
+vec = ["dep:sqlite-vec"]
+fastembed = ["dep:fastembed", "fastembed/hf-hub-native-tls", "fastembed/ort-download-binaries-native-tls"]
+experimental_ollama = []
+untranslated = []

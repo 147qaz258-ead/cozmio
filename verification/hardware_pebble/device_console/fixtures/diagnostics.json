@@ -1,0 +1,17 @@
+{
+  "status_server_running": true,
+  "storage": {
+    "status": "ready",
+    "mounted": true,
+    "stats_available": true,
+    "total_bytes": 32000000000,
+    "used_bytes": 10400000000,
+    "free_bytes": 21600000000
+  },
+  "session_id": "D1-250524-130522",
+  "audio_summary_available": true,
+  "audio_chunk_count": 2,
+  "audio_bytes_total": 66,
+  "has_audio_time_range": true,
+  "last_audio_error": ""
+}

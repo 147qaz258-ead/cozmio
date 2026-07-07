@@ -1,0 +1,159 @@
+.pixel-agent {
+  left: 70px;
+  top: 74px;
+  width: 44px;
+  height: 62px;
+  transform-origin: 22px 50px;
+}
+
+.pixel-agent-active {
+  animation: pixel-agent-bob 0.72s steps(2, end) infinite;
+}
+
+.pixel-agent-shadow {
+  left: 5px;
+  bottom: 0;
+  width: 34px;
+  height: 8px;
+  background: rgba(31, 41, 55, 0.14);
+}
+
+.pixel-agent-foot {
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  background: #111827;
+}
+
+.pixel-agent-foot-left {
+  left: 11px;
+}
+
+.pixel-agent-foot-right {
+  right: 11px;
+}
+
+.pixel-agent-active .pixel-agent-foot-left {
+  animation: pixel-foot-left 0.72s steps(2, end) infinite;
+}
+
+.pixel-agent-active .pixel-agent-foot-right {
+  animation: pixel-foot-right 0.72s steps(2, end) infinite;
+}
+
+.pixel-agent-body {
+  left: 10px;
+  top: 24px;
+  width: 24px;
+  height: 28px;
+  background: #111827;
+  box-shadow: 0 -4px 0 var(--agent-color);
+}
+
+.pixel-agent-belly {
+  left: 16px;
+  top: 34px;
+  width: 12px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.pixel-agent-wing {
+  top: 30px;
+  width: 8px;
+  height: 18px;
+  background: #111827;
+}
+
+.pixel-agent-wing-left {
+  left: 3px;
+}
+
+.pixel-agent-wing-right {
+  right: 3px;
+}
+
+.pixel-agent-active .pixel-agent-wing-left {
+  animation: pixel-wing-left 0.58s steps(2, end) infinite;
+}
+
+.pixel-agent-active .pixel-agent-wing-right {
+  animation: pixel-wing-right 0.58s steps(2, end) infinite;
+}
+
+.pixel-agent-head {
+  left: 8px;
+  top: 8px;
+  width: 28px;
+  height: 22px;
+  background: #111827;
+}
+
+.pixel-agent-ear {
+  top: 0;
+  width: 8px;
+  height: 12px;
+  background: #111827;
+}
+
+.pixel-agent-ear-left {
+  left: 8px;
+}
+
+.pixel-agent-ear-right {
+  right: 8px;
+}
+
+.pixel-agent-eye {
+  top: 14px;
+  width: 6px;
+  height: 6px;
+  background: #ffffff;
+  animation: pixel-eyes 3.2s steps(1, end) infinite;
+}
+
+.pixel-agent-eye-left {
+  left: 14px;
+}
+
+.pixel-agent-eye-right {
+  right: 14px;
+}
+
+.pixel-agent-beak {
+  left: 20px;
+  top: 22px;
+  width: 5px;
+  height: 5px;
+  background: #f59e0b;
+}
+
+@keyframes pixel-agent-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes pixel-foot-left {
+  0%, 100% { transform: translateX(-2px); }
+  50% { transform: translateX(2px); }
+}
+
+@keyframes pixel-foot-right {
+  0%, 100% { transform: translateX(2px); }
+  50% { transform: translateX(-2px); }
+}
+
+@keyframes pixel-wing-left {
+  0%, 100% { transform: translateX(0) translateY(0); }
+  50% { transform: translateX(-4px) translateY(2px); }
+}
+
+@keyframes pixel-wing-right {
+  0%, 100% { transform: translateX(0) translateY(0); }
+  50% { transform: translateX(4px) translateY(2px); }
+}
+
+@keyframes pixel-eyes {
+  0%, 92%, 100% { height: 6px; }
+  94%, 96% { height: 2px; transform: translateY(2px); }
+}

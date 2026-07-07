@@ -1,0 +1,48 @@
+{
+  "unit": "pixel",
+  "sprite": "./workflow-fx.sprite.png",
+  "frameSize": [128, 128],
+  "grid": {
+    "columns": 8,
+    "rows": 8
+  },
+  "anchor": [64, 64],
+  "states": {
+    "path-token": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 85,
+      "loop": true
+    },
+    "handoff-token": {
+      "row": 1,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 90,
+      "loop": true
+    },
+    "status-ring": {
+      "row": 2,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 100,
+      "loop": true
+    },
+    "screen-scanline": {
+      "row": 3,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 70,
+      "loop": true
+    },
+    "warning": {
+      "row": 4,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 110,
+      "loop": true
+    },
+    "completed": {
+      "row": 5,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 150,
+      "loop": true
+    }
+  }
+}

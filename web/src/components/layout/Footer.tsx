@@ -7,9 +7,15 @@ import { siteConfig } from "@/lib/site-config";
 const footerGroups = [
   { title: "产品", links: [
     { label: "桌面节点", href: "/desktop" },
+    { label: "Agent Finder", href: "/use" },
+    { label: "Agents", href: "/agents" },
+    { label: "项目", href: "/projects" },
+    { label: "案例", href: "/cases" },
     { label: "博客", href: "/blog" },
   ]},
   { title: "资源", links: [
+    { label: "研究基准稿", href: "/cozmio-research.html" },
+    { label: "Desktop 基准稿", href: "/cozmio-desktop.html" },
     { label: "GitHub", href: siteConfig.links.github, external: true },
     { label: "X", href: siteConfig.links.x, external: true },
   ]},

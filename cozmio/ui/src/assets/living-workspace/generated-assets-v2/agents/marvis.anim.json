@@ -1,0 +1,42 @@
+{
+  "unit": "pixel",
+  "sprite": "./marvis.sprite.png",
+  "frameSize": [128, 128],
+  "grid": {
+    "columns": 8,
+    "rows": 8
+  },
+  "anchor": [64, 112],
+  "states": {
+    "idle": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 150,
+      "loop": true
+    },
+    "loafing": {
+      "row": 1,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 150,
+      "loop": true
+    },
+    "orchestrating": {
+      "row": 2,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 95,
+      "loop": true
+    },
+    "handoff": {
+      "row": 3,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 100,
+      "loop": false
+    },
+    "error": {
+      "row": 4,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 120,
+      "loop": true
+    }
+  }
+}

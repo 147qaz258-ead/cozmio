@@ -1,0 +1,24 @@
+[package]
+name = "cozmio-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "cozmio-cli"
+path = "src/main.rs"
+
+[dependencies]
+cozmio_core = { path = "../core" }
+cozmio_memory = { path = "../memory" }
+cozmio_eval = { path = "../eval" }
+cozmio_storage = { path = "../storage" }
+relay-client = { path = "../executors/relay-client" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"

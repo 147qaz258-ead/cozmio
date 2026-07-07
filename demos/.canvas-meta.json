@@ -1,0 +1,146 @@
+{
+  "designSystemApproved": false,
+  "activePage": "ai-agent-desktop.html",
+  "version": 1,
+  "createdAt": "2026-06-22T16:42:36.501Z",
+  "updatedAt": "2026-06-22T17:11:24.063Z",
+  "frames": [
+    {
+      "id": "ai-agent-desktop",
+      "kind": "html-file",
+      "title": "Ai Agent Desktop",
+      "fileName": "ai-agent-desktop.html",
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 900,
+      "status": "active",
+      "createdAt": "2026-06-22T17:02:25.200Z",
+      "updatedAt": "2026-06-22T17:02:25.200Z"
+    }
+  ],
+  "activeFrameId": "ai-agent-desktop",
+  "tweaks": [
+    {
+      "control": "preset",
+      "group": "外观",
+      "label": "主题风格",
+      "presetOptions": [
+        {
+          "label": "暖白 (Claude)",
+          "patches": [
+            {
+              "value": "#F5F4ED",
+              "variable": "--seed-bg"
+            },
+            {
+              "value": "#141413",
+              "variable": "--seed-fg"
+            },
+            {
+              "value": "#C96442",
+              "variable": "--seed-primary"
+            },
+            {
+              "value": "#D97757",
+              "variable": "--seed-accent"
+            },
+            {
+              "value": "#FAF9F5",
+              "variable": "--seed-surface"
+            }
+          ],
+          "value": "light-warm"
+        },
+        {
+          "label": "暗色 (Night)",
+          "patches": [
+            {
+              "value": "#141413",
+              "variable": "--seed-bg"
+            },
+            {
+              "value": "#F0EEE6",
+              "variable": "--seed-fg"
+            },
+            {
+              "value": "#D97757",
+              "variable": "--seed-primary"
+            },
+            {
+              "value": "#C96442",
+              "variable": "--seed-accent"
+            },
+            {
+              "value": "#30302E",
+              "variable": "--seed-surface"
+            }
+          ],
+          "value": "dark"
+        },
+        {
+          "label": "纯白 (Minimal)",
+          "patches": [
+            {
+              "value": "#FFFFFF",
+              "variable": "--seed-bg"
+            },
+            {
+              "value": "#1A1A1A",
+              "variable": "--seed-fg"
+            },
+            {
+              "value": "#2D8A4E",
+              "variable": "--seed-primary"
+            },
+            {
+              "value": "#3AA665",
+              "variable": "--seed-accent"
+            },
+            {
+              "value": "#F8F8F8",
+              "variable": "--seed-surface"
+            }
+          ],
+          "value": "pure-white"
+        }
+      ],
+      "value": "light-warm",
+      "variable": "--appearance-preset"
+    },
+    {
+      "control": "slider",
+      "group": "形状",
+      "label": "圆角大小",
+      "max": 24,
+      "min": 4,
+      "step": 2,
+      "unit": "px",
+      "value": "12",
+      "variable": "--seed-radius"
+    },
+    {
+      "control": "select",
+      "group": "布局",
+      "label": "信息密度",
+      "options": [
+        "compact",
+        "balanced",
+        "spacious"
+      ],
+      "value": "balanced",
+      "variable": "--density-mode"
+    },
+    {
+      "control": "slider",
+      "group": "排版",
+      "label": "字号基准",
+      "max": 18,
+      "min": 12,
+      "step": 1,
+      "unit": "px",
+      "value": "14",
+      "variable": "--base-font-size"
+    }
+  ]
+}

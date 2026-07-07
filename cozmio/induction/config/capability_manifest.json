@@ -1,0 +1,48 @@
+{
+  "name": "cozmio_induction",
+  "version": "0.1.0",
+  "capabilities": [
+    {
+      "id": "rule_judge",
+      "description": "Mechanical threshold-based intervene/hold judgment on perception bus records",
+      "input": "BusGateFeaturesV1",
+      "output": "JudgmentV1 (Intervene/Hold)"
+    },
+    {
+      "id": "rule_thresholds",
+      "description": "Configurable thresholds for gate feature evaluation (dwell, switch, text delta, scroll stall, idle after burst)",
+      "input": "GateThresholdsConfig",
+      "output": "Threshold values per feature"
+    },
+    {
+      "id": "tiering",
+      "description": "Reversibility grading for foreground interventions (reversible/confirmable/irreversible)",
+      "input": "Natural language intent description",
+      "output": "TierAssignment (tier + confidence)"
+    },
+    {
+      "id": "examples",
+      "description": "Anti-example set derived from reject patterns in bus records",
+      "input": "BusRecordV1 with user_action=Reject",
+      "output": "AntiExample entries (context + rejected_action + reason)"
+    },
+    {
+      "id": "cold_start_config",
+      "description": "Cold-start strategy configuration for new users (label count target, days, auto-escalation rules)",
+      "input": "ColdStartConfig",
+      "output": "Cold-start parameters"
+    },
+    {
+      "id": "weekly_review",
+      "description": "Pull and cluster reject/missed-intervention records from the perception bus for human diagnosis",
+      "input": "Bus directory path + week offset",
+      "output": "WeeklyReview (reject_by_window, missed_by_window)"
+    }
+  ],
+  "constraints": [
+    "All changes produced as git diffs, never direct prompt modifications",
+    "No semantic judgment on user intent, importance, or urgency",
+    "No inference of task stage or workflow meaning",
+    "Output is mechanical evidence (counts, ratios, clusters), not interpretation"
+  ]
+}

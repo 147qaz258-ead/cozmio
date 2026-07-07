@@ -7,10 +7,12 @@ export type Locale = "zh" | "en";
 const copy = {
   zh: {
     nav: {
+      home: "研究",
       agents: "智能体",
       projects: "项目",
       cases: "案例",
       desktop: "桌面节点",
+      blog: "博客",
       request: "提交任务",
       submitTask: "提交任务",
       github: "GitHub",
@@ -118,10 +120,12 @@ const copy = {
   },
   en: {
     nav: {
+      home: "Research",
       agents: "Agents",
       projects: "Projects",
       cases: "Cases",
       desktop: "Desktop",
+      blog: "Blog",
       request: "Request",
       submitTask: "Submit a Task",
       github: "GitHub",

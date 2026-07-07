@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440">
+<title>Nexus — AI Agent Desktop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════
+   DESIGN TOKENS — Claude Warm Neutral Palette
+   ═══════════════════════════════════════════ */
+:root {
+  /* Seed tokens (for Nudges) */
+  --seed-bg: #F5F4ED;
+  --seed-fg: #141413;
+  --seed-primary: #C96442;
+  --seed-accent: #D97757;
+  --seed-surface: #FAF9F5;
+  --seed-radius: 12;
+
+  /* Derived tokens */
+  --bg: var(--seed-bg);
+  --surface: var(--seed-surface);
+  --fg: var(--seed-fg);
+  --fg-secondary: #5E5D59;
+  --fg-tertiary: #87867F;
+  --fg-muted: #B0AEA5;
+  --border: #E8E6DC;
+  --border-soft: #F0EEE6;
+  --accent: var(--seed-primary);
+  --accent-hover: var(--seed-accent);
+  --accent-soft: rgba(201, 100, 66, 0.08);
+  --code-bg: #1E1E1E;
+  --code-surface: #252525;
+  --success: #2D8A4E;
+  --warning: #D4A843;
+  --danger: #B53333;
+  --focus: #3898EC;
+
+  /* Traffic lights (macOS system) */
+  --tl-close: #FF5F57;
+  --tl-minimize: #FEBC2E;
+  --tl-maximize: #28C840;
+
+  /* Code syntax highlighting */
+  --code-fg: #D4D4D4;
+  --code-kw: #C586C0;
+  --code-fn: #DCDCAA;
+  --code-str: #CE9178;
+  --code-cm: #6A9955;
+  --code-num: #B5CEA8;
+  --code-ty: #4EC9B0;
+  --code-pr: #9CDCFE;
+  --code-white-50: rgba(255,255,255,0.5);
+  --code-white-40: rgba(255,255,255,0.4);
+  --code-white-18: rgba(255,255,255,0.18);
+  --code-white-08: rgba(255,255,255,0.08);
+  --code-white-06: rgba(255,255,255,0.06);
+  --code-white-04: rgba(255,255,255,0.04);
+
+  /* Surface on accent */
+  --on-accent: #FAF9F5;
+
+  /* Typography */
+  --font-display: Georgia, "Times New Roman", "Songti SC", serif;
+  --font-body: Inter, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Radius */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: calc(var(--seed-radius) * 1px);
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Shadows */
+  --ring: 0 0 0 1px var(--border);
+  --ring-hover: 0 0 0 1px #D1CFC5;
+  --shadow-sm: rgba(0,0,0,0.04) 0px 2px 8px;
+  --shadow-md: rgba(0,0,0,0.05) 0px 4px 24px;
+  --shadow-lg: rgba(0,0,0,0.08) 0px 8px 32px;
+}
+
+/* ═══════════════════════════════════════════
+   RESET & BASE
+   ═══════════════════════════════════════════ */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+button { border: none; background: none; cursor: pointer; font: inherit; color: inherit; }
+input, textarea { border: none; background: none; font: inherit; color: inherit; outline: none; }
+::selection { background: rgba(201, 100, 66, 0.18); }
+
+/* ═══════════════════════════════════════════
+   APP SHELL
+   ═══════════════════════════════════════════ */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 1440px;
+  margin: 0 auto;
+  position: relative;
+  background: var(--bg);
+}
+
+/* ─── Title Bar ─── */
+.title-bar {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-soft);
+  flex-shrink: 0;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+}
+.traffic-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transition: opacity 0.15s;
+}
+.traffic-light:hover { opacity: 0.8; }
+.tl-close { background: var(--tl-close); }
+.tl-minimize { background: var(--tl-minimize); }
+.tl-maximize { background: var(--tl-maximize); }
+.title-bar-center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.title-bar-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  letter-spacing: 0.01em;
+}
+.title-bar-model {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  background: var(--border-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+.title-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.title-bar-btn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--fg-tertiary);
+  transition: background 0.15s, color 0.15s;
+}
+.title-bar-btn:hover {
+  background: var(--border-soft);
+  color: var(--fg-secondary);
+}
+
+/* ─── Main Layout ─── */
+.main-layout {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ═══════════════════════════════════════════
+   SIDEBAR
+   ═══════════════════════════════════════════ */
+.sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--border-soft);
+  overflow: hidden;
+}
+.sidebar-header {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.new-chat-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--ring);
+  transition: box-shadow 0.15s, background 0.15s;
+  letter-spacing: 0.01em;
+}
+.new-chat-btn:hover {
+  box-shadow: var(--ring-hover);
+  background: #FFFFFF;
+}
+.new-chat-btn svg { color: var(--fg-secondary); flex-shrink: 0; }
+.new-chat-shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-family: var(--font-body);
+  letter-spacing: 0.02em;
+}
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: border-color 0.15s, background 0.15s;
+  cursor: text;
+}
+.sidebar-search:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.sidebar-search svg { color: var(--fg-muted); flex-shrink: 0; }
+.sidebar-search span {
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+/* Conversation List */
+.conversation-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px;
+}
+.conv-group-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 12px 8px 6px;
+}
+.conv-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.12s;
+  position: relative;
+  margin-bottom: 1px;
+}
+.conv-item:hover { background: var(--border-soft); }
+.conv-item.active {
+  background: var(--accent-soft);
+}
+.conv-item.active .conv-title { color: var(--fg); font-weight: 500; }
+.conv-item-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.conv-item.active .conv-item-icon { color: var(--accent); }
+.conv-content { flex: 1; min-width: 0; }
+.conv-title {
+  font-size: 13px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+.conv-preview {
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+.conv-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.conv-item:hover .conv-actions { opacity: 1; }
+.conv-action-btn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--fg-muted);
+  transition: background 0.12s, color 0.12s;
+}
+.conv-action-btn:hover {
+  background: var(--border);
+  color: var(--fg-secondary);
+}
+
+/* Sidebar Footer */
+.sidebar-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar-footer-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--fg-secondary);
+  transition: background 0.12s;
+}
+.sidebar-footer-item:hover { background: var(--border-soft); }
+.sidebar-footer-item svg { color: var(--fg-muted); flex-shrink: 0; }
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.12s;
+  margin-top: 4px;
+}
+.user-profile:hover { background: var(--border-soft); }
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-accent);
+  flex-shrink: 0;
+}
+.user-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+.user-plan { font-size: 11px; color: var(--fg-tertiary); }
+
+/* ═══════════════════════════════════════════
+   CONTENT AREA
+   ═══════════════════════════════════════════ */
+.content-area {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ═══════════════════════════════════════════
+   CHAT PANEL
+   ═══════════════════════════════════════════ */
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+.chat-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 32px 0 24px;
+}
+.chat-inner {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+.chat-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--fg);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin-bottom: 28px;
+}
+
+/* Messages */
+.message {
+  margin-bottom: 24px;
+  display: flex;
+  gap: 12px;
+}
+.message-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+.message-avatar.user {
+  background: var(--border);
+  color: var(--fg-secondary);
+}
+.message-avatar.ai {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.message-avatar svg { width: 16px; height: 16px; }
+.message-body { flex: 1; min-width: 0; }
+.message-sender {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.message-sender .name { color: var(--fg); }
+.message-sender .time {
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.message-text {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--fg);
+}
+.message-text p { margin-bottom: 8px; }
+.message-text p:last-child { margin-bottom: 0; }
+.message-text strong { font-weight: 600; }
+
+/* Inline Code Block in Chat */
+.chat-code-block {
+  background: var(--code-bg);
+  border-radius: var(--radius-sm);
+  margin: 10px 0;
+  overflow: hidden;
+}
+.chat-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--code-white-04);
+  border-bottom: 1px solid var(--code-white-06);
+}
+.chat-code-lang {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--code-white-50);
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+.chat-code-copy {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--code-white-40);
+  padding: 2px 8px;
+  border-radius: 4px;
+  transition: background 0.12s, color 0.12s;
+}
+.chat-code-copy:hover {
+  background: var(--code-white-08);
+  color: rgba(255,255,255,0.7);
+}
+.chat-code-body {
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--code-fg);
+  overflow-x: auto;
+}
+.chat-code-body .kw { color: var(--code-kw); }
+.chat-code-body .fn { color: var(--code-fn); }
+.chat-code-body .str { color: var(--code-str); }
+.chat-code-body .cm { color: var(--code-cm); }
+.chat-code-body .num { color: var(--code-num); }
+.chat-code-body .op { color: var(--code-fg); }
+.chat-code-body .ty { color: var(--code-ty); }
+.chat-code-body .pr { color: var(--code-pr); }
+
+/* Message Actions */
+.message-actions {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.message:hover .message-actions { opacity: 1; }
+.msg-action-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  transition: background 0.12s, color 0.12s;
+}
+.msg-action-btn:hover {
+  background: var(--border-soft);
+  color: var(--fg-secondary);
+}
+
+/* Thinking Indicator */
+.thinking-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  margin-top: 16px;
+  width: fit-content;
+}
+.thinking-dots {
+  display: flex;
+  gap: 4px;
+}
+.thinking-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.4;
+  animation: thinkingPulse 1.4s infinite;
+}
+.thinking-dot:nth-child(2) { animation-delay: 0.2s; }
+.thinking-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes thinkingPulse {
+  0%, 100% { opacity: 0.3; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.thinking-text {
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  font-style: italic;
+}
+
+/* ═══════════════════════════════════════════
+   INPUT COMPOSER
+   ═══════════════════════════════════════════ */
+.input-composer {
+  padding: 0 32px 24px;
+}
+.input-inner {
+  max-width: 680px;
+  margin: 0 auto;
+}
+.input-card {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--ring), var(--shadow-sm);
+  overflow: hidden;
+  transition: box-shadow 0.2s;
+}
+.input-card:focus-within {
+  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-sm);
+}
+.input-textarea {
+  width: 100%;
+  padding: 14px 18px 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--fg);
+  resize: none;
+  min-height: 44px;
+  max-height: 132px;
+}
+.input-textarea::placeholder { color: var(--fg-muted); }
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px 8px;
+  gap: 4px;
+}
+.input-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--fg-tertiary);
+  transition: background 0.12s, color 0.12s;
+  letter-spacing: 0.01em;
+}
+.input-tool-btn:hover {
+  background: var(--border-soft);
+  color: var(--fg-secondary);
+}
+.input-tool-btn svg { flex-shrink: 0; }
+.input-tool-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.input-spacer { flex: 1; }
+.send-btn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: background 0.15s, transform 0.1s;
+}
+.send-btn:hover { background: var(--accent-hover); }
+.send-btn:active { transform: scale(0.95); }
+.input-hint {
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-top: 8px;
+  letter-spacing: 0.01em;
+}
+.input-hint kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-family: var(--font-body);
+  background: var(--border-soft);
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  margin: 0 2px;
+}
+
+/* ═══════════════════════════════════════════
+   ARTIFACTS PANEL
+   ═══════════════════════════════════════════ */
+.artifacts-panel {
+  width: 440px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--border-soft);
+}
+.artifacts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  flex-shrink: 0;
+}
+.artifacts-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.artifacts-title svg { color: var(--fg-tertiary); }
+.artifacts-actions {
+  display: flex;
+  gap: 2px;
+}
+.artifact-action-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  transition: background 0.12s, color 0.12s;
+}
+.artifact-action-btn:hover {
+  background: var(--border-soft);
+  color: var(--fg-secondary);
+}
+
+/* Tabs */
+.artifacts-tabs {
+  display: flex;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-soft);
+  flex-shrink: 0;
+}
+.artifact-tab {
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  position: relative;
+  transition: color 0.15s;
+  letter-spacing: 0.01em;
+}
+.artifact-tab:hover { color: var(--fg-secondary); }
+.artifact-tab.active {
+  color: var(--fg);
+}
+.artifact-tab.active::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 14px;
+  right: 14px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+.artifact-tab-badge {
+  font-size: 10px;
+  font-weight: 500;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 6px;
+  letter-spacing: 0.02em;
+}
+
+/* Code Content */
+.artifact-content {
+  flex: 1;
+  overflow: auto;
+}
+.artifact-code {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.artifact-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: var(--code-bg);
+  border-bottom: 1px solid var(--code-white-06);
+}
+.artifact-code-filename {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--code-white-50);
+  letter-spacing: 0.01em;
+}
+.artifact-code-actions {
+  display: flex;
+  gap: 4px;
+}
+.artifact-code-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--code-white-50);
+  transition: background 0.12s, color 0.12s;
+  letter-spacing: 0.02em;
+}
+.artifact-code-btn:hover {
+  background: var(--code-white-08);
+  color: rgba(255,255,255,0.8);
+}
+.artifact-code-btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.artifact-code-btn.primary:hover {
+  background: var(--accent-hover);
+}
+.artifact-code-body {
+  flex: 1;
+  background: var(--code-bg);
+  padding: 16px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--code-fg);
+  counter-reset: line;
+}
+.code-line {
+  display: flex;
+  min-height: 21px;
+}
+.code-line-num {
+  width: 36px;
+  flex-shrink: 0;
+  text-align: right;
+  padding-right: 16px;
+  color: var(--code-white-18);
+  user-select: none;
+  font-size: 12px;
+}
+.code-line-content { flex: 1; white-space: pre; }
+
+/* Diff Lines */
+.code-line.diff-add {
+  background: rgba(45, 138, 78, 0.12);
+  border-left: 3px solid var(--success);
+  margin-left: -3px;
+  padding-left: 3px;
+}
+.code-line.diff-remove {
+  background: rgba(181, 51, 51, 0.1);
+  border-left: 3px solid var(--danger);
+  margin-left: -3px;
+  padding-left: 3px;
+}
+.code-line.diff-add .code-line-num { color: #4a9e6a; }
+.code-line.diff-remove .code-line-num { color: #c06060; }
+
+/* Artifact Status Bar */
+.artifact-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+}
+.artifact-status-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.artifact-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  display: inline-block;
+  margin-right: 4px;
+}
+
+/* ═══════════════════════════════════════════
+   COMMAND PALETTE
+   ═══════════════════════════════════════════ */
+.command-palette-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(20, 20, 19, 0.25);
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18vh;
+  z-index: 100;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.command-palette {
+  width: 560px;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--border);
+  overflow: hidden;
+  animation: slideUp 0.2s ease-out;
+}
+@keyframes slideUp { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+.cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.cmd-search svg { color: var(--fg-muted); flex-shrink: 0; }
+.cmd-search-input {
+  flex: 1;
+  font-size: 15px;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+.cmd-search-input::placeholder { color: var(--fg-muted); }
+.cmd-search-kbd {
+  font-size: 11px;
+  color: var(--fg-muted);
+  background: var(--border-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  font-family: var(--font-body);
+}
+.cmd-results {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+}
+.cmd-group-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 8px 12px 4px;
+}
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.cmd-item:hover, .cmd-item.selected { background: var(--border-soft); }
+.cmd-item-icon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg-secondary);
+  flex-shrink: 0;
+}
+.cmd-item.selected .cmd-item-icon { background: var(--accent-soft); color: var(--accent); }
+.cmd-item-text { flex: 1; }
+.cmd-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+  line-height: 1.3;
+}
+.cmd-item-desc {
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  margin-top: 1px;
+}
+.cmd-item-shortcut {
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  background: var(--bg);
+  padding: 2px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+}
+.cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.cmd-footer-hints {
+  display: flex;
+  gap: 12px;
+}
+.cmd-footer-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.cmd-footer-hint kbd {
+  font-size: 10px;
+  font-family: var(--font-body);
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+
+/* ═══════════════════════════════════════════
+   SCROLLBAR
+   ═══════════════════════════════════════════ */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover { background: #D1CFC5; }
+
+/* ═══════════════════════════════════════════
+   INTERACTIVE STATES
+   ═══════════════════════════════════════════ */
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ═══════════════════════════════════════
+       TITLE BAR
+       ═══════════════════════════════════════ -->
+  <div class="title-bar" data-component="title-bar">
+    <div class="traffic-lights">
+      <div class="traffic-light tl-close"></div>
+      <div class="traffic-light tl-minimize"></div>
+      <div class="traffic-light tl-maximize"></div>
+    </div>
+    <div class="title-bar-center">
+      <span class="title-bar-label">组件重构讨论</span>
+      <span class="title-bar-model">Nexus-4 Pro</span>
+    </div>
+    <div class="title-bar-actions">
+      <button class="title-bar-btn" title="分享">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+      </button>
+      <button class="title-bar-btn" title="Artifacts">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      </button>
+      <button class="title-bar-btn" title="设置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════
+       MAIN CONTENT
+       ═══════════════════════════════════════ -->
+  <main class="main-layout" data-component="main-layout">
+
+    <!-- ─── Sidebar ─── -->
+    <nav class="sidebar" data-component="sidebar" aria-label="对话列表">
+      <div class="sidebar-header">
+        <button class="new-chat-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="14"/><line x1="9" y1="11" x2="15" y2="11"/></svg>
+          <span>新建对话</span>
+          <span class="new-chat-shortcut">⌘N</span>
+        </button>
+        <div class="sidebar-search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>搜索对话...</span>
+        </div>
+      </div>
+
+      <div class="conversation-list">
+        <!-- Today -->
+        <div class="conv-group-label">今天</div>
+        <div class="conv-item active">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">组件重构讨论</div>
+            <div class="conv-preview">帮我重构这个 Dashboard 组件...</div>
+          </div>
+        </div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">API 端点设计方案</div>
+            <div class="conv-preview">REST vs GraphQL 对比分析</div>
+          </div>
+          <div class="conv-actions">
+            <button class="conv-action-btn" title="更多">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">Dashboard 布局优化</div>
+            <div class="conv-preview">数据卡片响应式方案</div>
+          </div>
+          <div class="conv-actions">
+            <button class="conv-action-btn" title="更多">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Yesterday -->
+        <div class="conv-group-label">昨天</div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">用户认证流程设计</div>
+            <div class="conv-preview">OAuth 2.0 + 多因素认证</div>
+          </div>
+          <div class="conv-actions">
+            <button class="conv-action-btn" title="更多">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">数据库 Schema 迁移</div>
+            <div class="conv-preview">PostgreSQL 到 PlanetScale</div>
+          </div>
+          <div class="conv-actions">
+            <button class="conv-action-btn" title="更多">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 上周 -->
+        <div class="conv-group-label">上周</div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">设计系统 Token 规范</div>
+            <div class="conv-preview">色彩、间距、字体系统化</div>
+          </div>
+        </div>
+        <div class="conv-item">
+          <div class="conv-item-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div class="conv-content">
+            <div class="conv-title">WebSocket 实时推送方案</div>
+            <div class="conv-preview">消息推送与状态同步</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-footer-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置</span>
+        </div>
+        <div class="user-profile">
+          <div class="user-avatar">C</div>
+          <div>
+            <div class="user-name">Chen Wei</div>
+            <div class="user-plan">Pro Plan</div>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ─── Content Area ─── -->
+    <div class="content-area">
+
+      <!-- ─── Chat Panel ─── -->
+      <section class="chat-panel" data-component="chat-panel" aria-label="对话区域">
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <h1 class="chat-title">组件重构讨论</h1>
+
+            <!-- User Message 1 -->
+            <div class="message">
+              <div class="message-avatar user">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="message-body">
+                <div class="message-sender">
+                  <span class="name">你</span>
+                  <span class="time">14:32</span>
+                </div>
+                <div class="message-text">
+                  <p>帮我重构这个 Dashboard 组件，主要目标是提升可读性和维护性。现在的代码里 inline style 太多了，而且数据获取逻辑和 UI 渲染混在一起。</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI Message 1 -->
+            <div class="message">
+              <div class="message-avatar ai">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <div class="message-body">
+                <div class="message-sender">
+                  <span class="name">Nexus</span>
+                  <span class="time">14:32</span>
+                </div>
+                <div class="message-text">
+                  <p>分析了你的组件结构，我发现三个主要的改进方向：</p>
+                  <p><strong>关注点分离</strong> — 将数据获取逻辑抽取到自定义 Hook 中，UI 组件只负责渲染。<strong>样式统一</strong> — 用 CSS Modules 替代 inline style，确保设计 Token 的一致性。<strong>类型安全</strong> — 为 Props 和数据添加严格的 TypeScript 类型定义。</p>
+                  <p>重构后的代码已经在右侧 Artifacts 面板中展示。主要改动包括：</p>
+                </div>
+                <div class="chat-code-block">
+                  <div class="chat-code-header">
+                    <span class="chat-code-lang">useMetrics.ts</span>
+                    <button class="chat-code-copy">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      复制
+                    </button>
+                  </div>
+                  <div class="chat-code-body">
+<span class="kw">export function</span> <span class="fn">useMetrics</span>(<span class="pr">period</span>: <span class="ty">TimePeriod</span>) {
+  <span class="kw">const</span> [<span class="pr">data</span>, <span class="fn">setData</span>] = <span class="fn">useState</span>&lt;<span class="ty">Metric</span>[]&gt;([]);
+  <span class="kw">const</span> [<span class="pr">loading</span>, <span class="fn">setLoading</span>] = <span class="fn">useState</span>(<span class="num">true</span>);
+
+  <span class="fn">useEffect</span>(() =&gt; {
+    <span class="fn">fetchMetrics</span>(<span class="pr">period</span>).<span class="fn">then</span>(<span class="pr">res</span> =&gt; {
+      <span class="fn">setData</span>(<span class="pr">res</span>.<span class="pr">metrics</span>);
+      <span class="fn">setLoading</span>(<span class="num">false</span>);
+    });
+  }, [<span class="pr">period</span>]);
+
+  <span class="kw">return</span> { <span class="pr">data</span>, <span class="pr">loading</span> };
+}</div>
+                </div>
+                <div class="message-actions">
+                  <button class="msg-action-btn" title="复制">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  </button>
+                  <button class="msg-action-btn" title="重新生成">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  </button>
+                  <button class="msg-action-btn" title="点赞">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- User Message 2 -->
+            <div class="message">
+              <div class="message-avatar user">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="message-body">
+                <div class="message-sender">
+                  <span class="name">你</span>
+                  <span class="time">14:35</span>
+                </div>
+                <div class="message-text">
+                  <p>很好，能加上错误处理和加载骨架屏吗？另外性能指标的图表组件也想一起优化。</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI Message 2 (thinking) -->
+            <div class="message">
+              <div class="message-avatar ai">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <div class="message-body">
+                <div class="message-sender">
+                  <span class="name">Nexus</span>
+                  <span class="time">14:35</span>
+                </div>
+                <div class="message-text">
+                  <p>正在分析组件的依赖关系和数据流模式。我会添加三个关键改进：ErrorBoundary 包裹、Suspense 骨架屏、以及 useMemo 优化图表渲染性能。</p>
+                </div>
+                <div class="thinking-indicator">
+                  <div class="thinking-dots">
+                    <div class="thinking-dot"></div>
+                    <div class="thinking-dot"></div>
+                    <div class="thinking-dot"></div>
+                  </div>
+                  <span class="thinking-text">正在生成 Artifacts 预览...</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Input Composer -->
+        <div class="input-composer" data-component="input-composer">
+          <div class="input-inner">
+            <div class="input-card">
+              <textarea class="input-textarea" rows="1" placeholder="输入消息，或粘贴代码让 Agent 分析..." aria-label="消息输入"></textarea>
+              <div class="input-toolbar">
+                <button class="input-tool-btn" title="添加附件">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  附件
+                </button>
+                <button class="input-tool-btn" title="代码块">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                  代码
+                </button>
+                <button class="input-tool-btn active" title="工具">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  Agent
+                </button>
+                <button class="input-tool-btn" title="选择模型">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                  Nexus-4
+                </button>
+                <div class="input-spacer"></div>
+                <button class="send-btn" title="发送">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="input-hint">
+              <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · <kbd>⌘</kbd> + <kbd>K</kbd> 命令面板
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Artifacts Panel ─── -->
+      <aside class="artifacts-panel" data-component="artifacts-panel" aria-label="Artifacts 预览">
+        <div class="artifacts-header">
+          <div class="artifacts-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            Dashboard.tsx
+          </div>
+          <div class="artifacts-actions">
+            <button class="artifact-action-btn" title="在新窗口打开">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            </button>
+            <button class="artifact-action-btn" title="关闭面板">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="artifacts-tabs">
+          <button class="artifact-tab">Preview</button>
+          <button class="artifact-tab active">Code<span class="artifact-tab-badge">3 diff</span></button>
+          <button class="artifact-tab">Terminal</button>
+        </div>
+
+        <div class="artifact-content">
+          <div class="artifact-code">
+            <div class="artifact-code-toolbar">
+              <span class="artifact-code-filename">src/components/Dashboard.tsx</span>
+              <div class="artifact-code-actions">
+                <button class="artifact-code-btn">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  复制
+                </button>
+                <button class="artifact-code-btn primary">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  Accept All
+                </button>
+              </div>
+            </div>
+            <div class="artifact-code-body">
+<div class="code-line"><span class="code-line-num">1</span><span class="code-line-content"><span class="kw">import</span> { <span class="pr">useMemo</span>, <span class="pr">Suspense</span> } <span class="kw">from</span> <span class="str">'react'</span>;</span></div>
+<div class="code-line"><span class="code-line-num">2</span><span class="code-line-content"><span class="kw">import</span> { <span class="ty">ErrorBoundary</span> } <span class="kw">from</span> <span class="str">'./ErrorBoundary'</span>;</span></div>
+<div class="code-line"><span class="code-line-num">3</span><span class="code-line-content"><span class="kw">import</span> { <span class="fn">useMetrics</span> } <span class="kw">from</span> <span class="str">'./hooks/useMetrics'</span>;</span></div>
+<div class="code-line"><span class="code-line-num">4</span><span class="code-line-content"><span class="kw">import</span> { <span class="ty">Skeleton</span>, <span class="ty">MetricCard</span>, <span class="ty">Chart</span> } <span class="kw">from</span> <span class="str">'./ui'</span>;</span></div>
+<div class="code-line"><span class="code-line-num">5</span><span class="code-line-content"></span></div>
+<div class="code-line"><span class="code-line-num">6</span><span class="code-line-content"><span class="cm">// 性能指标数据类型</span></span></div>
+<div class="code-line"><span class="code-line-num">7</span><span class="code-line-content"><span class="kw">interface</span> <span class="ty">Metric</span> {</span></div>
+<div class="code-line"><span class="code-line-num">8</span><span class="code-line-content">  <span class="pr">id</span>: <span class="ty">string</span>;</span></div>
+<div class="code-line"><span class="code-line-num">9</span><span class="code-line-content">  <span class="pr">label</span>: <span class="ty">string</span>;</span></div>
+<div class="code-line"><span class="code-line-num">10</span><span class="code-line-content">  <span class="pr">value</span>: <span class="ty">number</span>;</span></div>
+<div class="code-line"><span class="code-line-num">11</span><span class="code-line-content">  <span class="pr">trend</span>: <span class="str">'up'</span> | <span class="str">'down'</span> | <span class="str">'flat'</span>;</span></div>
+<div class="code-line"><span class="code-line-num">12</span><span class="code-line-content">  <span class="pr">delta</span>: <span class="ty">number</span>;</span></div>
+<div class="code-line"><span class="code-line-num">13</span><span class="code-line-content">}</span></div>
+<div class="code-line"><span class="code-line-num">14</span><span class="code-line-content"></span></div>
+<div class="code-line diff-remove"><span class="code-line-num">15</span><span class="code-line-content"><span class="cm">// - 旧：inline style + 混合逻辑</span></span></div>
+<div class="code-line diff-remove"><span class="code-line-num">16</span><span class="code-line-content"><span class="kw">export function</span> <span class="fn">Dashboard</span>() {</span></div>
+<div class="code-line diff-remove"><span class="code-line-num">17</span><span class="code-line-content">  <span class="kw">const</span> [<span class="pr">data</span>, <span class="fn">setData</span>] = <span class="fn">useState</span>([]);</span></div>
+<div class="code-line diff-remove"><span class="code-line-num">18</span><span class="code-line-content">  <span class="kw">const</span> [<span class="pr">loading</span>, <span class="fn">setLoading</span>] = <span class="fn">useState</span>(<span class="num">true</span>);</span></div>
+<div class="code-line diff-add"><span class="code-line-num">15</span><span class="code-line-content"><span class="cm">// + 新：关注点分离 + 骨架屏</span></span></div>
+<div class="code-line diff-add"><span class="code-line-num">16</span><span class="code-line-content"><span class="kw">export function</span> <span class="fn">Dashboard</span>({ <span class="pr">period</span> }: <span class="ty">Props</span>) {</span></div>
+<div class="code-line diff-add"><span class="code-line-num">17</span><span class="code-line-content">  <span class="kw">const</span> { <span class="pr">data</span>, <span class="pr">loading</span> } = <span class="fn">useMetrics</span>(<span class="pr">period</span>);</span></div>
+<div class="code-line"><span class="code-line-num">18</span><span class="code-line-content"></span></div>
+<div class="code-line diff-add"><span class="code-line-num">19</span><span class="code-line-content">  <span class="kw">const</span> <span class="pr">sorted</span> = <span class="fn">useMemo</span>(</span></div>
+<div class="code-line diff-add"><span class="code-line-num">20</span><span class="code-line-content">    () =&gt; <span class="pr">data</span>.<span class="fn">sort</span>((<span class="pr">a</span>, <span class="pr">b</span>) =&gt; <span class="pr">b</span>.<span class="pr">value</span> - <span class="pr">a</span>.<span class="pr">value</span>),</span></div>
+<div class="code-line diff-add"><span class="code-line-num">21</span><span class="code-line-content">    [<span class="pr">data</span>]</span></div>
+<div class="code-line diff-add"><span class="code-line-num">22</span><span class="code-line-content">  );</span></div>
+<div class="code-line"><span class="code-line-num">23</span><span class="code-line-content"></span></div>
+<div class="code-line"><span class="code-line-num">24</span><span class="code-line-content">  <span class="kw">return</span> (</span></div>
+<div class="code-line"><span class="code-line-num">25</span><span class="code-line-content">    &lt;<span class="ty">ErrorBoundary</span> <span class="pr">fallback</span>={&lt;<span class="ty">ErrorFallback</span> /&gt;}&gt;</span></div>
+<div class="code-line"><span class="code-line-num">26</span><span class="code-line-content">      &lt;<span class="ty">Suspense</span> <span class="pr">fallback</span>={&lt;<span class="ty">Skeleton</span> /&gt;}&gt;</span></div>
+<div class="code-line"><span class="code-line-num">27</span><span class="code-line-content">        &lt;<span class="kw">div</span> <span class="pr">className</span>=<span class="str">styles.grid</span>&gt;</span></div>
+<div class="code-line"><span class="code-line-num">28</span><span class="code-line-content">          {<span class="pr">sorted</span>.<span class="fn">map</span>((<span class="pr">m</span>) =&gt; (</span></div>
+<div class="code-line"><span class="code-line-num">29</span><span class="code-line-content">            &lt;<span class="ty">MetricCard</span> <span class="pr">key</span>={<span class="pr">m</span>.<span class="pr">id</span>} {...<span class="pr">m</span>} /&gt;</span></div>
+<div class="code-line"><span class="code-line-num">30</span><span class="code-line-content">          ))}</span></div>
+<div class="code-line"><span class="code-line-num">31</span><span class="code-line-content">          &lt;<span class="ty">Chart</span> <span class="pr">data</span>={<span class="pr">sorted</span>} <span class="pr">type</span>=<span class="str">"area"</span> /&gt;</span></div>
+<div class="code-line"><span class="code-line-num">32</span><span class="code-line-content">        &lt;/<span class="kw">div</span>&gt;</span></div>
+<div class="code-line"><span class="code-line-num">33</span><span class="code-line-content">      &lt;/<span class="ty">Suspense</span>&gt;</span></div>
+<div class="code-line"><span class="code-line-num">34</span><span class="code-line-content">    &lt;/<span class="ty">ErrorBoundary</span>&gt;</span></div>
+<div class="code-line"><span class="code-line-num">35</span><span class="code-line-content">  );</span></div>
+<div class="code-line"><span class="code-line-num">36</span><span class="code-line-content">}</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="artifact-status">
+          <div class="artifact-status-left">
+            <span><span class="artifact-status-dot"></span>TypeScript</span>
+            <span>36 行</span>
+            <span>3 处变更</span>
+          </div>
+          <span>v2 — 重构版本</span>
+        </div>
+      </aside>
+
+    </div>
+  </main>
+
+  <!-- ═══════════════════════════════════════
+       COMMAND PALETTE (Overlay)
+       ═══════════════════════════════════════ -->
+  <div class="command-palette-overlay" data-component="command-palette" role="dialog" aria-label="命令面板">
+    <div class="command-palette">
+      <div class="cmd-search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="cmd-search-input" type="text" placeholder="搜索命令、对话或操作..." value="" aria-label="搜索命令">
+        <span class="cmd-search-kbd">ESC</span>
+      </div>
+      <div class="cmd-results">
+        <div class="cmd-group-label">快速操作</div>
+        <div class="cmd-item selected">
+          <div class="cmd-item-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="14"/><line x1="9" y1="11" x2="15" y2="11"/></svg>
+          </div>
+          <div class="cmd-item-text">
+            <div class="cmd-item-title">新建对话</div>
+            <div class="cmd-item-desc">开始一个新的 Agent 对话</div>
+          </div>
+          <span class="cmd-item-shortcut">⌘N</span>
+        </div>
+        <div class="cmd-item">
+          <div class="cmd-item-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </div>
+          <div class="cmd-item-text">
+            <div class="cmd-item-title">粘贴代码片段</div>
+            <div class="cmd-item-desc">从剪贴板导入代码并分析</div>
+          </div>
+          <span class="cmd-item-shortcut">⌘V</span>
+        </div>
+        <div class="cmd-item">
+          <div class="cmd-item-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </div>
+          <div class="cmd-item-text">
+            <div class="cmd-item-title">切换 Artifacts 面板</div>
+            <div class="cmd-item-desc">显示或隐藏右侧预览面板</div>
+          </div>
+          <span class="cmd-item-shortcut">⌘.</span>
+        </div>
+
+        <div class="cmd-group-label">Agent 工具</div>
+        <div class="cmd-item">
+          <div class="cmd-item-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          </div>
+          <div class="cmd-item-text">
+            <div class="cmd-item-title">运行终端命令</div>
+            <div class="cmd-item-desc">在内置终端中执行 Shell 命令</div>
+          </div>
+          <span class="cmd-item-shortcut">⌘⇧T</span>
+        </div>
+        <div class="cmd-item">
+          <div class="cmd-item-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+          </div>
+          <div class="cmd-item-text">
+            <div class="cmd-item-title">切换模型</div>
+            <div class="cmd-item-desc">在 Nexus-4、Nexus-4 Mini、Nexus-3.5 间切换</div>
+          </div>
+          <span class="cmd-item-shortcut">⌘⇧M</span>
+        </div>
+      </div>
+      <div class="cmd-footer">
+        <div class="cmd-footer-hints">
+          <span class="cmd-footer-hint"><kbd>↑</kbd><kbd>↓</kbd> 导航</span>
+          <span class="cmd-footer-hint"><kbd>↵</kbd> 选择</span>
+          <span class="cmd-footer-hint"><kbd>ESC</kbd> 关闭</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// Textarea auto-resize
+const textarea = document.querySelector('.input-textarea');
+if (textarea) {
+  textarea.addEventListener('input', function() {
+    this.style.height = 'auto';
+    this.style.height = Math.min(this.scrollHeight, 132) + 'px';
+  });
+}
+
+// Command palette close on overlay click
+const overlay = document.querySelector('.command-palette-overlay');
+if (overlay) {
+  overlay.addEventListener('click', function(e) {
+    if (e.target === this) {
+      this.style.display = 'none';
+    }
+  });
+}
+
+// Keyboard shortcut to toggle command palette
+document.addEventListener('keydown', function(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+    e.preventDefault();
+    const palette = document.querySelector('.command-palette-overlay');
+    if (palette) {
+      if (palette.style.display === 'flex') {
+        palette.style.display = 'none';
+      } else {
+        palette.style.display = 'flex';
+        palette.style.animation = 'fadeIn 0.15s ease-out';
+        palette.querySelector('.command-palette').style.animation = 'slideUp 0.2s ease-out';
+        palette.querySelector('.cmd-search-input').focus();
+      }
+    }
+  }
+  if (e.key === 'Escape') {
+    const palette = document.querySelector('.command-palette-overlay');
+    if (palette) palette.style.display = 'none';
+  }
+});
+
+// Tab switching
+document.querySelectorAll('.artifact-tab').forEach(tab => {
+  tab.addEventListener('click', function() {
+    document.querySelectorAll('.artifact-tab').forEach(t => t.classList.remove('active'));
+    this.classList.add('active');
+  });
+});
+</script>
+
+</body>
+</html>

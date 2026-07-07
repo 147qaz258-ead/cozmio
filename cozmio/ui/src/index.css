@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+/* ========================================
+   COZMIO - Warm Paper UI Design Tokens
+   Extracted from existing styles.css
+   ======================================== */
+
+@theme {
+  /* Brand Colors */
+  --color-primary: #C96442;
+  --color-primary-hover: #D97757;
+  --color-primary-soft: oklch(0.62 0.12 28 / 0.08);
+
+  /* Semantic Colors */
+  --color-success: #2D8A4E;
+  --color-warning: #D4A843;
+  --color-danger: #B53333;
+  --color-focus: #3898EC;
+
+  /* Background & Surface */
+  --color-bg: #EDEBE4;
+  --color-surface: #FFFCF6;
+
+  /* Foreground hierarchy */
+  --color-fg: #141413;
+  --color-fg-secondary: #5E5D59;
+  --color-fg-tertiary: #6E6D66;
+  --color-fg-muted: #9A9891;
+
+  /* Borders */
+  --color-border: #DAD7CC;
+  --color-border-soft: #EAE7DA;
+
+  /* Warm neutrals from existing design */
+  --color-warm-50: #FFFCF6;
+  --color-warm-100: #EDEBE4;
+  --color-warm-200: #E3E0D5;
+  --color-warm-300: #DAD7CC;
+  --color-warm-400: #C8C5BA;
+  --color-warm-500: #87867f;
+  --color-warm-600: #5e5850;
+  --color-warm-700: #3a3832;
+  --color-warm-800: #24211d;
+  --color-warm-900: #1f1f1f;
+  --color-warm-950: #141413;
+
+  /* Sidebar brand text */
+  --color-brand: #24211d;
+
+  /* Border radius tokens */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  /* Font family */
+  --font-sans: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Tone accent colors for presence-driven UI */
+  --color-tone-online: #34c759;
+  --color-tone-working: #0a84ff;
+  --color-tone-attention: #ff9f0a;
+  --color-tone-degraded: #ff3b30;
+  --color-tone-offline: #cc6a6a;
+  --color-tone-unknown: #8e8e93;
+}
+
+/* ========================================
+   shadcn/ui CSS Variable Mapping
+   Maps Cozmio warm paper palette to shadcn's
+   expected variable names for component theming.
+   ======================================== */
+:root {
+  --background: #EDEBE4;
+  --foreground: #141413;
+  --card: #FFFCF6;
+  --card-foreground: #141413;
+  --popover: #FFFCF6;
+  --popover-foreground: #141413;
+  --primary: #C96442;
+  --primary-foreground: #ffffff;
+  --secondary: #E3E0D5;
+  --secondary-foreground: #24211d;
+  --muted: #E3E0D5;
+  --muted-foreground: #5E5D59;
+  --accent: #E3E0D5;
+  --accent-foreground: #24211d;
+  --destructive: #B53333;
+  --destructive-foreground: #ffffff;
+  --border: #DAD7CC;
+  --input: #DAD7CC;
+  --ring: #C96442;
+  --chart-1: #C96442;
+  --chart-2: #2D8A4E;
+  --chart-3: #D4A843;
+  --chart-4: #3898EC;
+  --chart-5: #87867F;
+  --radius: 0.5rem;
+}
+
+/* Base layer */
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--color-bg);
+    color: var(--color-fg);
+    height: 100vh;
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    height: 100%;
+  }
+
+  .scrollbar-transient {
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .scrollbar-transient.is-scrolling {
+    scrollbar-color: rgb(135 134 127 / 0.45) transparent;
+  }
+
+  .scrollbar-transient::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .scrollbar-transient::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-transient::-webkit-scrollbar-thumb {
+    min-height: 40px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+    background-color: transparent;
+    transition: background-color 180ms ease-out;
+  }
+
+  .scrollbar-transient.is-scrolling::-webkit-scrollbar-thumb {
+    background-color: rgb(135 134 127 / 0.45);
+  }
+}

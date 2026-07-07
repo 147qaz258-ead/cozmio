@@ -1,60 +1,42 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod agent_model_router;
-mod agent_query_api;
-mod app_running;
-mod archive;
-mod built_in_source_adapter;
-mod chat_commands;
-mod claude_code_observer;
+mod agent_contract;
 mod commands;
 mod config;
-mod context_budget;
-mod context_budget_gate;
-mod context_budget_runtime;
-mod context_compactor;
-mod daily_context_summary;
-mod eval_commands;
-mod evaluation;
-mod experience_recorder;
-mod external_task_trace;
-mod fact_stream;
 mod hardware_pebble;
-mod logging;
-#[cfg(feature = "legacy_popup_loop")]
-mod main_loop;
-mod memory_commands;
-mod memory_consolidation;
-mod memory_curator;
-mod memory_runtime;
-mod mini_window;
-mod model_call_coordinator;
-mod model_client;
-mod model_run_trace;
-mod model_route_registry;
-mod notification_manager;
-mod permission_budget;
-mod protocol_handler;
-mod recall_agent;
-mod relay_bridge;
-mod resource_probe;
-mod run_guide;
+mod injective;
+mod injective_adapter;
+mod integration_commands;
+mod integration_registry;
+mod integration_types;
+mod maintenance;
+mod projects;
+mod relay;
 mod runtime;
-mod runtime_data_contract;
-mod runtime_state;
-mod screen_memory;
-mod skill_profile_store;
-mod stage1_report;
-mod subagent;
-mod project_memory;
-mod trace_journal;
-mod trace_ledger;
-mod tray;
-mod types;
-mod ui_state;
-mod updater;
-mod window_monitor;
-mod world_projector;
+mod utils;
+
+use cozmio_consolidation as consolidation;
+use cozmio_context as context;
+use cozmio_coordinator as coordinator;
+use cozmio_core::errors;
+use cozmio_core::logging;
+use cozmio_core::traces;
+use cozmio_curator as curator;
+use cozmio_eval as evaluation;
+use cozmio_executors as executors;
+use cozmio_fact_stream as fact_stream;
+use cozmio_hooks as hooks;
+use cozmio_mcp as mcp;
+use cozmio_memory as memory;
+use cozmio_observer as observer;
+use cozmio_perception as perception;
+use cozmio_query as query;
+use cozmio_recall as recall;
+use cozmio_skills as skills;
+use cozmio_sources as sources;
+use cozmio_subagent as subagent;
+use cozmio_tools as tools;
+use cozmio_world as world;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -63,6 +45,10 @@ use std::sync::{Mutex, OnceLock};
 
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+pub fn get_app_handle() -> Option<&'static tauri::AppHandle> {
+    APP_HANDLE.get()
+}
+
 fn get_log_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -70,14 +56,29 @@ fn get_log_path() -> PathBuf {
         .join("cozmio.log")
 }
 
+fn get_jsonl_log_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("cozmio")
+        .join("output")
+        .join("logs")
+        .join("cozmio.jsonl")
+}
+
 fn setup_file_logging() {
     // 创建日志目录
     if let Some(log_dir) = get_log_path().parent() {
         let _ = std::fs::create_dir_all(log_dir);
     }
+    // 创建 JSONL 日志目录
+    if let Some(jsonl_dir) = get_jsonl_log_path().parent() {
+        let _ = std::fs::create_dir_all(jsonl_dir);
+    }
 
     // 使用 Mutex 包装文件句柄，确保线程安全
     static LOG_FILE: OnceLock<Mutex<File>> = OnceLock::new();
+    // JSONL 日志文件句柄
+    static JSONL_FILE: OnceLock<Mutex<File>> = OnceLock::new();
 
     // 打开文件用于写入（截断模式，每次启动清空）
     if let Ok(file) = OpenOptions::new()
@@ -87,6 +88,15 @@ fn setup_file_logging() {
         .open(&get_log_path())
     {
         LOG_FILE.set(Mutex::new(file)).ok();
+    }
+
+    // 打开 JSONL 日志文件（追加模式，保留历史）
+    if let Ok(file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&get_jsonl_log_path())
+    {
+        JSONL_FILE.set(Mutex::new(file)).ok();
     }
 
     // 初始化 env_logger，将所有日志写入文件
@@ -112,22 +122,35 @@ fn setup_file_logging() {
                 }
             }
 
+            // 同时写入 JSONL 文件（如果文件可用）
+            if let Some(jsonl_file) = JSONL_FILE.get() {
+                if let Ok(mut f) = jsonl_file.lock() {
+                    crate::errors::jsonl::write_record_as_jsonl_with_file(&mut f, record);
+                    let _ = f.flush();
+                }
+            }
+
             // 同时输出到 stderr（开发时可见）
             writeln!(buf, "{}", msg.trim())
         })
         .init();
 
     log::info!("File logging initialized at {:?}", get_log_path());
-}
-
-pub fn get_app_handle() -> Option<&'static tauri::AppHandle> {
-    APP_HANDLE.get()
+    log::info!("JSONL logging initialized at {:?}", get_jsonl_log_path());
 }
 
 use commands::AppState;
 
+fn get_panic_log_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("cozmio")
+        .join("panic.log")
+}
+
 fn main() {
-    // Set up panic hook to log panics to file before process terminates
+    // Set up panic hook to log panics to a SEPARATE append-only file
+    // (cozmio.log is truncated on each startup, so panic info would be lost)
     std::panic::set_hook(Box::new(|panic_info| {
         let msg = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
             s.to_string()
@@ -142,25 +165,50 @@ fn main() {
             "unknown location".to_string()
         };
         let log_msg = format!("[PANIC] {} at {}", msg, location);
-        // Try to write to log file directly
+        eprintln!("{}", log_msg);
+        // Write to panic.log (append-only, survives restarts)
         if let Some(log_path) = dirs::data_local_dir() {
-            let log_file = log_path.join("cozmio").join("cozmio.log");
+            let _ = std::fs::create_dir_all(log_path.join("cozmio"));
+            let panic_file = log_path.join("cozmio").join("panic.log");
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&log_file)
+                .open(&panic_file)
+            {
+                use std::io::Write;
+                let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+                let _ = writeln!(
+                    file,
+                    "{} {} (pid={})",
+                    timestamp,
+                    log_msg,
+                    std::process::id()
+                );
+                // Also write thread name if available
+                if let Some(thread) = std::thread::current().name() {
+                    let _ = writeln!(file, "{}   thread: {}", timestamp, thread);
+                }
+                // Write backtrace using stable Display trait
+                let bt = std::backtrace::Backtrace::capture();
+                let _ = writeln!(file, "{}   backtrace:\n{}", timestamp, bt);
+            }
+            // ALSO write to cozmio.log (best-effort, may be truncated on next start)
+            let cozmio_log = log_path.join("cozmio").join("cozmio.log");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&cozmio_log)
             {
                 use std::io::Write;
                 let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
                 let _ = writeln!(file, "{} [PANIC] {} at {}", timestamp, msg, location);
             }
         }
-        eprintln!("{}", log_msg);
     }));
 
     setup_file_logging(); // 初始化文件日志
     if std::env::args().any(|arg| arg == "cozmio-hook") {
-        match claude_code_observer::read_and_ingest_hook_from_stdin() {
+        match crate::observer::read_and_ingest_hook_from_stdin() {
             Ok(status) => {
                 let session_id = status
                     .last_event
@@ -185,7 +233,9 @@ fn main() {
             let data_dir = dirs::data_local_dir()
                 .unwrap_or_else(std::env::temp_dir)
                 .join("cozmio");
-            let current_md = data_dir.join("world").join("current.md");
+            let current_md = crate::utils::paths::AppPaths::new(&data_dir)
+                .state
+                .current_md_path();
             if !current_md.exists() {
                 eprintln!(
                     "file not yet created, projector starts ~30s after launch (expected at {})",
@@ -270,67 +320,32 @@ fn log_screen_memory_startup_stats(db_path: &std::path::Path) {
     );
 }
 
-use crate::config::Config;
-use crate::logging::ActionLogger;
-use crate::tray::TrayManager;
+use crate::runtime::tray::TrayManager;
 
 mod cozmio {
     use super::*;
-    use built_in_source_adapter::{
-        import_agent_transcript_file_to_memory, import_app_log_to_memory,
-        import_file_path_to_memory, record_command_output_to_memory, record_link_to_memory,
-    };
     use commands::{
         cancel_pending_task, cancel_pending_task_by_token, check_for_updates, clear_history,
-        confirm_pending_task, confirm_pending_task_by_token, dismiss_pending_task,
-        dismiss_update_reminder, get_app_version, get_claude_code_observer_status, get_config,
-        get_execution_sessions, get_history, get_running_state, get_runtime_state,
-        get_session_progress, get_tray_state, get_ui_state, get_update_state, health_check_chat,
-        hide_main_window, ingest_claude_code_hook_event, install_claude_code_local_hooks,
-        interrupt_current_task, list_models, list_trace_events, mini_action,
-        preview_claude_code_local_hooks, record_session_feedback, remove_claude_code_local_hooks,
-        restart_application, run_relay_demo, save_config, set_tray_state, show_main_window,
-        start_running, stop_running,
+        confirm_pending_task, confirm_pending_task_by_token, desktop_pet_get_state,
+        desktop_pet_hide, desktop_pet_persist_position, desktop_pet_reset_position,
+        desktop_pet_show, desktop_pet_snap_position, desktop_pet_sync_from_config,
+        dismiss_pending_task, dismiss_update_reminder, get_app_version, get_config, get_history,
+        get_running_state, get_runtime_config, get_runtime_config_path, get_runtime_state,
+        get_tray_state, get_ui_state, get_update_state, health_check_chat, hide_main_window,
+        mini_action, restart_application, run_relay_demo, runtime_get_manifest,
+        runtime_get_session, runtime_invoke_action, runtime_list_artifacts, runtime_list_events,
+        runtime_list_sessions, runtime_read_artifact, save_config, save_runtime_config,
+        set_tray_state, show_main_window, start_running, stop_running, wake_monitor_detail,
+        wake_monitor_metrics, wake_monitor_recent,
     };
-    #[cfg(feature = "legacy_popup_loop")]
-    use commands::{
-        create_self_iteration_session, dispatch_self_iteration_session, get_executor_session_detail,
-        list_executor_adapters, list_executor_events, list_executor_sessions,
-    };
-    use eval_commands::{
-        create_eval_case, delete_eval_case, evaluate_sample, get_eval_case,
-        get_evaluation_feedback, get_evaluation_results, get_evaluation_samples,
-        import_eval_case_fixtures, list_eval_cases, mark_evaluation_feedback_reviewed,
-        save_evaluation_sample, score_eval_case_run,
-    };
-    use memory_commands::{
-        add_decision, archive_memory, build_activity_context, check_screenpipe_health,
-        embed_pending_agent_memories, embed_pending_memory_events, get_decision_memory,
-        get_memory_stats, get_skill_memory, get_task_threads, import_existing_logs,
-        import_screenpipe_search_to_memory, reject_memory, run_suggestion_replay, search_memory,
-        update_task_thread,
-    };
-    #[cfg(feature = "legacy_popup_loop")]
-    use crate::archive::legacy_decision_layer::shadow_mode::{
-        accept_shadow_proposal_command, convert_shadow_proposal_to_session,
-        create_eval_case_from_shadow_rejection, get_shadow_mode_state, get_shadow_proposal_command,
-        list_decision_items, list_shadow_proposals, reject_shadow_proposal_command,
-        resolve_decision_item, run_shadow_behavior_evals,
-    };
-    #[cfg(feature = "legacy_popup_loop")]
-    use crate::archive::legacy_decision_layer::task_proposal_commands::{
-        accept_task_proposal, create_task_proposal, defer_task_proposal, edit_accept_task_proposal,
-        list_task_proposals, reject_task_proposal,
-    };
-    #[cfg(feature = "legacy_popup_loop")]
-    use crate::archive::legacy_memory_v1::daily_dream::generate_daily_dream;
     use tauri::Manager;
     use tauri_plugin_deep_link::DeepLinkExt;
 
     pub fn run() {
         log::info!("[RUN] Starting tauri builder");
         let builder = tauri::Builder::default()
-            .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            .plugin(tauri_plugin_single_instance::init(
+                |app: &tauri::AppHandle, args: Vec<String>, _cwd: String| {
                 // Focus existing window when another instance launches
                 if let Some(url) = args.iter().find(|arg| arg.starts_with("cozmio://")) {
                     log::info!(
@@ -338,7 +353,7 @@ mod cozmio {
                         url
                     );
                     if let Some(action) =
-                        crate::protocol_handler::PendingProtocolAction::from_url(url)
+        crate::runtime::protocol_handler::PendingProtocolAction::from_url(url)
                     {
                         process_protocol_action(app.clone(), action);
                     } else {
@@ -350,17 +365,13 @@ mod cozmio {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
-            }))
+                },
+            ))
             .plugin(tauri_plugin_shell::init())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_deep_link::init())
             .manage(AppState::new());
-
-        // AutonomyState is part of the legacy popup decision layer and is
-        // only consulted by the gated main_loop. Default builds skip it.
-        #[cfg(feature = "legacy_popup_loop")]
-        let builder = builder.manage(crate::archive::legacy_decision_layer::autonomy::AutonomyState::new());
 
         builder
             .invoke_handler(tauri::generate_handler![
@@ -377,194 +388,162 @@ mod cozmio {
                 hide_main_window,
                 get_runtime_state,
                 get_ui_state,
+                runtime_get_manifest,
+                crate::runtime::startup_report::runtime_get_startup_report,
+                runtime_list_sessions,
+                runtime_get_session,
+                runtime_list_artifacts,
+                runtime_read_artifact,
+                runtime_list_events,
+                wake_monitor_recent,
+                wake_monitor_detail,
+                wake_monitor_metrics,
+                runtime_invoke_action,
                 health_check_chat,
-                list_models,
-                run_relay_demo,
-                confirm_pending_task,
-                cancel_pending_task,
-                dismiss_pending_task,
-                interrupt_current_task,
-                get_execution_sessions,
-                get_session_progress,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_executor_adapters,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_executor_sessions,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_executor_events,
-                #[cfg(feature = "legacy_popup_loop")]
-                get_executor_session_detail,
-                record_session_feedback,
-                list_trace_events,
-                ingest_claude_code_hook_event,
-                get_claude_code_observer_status,
-                preview_claude_code_local_hooks,
-                install_claude_code_local_hooks,
-                remove_claude_code_local_hooks,
-                #[cfg(feature = "legacy_popup_loop")]
-                create_self_iteration_session,
-                #[cfg(feature = "legacy_popup_loop")]
-                dispatch_self_iteration_session,
-                confirm_pending_task_by_token,
-                cancel_pending_task_by_token,
-                get_memory_stats,
-                embed_pending_agent_memories,
-                embed_pending_memory_events,
-                import_existing_logs,
-                import_app_log_to_memory,
-                import_file_path_to_memory,
-                import_agent_transcript_file_to_memory,
-                record_link_to_memory,
-                record_command_output_to_memory,
-                import_screenpipe_search_to_memory,
-                check_screenpipe_health,
-                memory_commands::screenpipe_adapter::get_screenpipe_integration_status,
-                search_memory,
-                build_activity_context,
-                run_suggestion_replay,
-                get_task_threads,
-                update_task_thread,
-                get_decision_memory,
-                add_decision,
-                get_skill_memory,
-                reject_memory,
-                archive_memory,
+                crate::context::commands::list_models,
+                crate::context::commands::list_cloud_models,
+                crate::relay::commands::commands_demo::run_relay_demo,
+                crate::relay::commands::commands_confirm::confirm_pending_task,
+                crate::relay::commands::commands_decision::cancel_pending_task,
+                crate::relay::commands::commands_decision::dismiss_pending_task,
+                crate::relay::commands::commands_demo::interrupt_current_task,
+                crate::executors::commands::control_executor_adapter,
+                crate::executors::commands::summon_executor_adapter,
+                crate::executors::commands::install_executor_adapter,
+                crate::executors::commands::read_executor_install_job,
+                crate::executors::commands::confirm_executor_install_job,
+                crate::executors::commands::cancel_executor_install_job,
+                crate::executors::commands::read_executor_events,
+                crate::executors::commands::capture_uia_snapshot,
+                crate::executors::commands::read_uia_snapshot,
+                crate::executors::commands::get_execution_sessions,
+                crate::executors::commands::get_session_progress,
+                crate::executors::commands::list_executor_adapters,
+                crate::executors::commands::refresh_executor_adapters,
+                crate::executors::commands::record_session_feedback,
+                cozmio_core::commands::list_trace_events,
+                crate::observer::commands::ingest_claude_code_hook_event,
+                crate::observer::commands::get_claude_code_observer_status,
+                crate::observer::commands::preview_claude_code_local_hooks,
+                crate::observer::commands::install_claude_code_local_hooks,
+                crate::observer::commands::remove_claude_code_local_hooks,
+                crate::relay::commands::commands_token::confirm_pending_task_by_token,
+                crate::relay::commands::commands_token::cancel_pending_task_by_token,
+                crate::memory::commands::commands_context::get_memory_stats,
+                crate::memory::commands::commands_backfill::embed_pending_agent_memories,
+                crate::memory::commands::commands_backfill::embed_pending_memory_events,
+                crate::memory::commands::commands_context::import_existing_logs,
+                crate::sources::built_in_adapter::import_app_log_to_memory,
+                crate::sources::built_in_adapter::import_file_path_to_memory,
+                crate::sources::built_in_adapter::import_agent_transcript_file_to_memory,
+                crate::sources::built_in_adapter::record_link_to_memory,
+                crate::sources::built_in_adapter::record_command_output_to_memory,
+                crate::memory::commands::commands_context::search_memory,
+                crate::memory::commands::commands_context::build_activity_context,
+                crate::memory::commands::commands_records::run_suggestion_replay,
+                crate::memory::commands::commands_records::get_task_threads,
+                crate::memory::commands::commands_records::update_task_thread,
+                crate::memory::commands::commands_records::get_decision_memory,
+                crate::memory::commands::commands_records::add_decision,
+                crate::memory::commands::commands_records::get_skill_memory,
+                crate::memory::commands::commands_records::reject_memory,
+                crate::memory::commands::commands_records::archive_memory,
                 mini_action,
                 get_update_state,
                 get_app_version,
                 check_for_updates,
                 restart_application,
                 dismiss_update_reminder,
-                create_eval_case,
-                list_eval_cases,
-                get_eval_case,
-                delete_eval_case,
-                save_evaluation_sample,
-                evaluate_sample,
-                get_evaluation_samples,
-                get_evaluation_results,
-                get_evaluation_feedback,
-                mark_evaluation_feedback_reviewed,
-                import_eval_case_fixtures,
-                score_eval_case_run,
-                #[cfg(feature = "legacy_popup_loop")]
-                get_shadow_mode_state,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_shadow_proposals,
-                #[cfg(feature = "legacy_popup_loop")]
-                get_shadow_proposal_command,
-                #[cfg(feature = "legacy_popup_loop")]
-                accept_shadow_proposal_command,
-                #[cfg(feature = "legacy_popup_loop")]
-                reject_shadow_proposal_command,
-                #[cfg(feature = "legacy_popup_loop")]
-                convert_shadow_proposal_to_session,
-                #[cfg(feature = "legacy_popup_loop")]
-                create_eval_case_from_shadow_rejection,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_decision_items,
-                #[cfg(feature = "legacy_popup_loop")]
-                resolve_decision_item,
-                #[cfg(feature = "legacy_popup_loop")]
-                run_shadow_behavior_evals,
-                #[cfg(feature = "legacy_popup_loop")]
-                create_task_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                list_task_proposals,
-                #[cfg(feature = "legacy_popup_loop")]
-                accept_task_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                edit_accept_task_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                reject_task_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                defer_task_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::autonomy::get_autonomy_config,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::autonomy::set_autonomy_mode,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::autonomy::update_autonomy_budget,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::autonomy::reset_autonomy_usage,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::decision_queue::list_decisions,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::decision_queue::resolve_decision,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::decision_queue::dismiss_decision,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::recovery::analyze_session_failure,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::recovery::list_recovery_records,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::recovery::update_recovery_status,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_decision_layer::recovery::record_recovery_outcome_command,
-                #[cfg(feature = "legacy_popup_loop")]
-                generate_daily_dream,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_executor_layer::executor_suggestion_commands::list_executor_memory_suggestions,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_executor_layer::executor_suggestion_commands::accept_executor_memory_suggestion,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_executor_layer::executor_suggestion_commands::ignore_executor_memory_suggestion,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_memory_v1::daily_dream_commands::list_daily_dream_artifacts,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_memory_v1::daily_dream_commands::accept_daily_dream_proposal,
-                #[cfg(feature = "legacy_popup_loop")]
-                crate::archive::legacy_memory_v1::daily_dream_commands::reject_daily_dream_proposal,
-                run_guide::get_run_guide,
-                run_guide::set_run_guide_goal,
-                run_guide::clear_run_guide_goal,
-                run_guide::set_interruption_preference,
-                run_guide::clear_interruption_preference,
-                chat_commands::chat_with_memory,
-                crate::recall_agent::commands::recall_start_session,
-                crate::recall_agent::commands::recall_send_message,
-                crate::recall_agent::commands::recall_stop_generation,
-                crate::recall_agent::commands::recall_close_session,
-                crate::skill_profile_store::save_skill,
-                crate::skill_profile_store::list_skills,
-                crate::skill_profile_store::delete_skill,
-                crate::skill_profile_store::get_profile,
-                crate::skill_profile_store::read_profile,
-                crate::skill_profile_store::update_profile,
-                crate::skill_profile_store::delete_profile,
+                crate::evaluation::commands::commands_cases::create_eval_case,
+                crate::evaluation::commands::commands_cases::list_eval_cases,
+                crate::evaluation::commands::commands_cases::get_eval_case,
+                crate::evaluation::commands::commands_cases::delete_eval_case,
+                crate::evaluation::commands::save_evaluation_sample,
+                crate::evaluation::commands::evaluate_sample,
+                crate::evaluation::commands::get_evaluation_samples,
+                crate::evaluation::commands::get_evaluation_results,
+                crate::evaluation::commands::get_evaluation_feedback,
+                crate::evaluation::commands::mark_evaluation_feedback_reviewed,
+                crate::evaluation::commands::commands_cases::import_eval_case_fixtures,
+                crate::evaluation::commands::commands_cases::score_eval_case_run,
+                crate::memory::run_guide::get_run_guide,
+                crate::memory::run_guide::set_run_guide_goal,
+                crate::memory::run_guide::clear_run_guide_goal,
+                crate::memory::run_guide::set_interruption_preference,
+                crate::memory::run_guide::clear_interruption_preference,
+                crate::memory::chat_commands::chat_with_memory,
+                crate::recall::commands::recall_start_session,
+                crate::recall::commands::recall_send_message,
+                crate::recall::commands::recall_stop_generation,
+                crate::recall::commands::recall_close_session,
+                crate::recall::commands::recall_read_agent_artifact,
                 crate::hardware_pebble::commands::sync_pebble_session_from_file,
+                crate::hardware_pebble::commands::sync_pebble_session_from_device,
+                crate::hardware_pebble::commands::import_pebble_audio,
+                crate::hardware_pebble::commands::list_pebble_audio,
+                crate::hardware_pebble::commands::get_device_status,
+                crate::hardware_pebble::commands::connect_device,
+                crate::hardware_pebble::commands::get_device_connection_state,
+                crate::hardware_pebble::commands::disconnect_device,
                 crate::hardware_pebble::commands::list_pebble_sessions,
                 crate::hardware_pebble::commands::read_pebble_timeline,
+                crate::context::commands::get_agent_route_snapshot,
+                get_runtime_config,
+                get_runtime_config_path,
+                save_runtime_config,
+                crate::world::bench_commands::worldbench_status,
+                crate::world::bench_commands::open_worldbench_lab,
+                crate::world::bench_commands::worldbench_latest_artifact_root,
+                crate::relay::commands::commands_jobs::list_relay_jobs,
+                crate::relay::commands::commands_jobs::get_relay_job,
+                crate::executors::commands::list_team_profiles,
+                crate::executors::commands::get_team_diagnostics,
+                crate::integration_commands::integration_list,
+                crate::integration_commands::integration_get_status,
+                crate::integration_commands::integration_activate,
+                crate::integration_commands::integration_deactivate,
+                crate::integration_commands::integration_configure,
+                crate::projects::list_projects,
+                crate::projects::create_project,
+                crate::projects::delete_project,
+                crate::projects::set_active_project,
+                crate::projects::get_active_project,
+                desktop_pet_get_state,
+                desktop_pet_hide,
+                desktop_pet_persist_position,
+                desktop_pet_reset_position,
+                desktop_pet_show,
+                desktop_pet_snap_position,
+                desktop_pet_sync_from_config,
+                crate::runtime::commands::respond_to_intervention,
             ])
-            .setup(|app| {
+            .setup(|app: &mut tauri::App| {
                 log::info!("[SETUP] Starting setup block");
                 APP_HANDLE.set(app.handle().clone()).ok();
                 log::info!("[SETUP] App handle set");
                 log::info!("Cozmio starting...");
 
-                match app.path().resource_dir() {
-                    Ok(resource_dir) => {
-                        let ocr_runtime_dir = resource_dir.join("ocr-runtime");
-                        if ocr_runtime_dir.exists() {
-                            std::env::set_var("COZMIO_BUNDLED_OCR_RUNTIME_DIR", &ocr_runtime_dir);
-                            log::info!(
-                                "[SETUP] Bundled OCR runtime detected at {}",
-                                ocr_runtime_dir.display()
-                            );
-                        } else {
-                            log::info!(
-                                "[SETUP] No bundled OCR runtime at {}; OCR will use app-data/dev fallbacks",
-                                ocr_runtime_dir.display()
-                            );
-                        }
+                // Ensure root runtime config exists at startup so retention and
+                // other runtime knobs are not left as in-memory defaults only.
+                match crate::runtime::config::ensure_root_config() {
+                    Ok(root_cfg) => {
+                        log::info!(
+                            "[RUNTIME_CONFIG] cozmio.json ready (schema_version={})",
+                            root_cfg.schema_version
+                        );
                     }
                     Err(e) => {
-                        log::warn!("[SETUP] Could not resolve Tauri resource dir for OCR: {}", e);
+                        log::warn!("[RUNTIME_CONFIG] failed to ensure cozmio.json: {}", e);
                     }
                 }
 
+                // One-shot migration from legacy config.json -> cozmio.json
+                if let Err(e) = crate::runtime::config::migrate_default_paths() {
+                    log::warn!("[SETUP] legacy config migration failed (non-fatal): {}", e);
+                }
+
                 // Initialize runtime state file
-                crate::runtime_state::write_state(&crate::runtime_state::RuntimeState::default());
+                crate::runtime::state::write_state(&crate::runtime::state::RuntimeState::default());
                 // Setup system tray - store the tray handle for dynamic icon updates
                 match TrayManager::setup_tray(app.handle()) {
                     Ok(tray_icon) => {
@@ -578,10 +557,10 @@ mod cozmio {
                     }
                 }
 
-                if let Err(e) = mini_window::create_mini_window(app.handle()) {
-                    log::error!("Failed to create mini window: {}", e);
+                if let Err(e) = crate::runtime::pet_window::create_pet_window(app.handle()) {
+                    log::error!("Failed to create desktop pet window: {}", e);
                 } else {
-                    log::info!("[SETUP] Mini window created");
+                    log::info!("[SETUP] Desktop pet window ready");
                 }
 
                 // Register protocol handler for cozmio:// URLs
@@ -607,7 +586,7 @@ mod cozmio {
                             log::info!("Processing deep link URL: {}", url_str);
 
                             // Parse the protocol URL
-                            if let Some(action) = crate::protocol_handler::PendingProtocolAction::from_url(&url_str) {
+            if let Some(action) = crate::runtime::protocol_handler::PendingProtocolAction::from_url(&url_str) {
                                 log::info!("Parsed action={} trace_id={} token_present={}",
                                     action.action,
                                     action.trace_id,
@@ -625,7 +604,7 @@ mod cozmio {
                         log::info!("App launched with deep link URLs: {:?}", urls);
                         for url in urls {
                             let url_str: String = url.to_string();
-                            if let Some(action) = crate::protocol_handler::PendingProtocolAction::from_url(&url_str) {
+            if let Some(action) = crate::runtime::protocol_handler::PendingProtocolAction::from_url(&url_str) {
                                 log::info!(
                                     "Cold start protocol action {} for trace_id={} token_present={}",
                                     action.action,
@@ -641,273 +620,79 @@ mod cozmio {
                 let data_dir = dirs::data_local_dir()
                     .unwrap_or_else(std::env::temp_dir)
                     .join("cozmio");
-                let api_data_dir = data_dir.clone();
-                tauri::async_runtime::spawn(async move {
-                    let storage = crate::fact_stream::storage::FactStreamStorage::new(&api_data_dir);
-                    let reader = crate::fact_stream::reader::FactStreamReader::new(storage);
-                    let server = crate::agent_query_api::server::QueryApiServer::new(
-                        reader,
-                        api_data_dir.clone(),
-                    );
-                    if let Err(error) = server.serve().await {
-                        log::error!("Fact stream query API stopped: {}", error);
-                    }
-                });
-
-                // Initialize screen memory capture
-                let sm_data_dir = data_dir.clone();
-                std::thread::spawn(move || {
-                    let sm_paths = crate::screen_memory::paths::ScreenMemoryPaths::from_data_dir(&sm_data_dir);
-                    if let Err(e) = sm_paths.ensure_dirs() {
-                        log::error!("Failed to create screen_memory directories: {}", e);
-                        return;
-                    }
-                    // Ensure schema (may already exist from server startup, but idempotent)
-                    if let Err(e) = crate::screen_memory::storage::schema::ensure_schema(&sm_paths.db_path) {
-                        log::error!("Failed to ensure screen_memory schema: {}", e);
-                        return;
-                    }
-                    // WIRE-05: backfill historical frames.window_event_id rows
-                    // (~33 k NULL on production audit, 5/26). The migration
-                    // is idempotent (tag in import_state) so subsequent
-                    // startups are no-ops. Run before the writer + supervisor
-                    // come up so write-time `lookup_window_event_id_at` can
-                    // assume the schema invariant is consistent.
-                    crate::screen_memory::storage::migrations::run_migrations(&sm_paths.db_path);
-
-                    // Phase 1 diagnostic: surface db / WAL size + key table
-                    // row counts at startup so the user's reboot-and-test
-                    // cycle produces a baseline for Phase 2 root-cause
-                    // analysis on §2 (99.66% Frame segments lacking OCR).
-                    log_screen_memory_startup_stats(&sm_paths.db_path);
-
-                    let (tx, rx) = crate::screen_memory::storage::writer::create_writer_channel();
-
-                    // Spawn writer flush loop in a dedicated thread
-                    let writer_db = sm_paths.db_path.clone();
-                    std::thread::spawn(move || {
-                        match crate::screen_memory::storage::writer::ScreenMemoryWriter::new(&writer_db, rx) {
-                            Ok(mut writer) => {
-                                loop {
-                                    if let Err(e) = writer.flush_pending() {
-                                        log::warn!("ScreenMemoryWriter flush error: {}", e);
-                                    }
-                                    std::thread::sleep(std::time::Duration::from_secs(1));
-                                }
-                            }
-                            Err(e) => log::error!("ScreenMemoryWriter init failed: {}", e),
-                        }
-                    });
-
-                    // Start capture supervisor.
-                    // The supervisor wires together VideoRecorder + SegmentBuilder
-                    // + OcrRunner + WindowMetaLinker. It builds its own
-                    // FactStreamReader internally from `sm_data_dir`, the same
-                    // path passed to the agent_query_api server above (line ~474).
-                    let mut supervisor = crate::screen_memory::capture::supervisor::CaptureSupervisor::new(
-                        sm_paths.videos_dir.clone(),
-                        tx,
-                        sm_data_dir.clone(),
-                        sm_paths.db_path.clone(),
-                    );
-                    supervisor.start();
-                    let health = supervisor.health();
-                    log::info!(
-                        "Screen memory capture started (mode={} ocr_runner={})",
-                        health.capture_mode,
-                        health.ocr_runner_status
-                    );
-                    loop {
-                        supervisor.tick();
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                    }
-                });
-
-                // Spawn fact_stream standalone runner first (Layer A —
-                // information acquisition). It must not wait for memory,
-                // curator, vector, warmup, or resource-probe work.
-                let fact_stream_data_dir = data_dir.clone();
-                let _fact_stream_handle =
-                    crate::fact_stream::runner::spawn_sampler_loop(&fact_stream_data_dir);
-                log::info!("[MAIN] fact_stream standalone runner spawned");
-
-                // Spawn world_projector immediately after fact_stream. This
-                // gives Recall a thin world view even if memory digestion or
-                // model warmup later stalls.
-                let projector_data_dir = data_dir.clone();
-                let _world_projector_handle =
-                    crate::world_projector::spawn_world_projector_loop(&projector_data_dir);
-                log::info!("[MAIN] world_projector standalone runner spawned");
-
-                // Bootstrap and start memory runtime in the background. This
-                // path may scan files, initialize vector resources, and run
-                // audits, so it must not block fact_stream/projector setup.
-                let memory_runtime_data_dir = data_dir.clone();
-                let memory_runtime_app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let bootstrap_data_dir = memory_runtime_data_dir.clone();
-                    let bootstrap_result = tokio::task::spawn_blocking(move || {
-                        crate::memory_runtime::bootstrap(&bootstrap_data_dir)
-                    })
-                    .await;
-
-                    match bootstrap_result {
-                        Ok(Ok(())) => log::info!("[memory_runtime] bootstrap task complete"),
-                        Ok(Err(e)) => log::warn!("[memory_runtime] bootstrap failed: {}", e),
-                        Err(e) => log::warn!("[memory_runtime] bootstrap task join failed: {}", e),
-                    }
-
-                    crate::memory_runtime::scheduler::start_world_digestion_runtime(
-                        memory_runtime_app,
-                        memory_runtime_data_dir,
-                    );
-                    log::info!("[memory_runtime] world digestion runtime started");
-                });
-                log::info!("[memory_runtime] bootstrap/runtime task spawned");
-
-                // Spawn memory_curator trigger loop (Layer C).
-                // Wakes every 60s, fires reactor when any of:
-                //   - pending trace tokens > 5000
-                //   - unprocessed user thumbs_down / follow_up
-                //   - any md file > 8000 tokens
-                // Failures are logged only; Curator is a background daemon
-                // and never blocks the main app.
-                let curator_data_dir = data_dir.clone();
-                tauri::async_runtime::spawn(async move {
-                    use std::sync::Arc;
-                    use tokio::sync::RwLock;
-
-                    let cfg = crate::config::Config::load().unwrap_or_default();
-                    let curator_paths = crate::memory_curator::paths::CuratorPaths::from_data_dir(&curator_data_dir);
-                    if let Err(e) = curator_paths.ensure_dirs() {
-                        log::error!("[memory_curator] ensure_dirs failed: {}", e);
-                        return;
-                    }
-                    let recall_paths = crate::recall_agent::paths::RecallAgentPaths::from_data_dir(&curator_data_dir);
-                    if let Err(e) = recall_paths.ensure_dirs() {
-                        log::warn!("[memory_curator] recall ensure_dirs failed: {}", e);
-                        // Continue — recall may not have written any trace yet.
-                    }
-
-                    let effective_model = cfg.curator_model_name.clone().unwrap_or_else(|| cfg.model_name.clone());
-                    // Build the router from config.  If explicit routing config
-                    // has validation errors, log and skip — never silently fall
-                    // back (mainline-wiring-fixes-design §4.2).
-                    let router = match crate::agent_model_router::AgentModelRouter::new(&cfg) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            log::error!(
-                                "[memory_curator] model route validation failed: {} — \
-                                 curator will not start",
-                                e
-                            );
-                            return;
-                        }
-                    };
-                    let snapshot = match router.resolve("memory_curator") {
-                        Some(s) => s.clone(),
-                        None => {
-                            log::error!(
-                                "[memory_curator] no route found — curator will not start"
-                            );
-                            return;
-                        }
-                    };
-                    router.log_route("memory_curator");
-
-                    let provider: Arc<dyn crate::recall_agent::provider::ChatProvider> =
-                        match crate::recall_agent::provider::create_provider_from_snapshot(
-                            &snapshot,
-                            "memory_curator",
-                        ) {
-                            Ok(p) => Arc::from(p),
-                            Err(e) => {
-                                log::error!(
-                                    "[memory_curator] create_provider_from_snapshot failed: {} — \
-                                     curator will not start",
-                                    e
-                                );
-                                return;
-                            }
-                        };
-                    let effective_model_arc = Arc::new(RwLock::new(snapshot.model.clone()));
-                    let cozmio_version = env!("CARGO_PKG_VERSION").to_string();
-
-                    log::info!(
-                        "[memory_curator] starting trigger loop (model={}, route={}, source={:?})",
-                        snapshot.model, snapshot.route_name, snapshot.source
-                    );
-                    let handle = crate::memory_curator::trigger_monitor::spawn_trigger_loop(
-                        curator_paths,
-                        recall_paths,
-                        provider,
-                        effective_model_arc,
-                        cozmio_version,
-                    );
-                    // We never await this JoinHandle — it's a daemon. Detach.
-                    std::mem::forget(handle);
-                });
-
-                // Warmup ollama: fire-and-forget chat request to pre-load the model +
-                // KV cache onto the GPU so the user's first real chat doesn't pay the
-                // first-reload cost. RP-X (2026-05-25 plan): real-runtime test system.
-                {
-                    let cfg = Config::load().unwrap_or_default();
-                    tauri::async_runtime::spawn(async move {
-                        crate::recall_agent::session::warmup_ollama(cfg).await;
-                    });
-                    log::info!("[MAIN] Recall agent ollama warmup spawned");
-
-                    // Single-GPU resource arbitration: log a one-shot GPU
-                    // snapshot now (before warmup completes) so cozmio.log
-                    // shows who held VRAM at startup. The post-warmup
-                    // counterpart is logged inside `warmup_ollama` itself.
-                    tauri::async_runtime::spawn(async move {
-                        crate::resource_probe::log_gpu_snapshot("startup");
-                    });
-                    log::info!("[MAIN] startup resource probe spawned");
+                crate::runtime::skill_lookup::install_recall_skill_lookup(&data_dir);
+                crate::runtime::skill_usage::install_recall_skill_usage_recorder(&data_dir);
+                // Clean up empty deprecated directories and orphan temp files (RP-0-4)
+                if let Err(e) = crate::maintenance::cleanup::cleanup_empty_dirs(&data_dir) {
+                    log::warn!("[MAIN] cleanup_empty_dirs failed (non-fatal): {}", e);
                 }
 
-                // Load config and start main loop.
-                //
-                // Gated behind `legacy_popup_loop` feature: the v0 main_loop runs the
-                // "1Hz screenshot -> model_client /api/generate -> popup dispatch"
-                // flow which competes with recall_agent /api/chat for the single
-                // local ollama instance and causes GGML_ASSERT OOM on a single
-                // 6GB GPU. fact_stream + screen_memory + window_monitor (the
-                // pure information-acquisition layer) keep running independently
-                // because they are spawned elsewhere.
-                #[cfg(feature = "legacy_popup_loop")]
-                {
-                    let config = Config::load().unwrap_or_default();
-                    let logger = ActionLogger::new();
-
-                    log::info!(
-                        "Main loop starting with poll_interval={}s, model={}",
-                        config.poll_interval_secs,
-                        config.model_name
-                    );
-
-                    // Spawn main loop in background thread
-                    let app_handle = app.handle().clone();
-                    let _loop_handle = std::thread::spawn(move || {
-                        main_loop::start_main_loop(app_handle, config, logger);
-                    });
-                    // Thread handle is dropped immediately - we don't join
-                    // Panic catching is done INSIDE start_main_loop via catch_unwind
-                    log::info!("[MAIN] Main loop thread spawned (legacy_popup_loop)");
+                // Phase 4: Migrate legacy flat paths to agent-native directory
+                // layout (perception/, state/, output/). Must run BEFORE
+                // ensure_all_dirs so that migrated data is in place when the
+                // new directory structure is created.
+                match crate::maintenance::path_migrator::migrate_phase4(&data_dir) {
+                    Ok(report) => {
+                        log::info!(
+                            "[MAIN] path migration complete: moved={} skipped={} rolled_back={}",
+                            report.moved,
+                            report.skipped,
+                            report.rolled_back
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("[MAIN] path migration failed (non-fatal): {}", e);
+                    }
                 }
-                #[cfg(not(feature = "legacy_popup_loop"))]
-                {
-                    log::info!(
-                        "[MAIN] Legacy popup main_loop disabled (feature off). \
-                         fact_stream + screen_memory + recall_agent each spawned independently above."
-                    );
+
+                // RP-4-4: Clean up expired .migrating/ entries (>7 days old),
+                // then rename old directories to .migrating/ for rollback.
+                if let Err(e) = crate::maintenance::path_deletion::cleanup_expired_migrations(&data_dir) {
+                    log::warn!("[MAIN] cleanup_expired_migrations failed (non-fatal): {}", e);
                 }
+                match crate::maintenance::path_deletion::delete_old_paths(&data_dir) {
+                    Ok(report) => {
+                        log::info!(
+                            "[MAIN] old path deletion: renamed={} skipped={} failed={}",
+                            report.renamed,
+                            report.skipped,
+                            report.failed
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("[MAIN] delete_old_paths failed (non-fatal): {}", e);
+                    }
+                }
+
+                let app_paths = crate::utils::paths::AppPaths::new(&data_dir);
+                if let Err(error) = app_paths.ensure_all_dirs() {
+                    log::error!("[MAIN] failed to initialize app paths: {}", error);
+                    return Err(Box::new(error) as Box<dyn std::error::Error>);
+                }
+
+                let mut service_manager = crate::runtime::lifecycle::ServiceManager::new();
+                service_manager.register_all(crate::runtime::startup::register_all_with_app(
+                    app.handle().clone(),
+                    &app_paths.base,
+                ));
+                if let Err(error) = service_manager.start_all() {
+                    log::error!("[MAIN] critical service startup failed: {}", error);
+                    return Err(Box::new(error) as Box<dyn std::error::Error>);
+                }
+                app.manage(Mutex::new(service_manager));
+                app.manage(app_paths);
+                log::info!("[MAIN] ServiceManager started and registered");
+
+                // Initialize integration registry and register adapters.
+                let mut registry = crate::integration_registry::IntegrationRegistry::new(app.handle().clone());
+                registry.register(std::sync::Arc::new(crate::injective_adapter::InjectiveAdapter));
+                tauri::async_runtime::block_on(registry.init_all());
+                app.manage(std::sync::Arc::new(registry));
+                log::info!("[MAIN] IntegrationRegistry initialized with InjectiveAdapter");
 
                 Ok(())
             })
-            .on_window_event(|window, event| {
+            .on_window_event(|window: &tauri::Window, event: &tauri::WindowEvent| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     // Hide window instead of closing (close button -> hide to tray)
                     let _ = window.hide();
@@ -920,7 +705,7 @@ mod cozmio {
 
     fn process_protocol_action(
         app_handle: tauri::AppHandle,
-        action: crate::protocol_handler::PendingProtocolAction,
+        action: crate::runtime::protocol_handler::PendingProtocolAction,
     ) {
         match action.action.as_str() {
             "confirm" => {
@@ -932,24 +717,22 @@ mod cozmio {
                     return;
                 };
                 let trace_id = action.trace_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    match crate::commands::confirm_pending_task_by_token(
-                        app_handle,
-                        trace_id.clone(),
-                        token,
-                    ) {
-                        Ok(session_id) => log::info!(
-                            "PROTOCOL: Confirm processed trace_id={} session_id={}",
-                            trace_id,
-                            session_id
-                        ),
-                        Err(error) => log::warn!(
-                            "PROTOCOL: Confirm rejected trace_id={} error={}",
-                            trace_id,
-                            error
-                        ),
-                    }
-                });
+                match crate::commands::confirm_pending_task_by_token(
+                    app_handle,
+                    trace_id.clone(),
+                    token,
+                ) {
+                    Ok(session_id) => log::info!(
+                        "PROTOCOL: Confirm processed trace_id={} session_id={}",
+                        trace_id,
+                        session_id
+                    ),
+                    Err(error) => log::warn!(
+                        "PROTOCOL: Confirm rejected trace_id={} error={}",
+                        trace_id,
+                        error
+                    ),
+                }
             }
             "cancel" => {
                 let Some(token) = action.token.clone() else {
@@ -960,20 +743,18 @@ mod cozmio {
                     return;
                 };
                 let trace_id = action.trace_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    match crate::commands::cancel_pending_task_by_token(
-                        app_handle,
-                        trace_id.clone(),
-                        token,
-                    ) {
-                        Ok(()) => log::info!("PROTOCOL: Cancel processed trace_id={}", trace_id),
-                        Err(error) => log::warn!(
-                            "PROTOCOL: Cancel rejected trace_id={} error={}",
-                            trace_id,
-                            error
-                        ),
-                    }
-                });
+                match crate::commands::cancel_pending_task_by_token(
+                    app_handle,
+                    trace_id.clone(),
+                    token,
+                ) {
+                    Ok(()) => log::info!("PROTOCOL: Cancel processed trace_id={}", trace_id),
+                    Err(error) => log::warn!(
+                        "PROTOCOL: Cancel rejected trace_id={} error={}",
+                        trace_id,
+                        error
+                    ),
+                }
             }
             "action" => {
                 log::info!(

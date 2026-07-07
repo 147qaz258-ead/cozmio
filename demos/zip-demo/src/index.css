@@ -1,0 +1,323 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@theme {
+  --color-background: #F5F4ED;
+  --color-surface: #FAF9F5;
+  --color-fg: #141413;
+  --color-fg-secondary: #5E5D59;
+  --color-fg-tertiary: #87867F;
+  --color-fg-muted: #B0AEA5;
+
+  --color-border: #E8E6DC;
+  --color-border-soft: #F0EEE6;
+
+  --color-primary: #C96442;
+  --color-primary-hover: #D97757;
+  --color-primary-soft: rgba(201, 100, 66, 0.08);
+
+  --color-success: #2D8A4E;
+  --color-warning: #D4A843;
+  --color-danger: #B53333;
+  --color-focus: #3898EC;
+
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Base structural resets */
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--color-background);
+  color: var(--color-fg);
+  font-family: var(--font-body);
+}
+
+/* Custom scrollbar globally */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #D1CFC5;
+}
+
+/* 
+ * ═══════════════════════════════════════════
+ * CHAT & ARTIFACTS PANEL LEGACY CSS 
+ * ═══════════════════════════════════════════
+ * Keeping this so that the imported ChatPanel / ArtifactsPanel 
+ * within ChatView remain styled correctly without modifying 
+ * their underlying HTML classes right now.
+ */
+
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 300px;
+  position: relative;
+  background-color: var(--color-background);
+}
+
+.messages-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  max-w: 80%;
+}
+
+.message.user {
+  align-self: flex-end;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: 12px 16px;
+  border-radius: 12px;
+  border-top-right-radius: 2px;
+  color: var(--color-fg);
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+}
+
+.message.assistant {
+  align-self: flex-start;
+  color: var(--color-fg-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  max-width: 90%;
+}
+
+.assistant-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.assistant-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background-color: var(--color-fg);
+  color: var(--color-background);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: bold;
+}
+
+.assistant-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-fg);
+}
+
+.message-paragraph {
+  margin-bottom: 12px;
+}
+.message-paragraph:last-child {
+  margin-bottom: 0;
+}
+
+.input-area {
+  padding: 16px 24px 24px;
+  background-color: var(--color-background);
+}
+
+.input-box {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.input-box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+}
+
+.textarea-wrapper {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+textarea {
+  flex: 1;
+  background: transparent;
+  border: none;
+  resize: none;
+  color: var(--color-fg);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 4px 0;
+  min-height: 24px;
+  max-height: 200px;
+}
+
+textarea:focus {
+  outline: none;
+}
+textarea::placeholder {
+  color: var(--color-fg-muted);
+}
+
+.input-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-soft);
+}
+
+.action-btn {
+  background: transparent;
+  border: none;
+  color: var(--color-fg-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.action-btn:hover {
+  background-color: var(--color-border-soft);
+  color: var(--color-fg);
+}
+
+.send-btn {
+  background-color: var(--color-fg);
+  color: var(--color-background);
+  border: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.2s;
+}
+.send-btn:hover {
+  opacity: 0.9;
+}
+
+.artifacts-panel {
+  width: 480px;
+  background-color: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+}
+
+.artifacts-header {
+  height: 48px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-border-soft);
+}
+
+.artifacts-tabs {
+  display: flex;
+  gap: 16px;
+}
+
+.tab {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-fg-tertiary);
+  cursor: pointer;
+  position: relative;
+  padding: 14px 0;
+}
+.tab.active {
+  color: var(--color-fg);
+}
+.tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: var(--color-primary);
+  border-radius: 2px 2px 0 0;
+}
+
+.artifacts-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.artifact-card {
+  background-color: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.artifact-card-header {
+  padding: 10px 12px;
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-border-soft);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-fg-secondary);
+}
+
+.artifact-icon {
+  color: var(--color-fg-tertiary);
+}
+
+.artifact-card-body {
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-fg-secondary);
+  line-height: 1.5;
+  background-color: var(--color-background);
+}
+
+.artifact-card-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+}

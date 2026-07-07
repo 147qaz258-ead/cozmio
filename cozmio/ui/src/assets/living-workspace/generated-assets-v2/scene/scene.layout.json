@@ -1,0 +1,138 @@
+{
+  "id": "living-workspace-generated-assets-v2-layout",
+  "unit": "pixel",
+  "canvas": {
+    "width": 1536,
+    "height": 1024
+  },
+  "layers": [
+    {
+      "id": "floor-base",
+      "file": "floor-base.png",
+      "zIndex": 1
+    },
+    {
+      "id": "path-rails",
+      "file": "path-rails.png",
+      "zIndex": 2,
+      "alpha": true
+    }
+  ],
+  "hub": {
+    "id": "hub-marvis",
+    "label": "Marvis",
+    "x": 50,
+    "y": 50,
+    "sprite": "../agents/marvis.sprite.png",
+    "anchor": [512, 728],
+    "zIndex": 8
+  },
+  "workstations": [
+    {
+      "id": "slot-a",
+      "label": "工位 A",
+      "x": 31.5,
+      "y": 29,
+      "shell": "../workstations/slots/slot-a.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 7
+    },
+    {
+      "id": "slot-b",
+      "label": "工位 B",
+      "x": 68.5,
+      "y": 29,
+      "shell": "../workstations/slots/slot-b.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 7
+    },
+    {
+      "id": "slot-c",
+      "label": "工位 C",
+      "x": 22,
+      "y": 53,
+      "shell": "../workstations/slots/slot-c.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 9
+    },
+    {
+      "id": "slot-d",
+      "label": "工位 D",
+      "x": 78,
+      "y": 53,
+      "shell": "../workstations/slots/slot-d.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 9
+    },
+    {
+      "id": "slot-e",
+      "label": "工位 E",
+      "x": 31.5,
+      "y": 75,
+      "shell": "../workstations/slots/slot-e.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 11
+    },
+    {
+      "id": "slot-f",
+      "label": "工位 F",
+      "x": 68.5,
+      "y": 75,
+      "shell": "../workstations/slots/slot-f.shell.png",
+      "anchor": [256, 352],
+      "agentAnchor": [258, 346],
+      "labelAnchor": [256, 72],
+      "zIndex": 11
+    }
+  ],
+  "forms": [
+    "browser",
+    "code",
+    "design",
+    "file",
+    "terminal",
+    "docs"
+  ],
+  "taskFlow": [
+    {
+      "id": "source",
+      "label": "源",
+      "x": 37.5,
+      "y": 82
+    },
+    {
+      "id": "parse",
+      "label": "析",
+      "x": 44,
+      "y": 82
+    },
+    {
+      "id": "route",
+      "label": "路",
+      "x": 50.5,
+      "y": 82
+    },
+    {
+      "id": "execute",
+      "label": "执",
+      "x": 57,
+      "y": 82
+    },
+    {
+      "id": "result",
+      "label": "结",
+      "x": 63.5,
+      "y": 82
+    }
+  ]
+}

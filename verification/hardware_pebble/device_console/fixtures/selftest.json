@@ -1,0 +1,33 @@
+{
+  "status_server_running": true,
+  "storage": {
+    "status": "ready",
+    "mounted": true,
+    "stats_available": true,
+    "total_bytes": 32000000000,
+    "used_bytes": 10400000000,
+    "free_bytes": 21600000000
+  },
+  "storage_write_probe": true,
+  "session_id": "D1-250524-130522",
+  "audio_readback": {
+    "available": true,
+    "summary_available": true,
+    "manifest_readable": true,
+    "last_chunk_readable": true,
+    "chunk_count": 2,
+    "bytes_total": 66,
+    "last_chunk_file": "chunk_0001.raw",
+    "last_chunk_bytes": 33
+  },
+  "i2s_probe": {
+    "available": true,
+    "readable": true,
+    "skipped": false,
+    "samples": 256,
+    "peak": 42,
+    "rms": 12.5,
+    "error": ""
+  },
+  "last_audio_error": ""
+}

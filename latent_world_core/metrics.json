@@ -1,0 +1,34 @@
+{
+  "WakeEvidence": {
+    "unknown_fields": 0,
+    "forbidden_fields": 0,
+    "missing_required_fields": 0,
+    "unknown_field_names": [],
+    "forbidden_field_names": [],
+    "missing_required_field_names": []
+  },
+  "Anchor": {
+    "unknown_fields": 0,
+    "forbidden_fields": 0,
+    "missing_required_fields": 0,
+    "unknown_field_names": [],
+    "forbidden_field_names": [],
+    "missing_required_field_names": []
+  },
+  "WakeDecision": {
+    "unknown_fields": 0,
+    "forbidden_fields": 0,
+    "missing_required_fields": 0,
+    "unknown_field_names": [],
+    "forbidden_field_names": [],
+    "missing_required_field_names": []
+  },
+  "diagnostics": {
+    "dangling_refs": 0
+  },
+  "totals": {
+    "unknown_fields": 0,
+    "forbidden_fields": 0,
+    "missing_required_fields": 0
+  }
+}

@@ -1,0 +1,2831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="canvas:aspect-ratio" content="16:10">
+<meta name="canvas:width" content="1440">
+<meta name="canvas:height" content="900">
+<title>Cozmio - 主动智能体桌面端</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --seed-primary: #FF385C;
+  --seed-primary-light: #FF5A7D;
+  --seed-primary-bg: #FFF0F3;
+  --seed-accent: #00A699;
+  --seed-accent-light: #E0F5F3;
+  --seed-bg: #F7F7F7;
+  --seed-surface: #FFFFFF;
+  --seed-fg: #222222;
+  --seed-fg-secondary: #717171;
+  --seed-fg-tertiary: #B0B0B0;
+  --seed-border: #EBEBEB;
+  --seed-border-strong: #DDDDDD;
+  --seed-success: #008A05;
+  --seed-success-bg: #E8F5E9;
+  --seed-warning: #E67E22;
+  --seed-warning-bg: #FFF3E0;
+  --seed-error: #C62828;
+  --seed-error-bg: #FFEBEE;
+  --seed-sidebar-bg: #FFFFFF;
+  --seed-sidebar-hover: #F7F7F7;
+  --seed-sidebar-active: #FFF0F3;
+  --seed-radius: 12px;
+  --seed-radius-sm: 8px;
+  --seed-radius-lg: 16px;
+  --seed-radius-full: 999px;
+  --seed-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+  --seed-shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+  --seed-shadow-lg: 0 8px 24px rgba(0,0,0,0.12);
+  --presence-online: #34c759;
+  --presence-working: #0a84ff;
+  --presence-attention: #ff9f0a;
+  --presence-degraded: #ff3b30;
+  --presence-offline: #cc6a6a;
+  --presence-unknown: #8e8e93;
+  --sidebar-width: 248px;
+  --transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, sans-serif;
+  background: var(--seed-bg); color: var(--seed-fg);
+  display: flex; height: 100vh; overflow: hidden;
+  font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased;
+}
+
+/* ── Sidebar ── */
+.sidebar {
+  width: var(--sidebar-width); background: var(--seed-sidebar-bg);
+  border-right: 1px solid var(--seed-border); display: flex; flex-direction: column;
+  overflow-y: auto; flex-shrink: 0;
+}
+.sidebar::-webkit-scrollbar { width: 4px; }
+.sidebar::-webkit-scrollbar-thumb { background: var(--seed-border-strong); border-radius: 4px; }
+.sidebar-brand {
+  padding: 20px 20px 12px; display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--seed-border);
+}
+.sidebar-brand-logo {
+  width: 36px; height: 36px; border-radius: 10px;
+  background: linear-gradient(135deg, var(--seed-primary), var(--seed-primary-light));
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 700; font-size: 16px;
+}
+.sidebar-brand-text h1 { font-size: 15px; font-weight: 700; }
+.sidebar-brand-text span { font-size: 11px; color: var(--seed-fg-secondary); }
+.sidebar-section { padding: 12px 12px 4px; }
+.sidebar-section-label {
+  font-size: 10px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.8px; color: var(--seed-fg-tertiary);
+  padding: 0 8px 6px;
+}
+.sidebar-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border-radius: var(--seed-radius-sm); cursor: pointer; transition: var(--transition);
+  color: var(--seed-fg-secondary); font-size: 13px; font-weight: 500;
+  position: relative;
+}
+.sidebar-item:hover { background: var(--seed-sidebar-hover); color: var(--seed-fg); }
+.sidebar-item.active {
+  background: var(--seed-sidebar-active); color: var(--seed-primary); font-weight: 600;
+}
+.sidebar-item .icon {
+  width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.sidebar-item .icon svg { width: 18px; height: 18px; }
+.sidebar-item .badge {
+  margin-left: auto; background: var(--seed-primary); color: #fff;
+  font-size: 10px; padding: 1px 6px; border-radius: var(--seed-radius-full);
+  font-weight: 600;
+}
+.sidebar-item .badge-dot {
+  margin-left: auto; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--presence-online);
+}
+.sidebar-footer {
+  margin-top: auto; padding: 12px; border-top: 1px solid var(--seed-border);
+}
+.sidebar-agent-card {
+  padding: 12px; border-radius: var(--seed-radius); background: var(--seed-bg);
+  display: flex; align-items: center; gap: 10px;
+}
+.sidebar-agent-avatar {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: linear-gradient(135deg, #667eea, #764ba2);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: #fff;
+}
+.sidebar-agent-info { flex: 1; min-width: 0; }
+.sidebar-agent-info strong { font-size: 12px; display: block; }
+.sidebar-agent-info span { font-size: 10px; color: var(--seed-fg-secondary); }
+.agent-status-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--presence-online);
+  animation: pulse 2s infinite;
+}
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+/* ── Main Content ── */
+.main-content { flex: 1; overflow-y: auto; padding: 0; }
+.main-content::-webkit-scrollbar { width: 6px; }
+.main-content::-webkit-scrollbar-thumb { background: var(--seed-border-strong); border-radius: 4px; }
+.view { display: none; height: 100%; }
+.view.active { display: flex; flex-direction: column; }
+
+/* ── Common Panel Chrome ── */
+.panel-header {
+  padding: 20px 28px 16px; border-bottom: 1px solid var(--seed-border);
+  background: var(--seed-surface); flex-shrink: 0;
+}
+.panel-title { font-size: 18px; font-weight: 700; }
+.panel-subtitle { font-size: 12px; color: var(--seed-fg-secondary); margin-top: 2px; }
+.panel-toolbar {
+  display: flex; align-items: center; gap: 8px; padding: 12px 28px;
+  background: var(--seed-surface); border-bottom: 1px solid var(--seed-border);
+  flex-shrink: 0;
+}
+.panel-body { flex: 1; overflow-y: auto; padding: 20px 28px; }
+.panel-body::-webkit-scrollbar { width: 5px; }
+.panel-body::-webkit-scrollbar-thumb { background: var(--seed-border-strong); border-radius: 4px; }
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
+  border-radius: var(--seed-radius-sm); font-size: 12px; font-weight: 600;
+  border: none; cursor: pointer; transition: var(--transition); white-space: nowrap;
+}
+.btn-primary { background: var(--seed-primary); color: #fff; }
+.btn-primary:hover { background: var(--seed-primary-light); }
+.btn-secondary { background: var(--seed-bg); color: var(--seed-fg); border: 1px solid var(--seed-border); }
+.btn-secondary:hover { border-color: var(--seed-border-strong); }
+.btn-ghost { background: transparent; color: var(--seed-fg-secondary); }
+.btn-ghost:hover { background: var(--seed-bg); }
+.btn-sm { padding: 4px 10px; font-size: 11px; }
+.btn-danger { background: var(--seed-error-bg); color: var(--seed-error); }
+.btn-success { background: var(--seed-success-bg); color: var(--seed-success); }
+
+/* ── Module Cards ── */
+.module-card {
+  background: var(--seed-surface); border-radius: var(--seed-radius);
+  border: 1px solid var(--seed-border); padding: 16px; margin-bottom: 16px;
+  box-shadow: var(--seed-shadow);
+}
+.module-card-title {
+  font-size: 13px; font-weight: 600; margin-bottom: 12px;
+  display: flex; align-items: center; gap: 8px;
+}
+.module-card-title .tag {
+  font-size: 10px; padding: 2px 8px; border-radius: var(--seed-radius-full);
+  background: var(--seed-bg); color: var(--seed-fg-secondary); font-weight: 500;
+}
+.section-label {
+  font-size: 14px; font-weight: 700; margin: 20px 0 12px; color: var(--seed-fg);
+  display: flex; align-items: center; gap: 8px;
+}
+.section-label:first-child { margin-top: 0; }
+
+/* ── Presence Grid ── */
+.presence-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;
+}
+.presence-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 14px; position: relative;
+  transition: var(--transition);
+}
+.presence-card:hover { box-shadow: var(--seed-shadow-md); }
+.presence-card .kind-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--seed-fg-tertiary); font-weight: 600; margin-bottom: 6px;
+}
+.presence-card .target-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.presence-card .status-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.presence-card .status-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+}
+.presence-card .status-label { font-size: 11px; font-weight: 600; }
+.presence-card .detail-text { font-size: 11px; color: var(--seed-fg-secondary); line-height: 1.4; }
+.presence-card .session-id {
+  font-size: 10px; color: var(--seed-fg-tertiary); margin-top: 6px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+
+/* ── Workstation Hero ── */
+.workstation-hero {
+  background: linear-gradient(135deg, #FFF0F3 0%, #FFF8F0 100%);
+  border: 1px solid var(--seed-border); border-radius: var(--seed-radius-lg);
+  padding: 24px; margin-bottom: 20px; display: flex; gap: 20px; align-items: flex-start;
+}
+.hero-agent-sprite {
+  width: 80px; height: 80px; border-radius: 16px;
+  background: var(--seed-surface); border: 2px solid var(--seed-border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 40px; flex-shrink: 0; image-rendering: pixelated;
+  box-shadow: var(--seed-shadow-md);
+}
+.hero-info { flex: 1; }
+.hero-kicker { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--seed-primary); font-weight: 600; margin-bottom: 4px; }
+.hero-title { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+.hero-summary { font-size: 13px; color: var(--seed-fg-secondary); margin-bottom: 8px; }
+.hero-meta { font-size: 11px; color: var(--seed-fg-tertiary); }
+.hero-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: flex-start; }
+
+/* ── Handoff / Proposal / Signal Cards ── */
+.handoff-card {
+  background: var(--seed-warning-bg); border: 1px solid #FFE0B2;
+  border-radius: var(--seed-radius); padding: 16px; margin-bottom: 16px;
+}
+.handoff-card .handoff-label { font-size: 12px; font-weight: 600; color: var(--seed-warning); margin-bottom: 8px; }
+.handoff-card .handoff-body { font-size: 13px; margin-bottom: 12px; }
+.handoff-card .handoff-actions { display: flex; gap: 8px; }
+
+.proposal-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 16px; margin-bottom: 12px;
+}
+.proposal-card .proposal-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.proposal-card .proposal-step { font-size: 12px; color: var(--seed-fg-secondary); margin-bottom: 10px; }
+.proposal-card .proposal-refs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.proposal-card .ref-chip {
+  font-size: 10px; padding: 2px 8px; border-radius: var(--seed-radius-full);
+  background: var(--seed-bg); color: var(--seed-fg-secondary); border: 1px solid var(--seed-border);
+}
+.proposal-card .proposal-questions { margin-bottom: 10px; }
+.proposal-card .proposal-questions li {
+  font-size: 11px; color: var(--seed-warning); list-style: none; padding-left: 14px; position: relative;
+}
+.proposal-card .proposal-questions li::before { content: '?'; position: absolute; left: 0; font-weight: 700; }
+.proposal-card .proposal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.signal-card {
+  background: #F0F7FF; border: 1px solid #D0E3FF;
+  border-radius: var(--seed-radius); padding: 16px; margin-bottom: 16px;
+}
+.signal-card .signal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.signal-card .signal-title { font-size: 12px; font-weight: 600; color: #1565C0; }
+.signal-card .signal-time { font-size: 10px; color: var(--seed-fg-tertiary); }
+.signal-card .signal-window { font-size: 11px; color: var(--seed-fg-secondary); margin-bottom: 6px; }
+.signal-card .signal-facts { margin-bottom: 8px; }
+.signal-card .signal-fact {
+  font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(0,0,0,0.05);
+}
+.signal-card .signal-actions { display: flex; gap: 8px; }
+
+/* ── Chat Panel ── */
+.chat-view { display: flex; flex-direction: column; height: 100%; }
+.chat-messages { flex: 1; overflow-y: auto; padding: 20px 28px; }
+.chat-messages::-webkit-scrollbar { width: 5px; }
+.chat-messages::-webkit-scrollbar-thumb { background: var(--seed-border-strong); border-radius: 4px; }
+.chat-empty {
+  text-align: center; padding: 60px 20px; color: var(--seed-fg-secondary);
+}
+.chat-empty .empty-icon { font-size: 48px; margin-bottom: 12px; opacity: 0.4; }
+.chat-empty p { font-size: 14px; }
+.chat-bubble-row { display: flex; gap: 10px; margin-bottom: 16px; max-width: 80%; }
+.chat-bubble-row.user { margin-left: auto; flex-direction: row-reverse; }
+.chat-avatar {
+  width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #fff;
+}
+.chat-avatar.user-avatar { background: linear-gradient(135deg, #667eea, #764ba2); }
+.chat-avatar.agent-avatar { background: linear-gradient(135deg, var(--seed-primary), var(--seed-primary-light)); }
+.chat-bubble {
+  padding: 10px 14px; border-radius: 14px; font-size: 13px; line-height: 1.6;
+}
+.chat-bubble.user-bubble { background: var(--seed-primary); color: #fff; border-bottom-right-radius: 4px; }
+.chat-bubble.agent-bubble { background: var(--seed-surface); border: 1px solid var(--seed-border); border-bottom-left-radius: 4px; }
+.chat-thinking {
+  font-size: 11px; color: var(--seed-fg-tertiary); padding: 8px 14px;
+  background: var(--seed-bg); border-radius: 8px; margin-bottom: 8px;
+  border-left: 3px solid var(--seed-border-strong); font-style: italic;
+  opacity: 0.7;
+}
+.chat-tool-call {
+  display: flex; align-items: center; gap: 6px; font-size: 11px;
+  color: var(--seed-accent); padding: 6px 12px; background: var(--seed-accent-light);
+  border-radius: 8px; margin-bottom: 8px; width: fit-content;
+}
+.chat-evidence-frame {
+  font-size: 10px; color: var(--seed-fg-tertiary); margin-top: 6px;
+  padding: 4px 8px; background: var(--seed-bg); border-radius: 4px;
+  display: inline-block;
+}
+.chat-input-area {
+  padding: 16px 28px; border-top: 1px solid var(--seed-border);
+  background: var(--seed-surface); display: flex; gap: 8px; flex-shrink: 0;
+}
+.chat-input {
+  flex: 1; padding: 10px 14px; border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); font-size: 13px; outline: none;
+  transition: var(--transition); font-family: inherit;
+}
+.chat-input:focus { border-color: var(--seed-primary); box-shadow: 0 0 0 3px rgba(255,56,92,0.1); }
+.chat-skill-draft-panel {
+  padding: 12px 28px; border-top: 1px solid var(--seed-border);
+  background: var(--seed-bg); display: none;
+}
+.chat-skill-draft-panel.visible { display: block; }
+.skill-draft-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 12px;
+}
+.skill-draft-card .draft-title { font-size: 12px; font-weight: 600; margin-bottom: 6px; color: var(--seed-primary); }
+.skill-draft-card .draft-body { font-size: 12px; color: var(--seed-fg-secondary); line-height: 1.5; }
+.skill-draft-card .draft-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+/* ── Sessions View ── */
+.sessions-layout { display: flex; gap: 16px; height: 100%; }
+.session-list-pane {
+  width: 320px; flex-shrink: 0; border-right: 1px solid var(--seed-border);
+  overflow-y: auto; padding-right: 16px;
+}
+.session-detail-pane { flex: 1; overflow-y: auto; padding-left: 4px; }
+.adapter-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 14px; margin-bottom: 12px;
+}
+.adapter-card .adapter-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.adapter-card .adapter-led { width: 8px; height: 8px; border-radius: 50%; }
+.adapter-card .adapter-kind {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--seed-fg-tertiary); font-weight: 600;
+}
+.adapter-card .adapter-name { font-size: 13px; font-weight: 600; }
+.adapter-card .adapter-state { font-size: 11px; color: var(--seed-fg-secondary); margin-bottom: 6px; }
+.adapter-card .capability-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.capability-pill {
+  font-size: 9px; padding: 2px 6px; border-radius: var(--seed-radius-full);
+  background: var(--seed-bg); color: var(--seed-fg-secondary); border: 1px solid var(--seed-border);
+}
+.session-row {
+  padding: 12px; border-radius: var(--seed-radius-sm); cursor: pointer;
+  border: 1px solid transparent; margin-bottom: 4px; transition: var(--transition);
+}
+.session-row:hover { background: var(--seed-bg); }
+.session-row.selected { background: var(--seed-primary-bg); border-color: var(--seed-primary); }
+.session-row .session-title { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+.session-row .session-meta {
+  font-size: 11px; color: var(--seed-fg-secondary);
+  display: flex; align-items: center; gap: 8px;
+}
+.session-status-tag {
+  font-size: 10px; padding: 1px 6px; border-radius: var(--seed-radius-full);
+  font-weight: 600;
+}
+.session-status-tag.active { background: var(--seed-success-bg); color: var(--seed-success); }
+.session-status-tag.done { background: var(--seed-bg); color: var(--seed-fg-secondary); }
+.session-status-tag.error { background: var(--seed-error-bg); color: var(--seed-error); }
+.episode-summary {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 16px; margin-bottom: 16px;
+}
+.episode-summary .episode-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.episode-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
+.episode-cell { font-size: 12px; }
+.episode-cell label { display: block; font-size: 10px; color: var(--seed-fg-tertiary); font-weight: 600; text-transform: uppercase; margin-bottom: 2px; }
+.workbench-lane {
+  border: 1px solid var(--seed-border); border-radius: var(--seed-radius);
+  margin-bottom: 12px; overflow: hidden;
+}
+.workbench-lane-header {
+  padding: 8px 14px; background: var(--seed-bg); font-size: 12px; font-weight: 600;
+  border-bottom: 1px solid var(--seed-border); cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.workbench-lane-header .lane-count {
+  font-size: 10px; background: var(--seed-border); padding: 1px 6px;
+  border-radius: var(--seed-radius-full); color: var(--seed-fg-secondary);
+}
+.workbench-lane-body { padding: 8px 14px; max-height: 200px; overflow-y: auto; }
+.workbench-event {
+  padding: 8px 0; border-bottom: 1px solid var(--seed-border);
+  font-size: 12px;
+}
+.workbench-event:last-child { border-bottom: none; }
+.workbench-event .event-kind {
+  font-size: 10px; padding: 1px 6px; border-radius: 4px;
+  background: var(--seed-bg); color: var(--seed-fg-secondary);
+  display: inline-block; margin-bottom: 4px;
+}
+.workbench-event .event-body { color: var(--seed-fg-secondary); font-size: 12px; line-height: 1.5; }
+.workbench-event .event-time { font-size: 10px; color: var(--seed-fg-tertiary); }
+
+/* ── Memory Inspector ── */
+.memory-toolbar {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 28px;
+  background: var(--seed-surface); border-bottom: 1px solid var(--seed-border);
+}
+.memory-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.memory-row {
+  padding: 12px; border-bottom: 1px solid var(--seed-border); font-size: 12px;
+}
+.memory-row:last-child { border-bottom: none; }
+.memory-row .memory-id {
+  font-size: 10px; color: var(--seed-fg-tertiary);
+  font-family: 'SF Mono', 'Fira Code', monospace; margin-bottom: 2px;
+}
+.memory-row .memory-layer {
+  font-size: 10px; padding: 1px 6px; border-radius: var(--seed-radius-full);
+  display: inline-block; margin-bottom: 4px;
+}
+.memory-row .memory-layer.gold { background: #FFF8E1; color: #F57F17; }
+.memory-row .memory-layer.silver { background: #ECEFF1; color: #546E7A; }
+.memory-row .memory-layer.bronze { background: #EFEBE9; color: #6D4C41; }
+.memory-row .memory-body { color: var(--seed-fg); line-height: 1.5; }
+.memory-row .memory-meta { font-size: 10px; color: var(--seed-fg-tertiary); margin-top: 4px; }
+.memory-row .memory-actions { display: flex; gap: 6px; margin-top: 6px; }
+
+/* ── Settings ── */
+.settings-layout { display: flex; height: 100%; }
+.settings-nav {
+  width: 180px; flex-shrink: 0; border-right: 1px solid var(--seed-border);
+  padding: 12px; overflow-y: auto;
+}
+.settings-nav-item {
+  padding: 8px 12px; border-radius: var(--seed-radius-sm); cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--seed-fg-secondary);
+  margin-bottom: 2px; transition: var(--transition);
+}
+.settings-nav-item:hover { background: var(--seed-bg); color: var(--seed-fg); }
+.settings-nav-item.active { background: var(--seed-primary-bg); color: var(--seed-primary); font-weight: 600; }
+.settings-content { flex: 1; overflow-y: auto; padding: 20px 28px; }
+.settings-section { display: none; }
+.settings-section.active { display: block; }
+.settings-brand-hero {
+  display: flex; align-items: center; gap: 16px; margin-bottom: 24px;
+  padding: 20px; background: linear-gradient(135deg, #FFF0F3, #FFF8F0);
+  border-radius: var(--seed-radius-lg);
+}
+.settings-brand-logo {
+  width: 56px; height: 56px; border-radius: 14px;
+  background: linear-gradient(135deg, var(--seed-primary), var(--seed-primary-light));
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 24px; font-weight: 700;
+}
+.settings-summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+.settings-summary-card {
+  padding: 14px; background: var(--seed-bg); border-radius: var(--seed-radius);
+  border: 1px solid var(--seed-border);
+}
+.settings-summary-card label {
+  display: block; font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.5px; color: var(--seed-fg-tertiary); font-weight: 600; margin-bottom: 4px;
+}
+.settings-summary-card span { font-size: 13px; font-weight: 500; }
+.settings-field { margin-bottom: 16px; }
+.settings-field label {
+  display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; color: var(--seed-fg);
+}
+.settings-field .hint { font-size: 11px; color: var(--seed-fg-tertiary); margin-top: 4px; }
+.settings-input {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius-sm); font-size: 13px; outline: none;
+  font-family: inherit; transition: var(--transition);
+}
+.settings-input:focus { border-color: var(--seed-primary); }
+.settings-select {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius-sm); font-size: 13px; outline: none;
+  font-family: inherit; background: var(--seed-surface); appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg width='12' height='8' viewBox='0 0 12 8' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L6 6L11 1' stroke='%23717171' stroke-width='2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center;
+}
+.settings-toggle {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+}
+.settings-toggle .toggle-switch {
+  width: 36px; height: 20px; border-radius: 10px; background: var(--seed-border);
+  position: relative; cursor: pointer; transition: var(--transition);
+}
+.settings-toggle .toggle-switch.on { background: var(--seed-primary); }
+.settings-toggle .toggle-switch::after {
+  content: ''; position: absolute; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; top: 2px; left: 2px;
+  transition: var(--transition); box-shadow: var(--seed-shadow);
+}
+.settings-toggle .toggle-switch.on::after { left: 18px; }
+.settings-toggle span { font-size: 13px; }
+.settings-actions {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding-top: 16px; border-top: 1px solid var(--seed-border); margin-top: 20px;
+}
+
+/* ── Marketplace / Grid Views ── */
+.card-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.agent-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); overflow: hidden; transition: var(--transition);
+  cursor: pointer;
+}
+.agent-card:hover { box-shadow: var(--seed-shadow-md); transform: translateY(-2px); }
+.agent-card-banner {
+  height: 100px; background: linear-gradient(135deg, var(--seed-primary-bg), #FFF8F0);
+  display: flex; align-items: center; justify-content: center; font-size: 36px;
+}
+.agent-card-body { padding: 14px; }
+.agent-card-body h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.agent-card-body p { font-size: 12px; color: var(--seed-fg-secondary); line-height: 1.5; margin-bottom: 10px; }
+.agent-card-footer {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; color: var(--seed-fg-tertiary);
+}
+.agent-card-footer .rating { color: var(--seed-warning); font-weight: 600; }
+
+/* ── Expert Team ── */
+.team-board { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.team-card {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 16px; display: flex; gap: 14px;
+}
+.team-card-avatar {
+  width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 20px; color: #fff;
+}
+.team-card-info { flex: 1; }
+.team-card-info h4 { font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.team-card-info .role { font-size: 11px; color: var(--seed-fg-secondary); margin-bottom: 6px; }
+.team-card-info .skills { display: flex; flex-wrap: wrap; gap: 4px; }
+.skill-tag {
+  font-size: 10px; padding: 2px 8px; border-radius: var(--seed-radius-full);
+  background: var(--seed-bg); color: var(--seed-fg-secondary); border: 1px solid var(--seed-border);
+}
+
+/* ── Trading ── */
+.trading-layout { display: flex; gap: 16px; height: 100%; }
+.trading-chart {
+  flex: 1; background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 16px; min-height: 300px;
+}
+.trading-sidebar { width: 280px; flex-shrink: 0; }
+.trading-pair {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px; border-bottom: 1px solid var(--seed-border); font-size: 13px;
+}
+.trading-pair:last-child { border-bottom: none; }
+.trading-pair .pair-name { font-weight: 600; }
+.trading-pair .pair-price { font-family: 'SF Mono', monospace; font-size: 12px; }
+.trading-pair .pair-change { font-size: 11px; font-weight: 600; }
+.trading-pair .pair-change.up { color: var(--seed-success); }
+.trading-pair .pair-change.down { color: var(--seed-error); }
+
+/* ── Task Management ── */
+.task-board { display: flex; gap: 16px; }
+.task-column {
+  flex: 1; background: var(--seed-bg); border-radius: var(--seed-radius);
+  padding: 12px; min-height: 400px;
+}
+.task-column-header {
+  font-size: 12px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-bottom: 12px; padding-bottom: 8px;
+  border-bottom: 2px solid var(--seed-border); display: flex;
+  align-items: center; justify-content: space-between;
+}
+.task-column-header .count {
+  font-size: 10px; background: var(--seed-border); padding: 1px 6px;
+  border-radius: var(--seed-radius-full); color: var(--seed-fg-secondary);
+}
+.task-item {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius-sm); padding: 12px; margin-bottom: 8px;
+  cursor: pointer; transition: var(--transition);
+}
+.task-item:hover { box-shadow: var(--seed-shadow); }
+.task-item .task-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.task-item .task-desc { font-size: 11px; color: var(--seed-fg-secondary); margin-bottom: 8px; }
+.task-item .task-footer {
+  display: flex; justify-content: space-between; align-items: center; font-size: 10px;
+  color: var(--seed-fg-tertiary);
+}
+.task-priority {
+  width: 8px; height: 8px; border-radius: 50;
+}
+.task-priority.high { background: var(--seed-error); }
+.task-priority.medium { background: var(--seed-warning); }
+.task-priority.low { background: var(--seed-success); }
+
+/* ── Content Community ── */
+.content-feed { max-width: 680px; margin: 0 auto; }
+.content-post {
+  background: var(--seed-surface); border: 1px solid var(--seed-border);
+  border-radius: var(--seed-radius); padding: 16px; margin-bottom: 16px;
+}
+.content-post-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.content-post-avatar {
+  width: 36px; height: 36px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: #fff;
+}
+.content-post-author { font-size: 13px; font-weight: 600; }
+.content-post-time { font-size: 11px; color: var(--seed-fg-tertiary); }
+.content-post-body { font-size: 13px; line-height: 1.7; margin-bottom: 12px; }
+.content-post-actions {
+  display: flex; gap: 16px; font-size: 12px; color: var(--seed-fg-secondary);
+}
+.content-post-actions span { cursor: pointer; transition: var(--transition); }
+.content-post-actions span:hover { color: var(--seed-primary); }
+
+/* ── Messages ── */
+.messages-layout { display: flex; height: 100%; }
+.messages-list {
+  width: 300px; flex-shrink: 0; border-right: 1px solid var(--seed-border);
+  overflow-y: auto; padding-right: 12px;
+}
+.messages-detail { flex: 1; padding-left: 16px; overflow-y: auto; }
+.message-thread {
+  padding: 12px; border-radius: var(--seed-radius-sm); cursor: pointer;
+  margin-bottom: 4px; transition: var(--transition);
+}
+.message-thread:hover { background: var(--seed-bg); }
+.message-thread.active { background: var(--seed-primary-bg); }
+.message-thread .thread-name { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+.message-thread .thread-preview { font-size: 11px; color: var(--seed-fg-secondary); }
+.message-thread .thread-time { font-size: 10px; color: var(--seed-fg-tertiary); margin-top: 2px; }
+
+/* ── Status tags ── */
+.status-tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 600; padding: 2px 8px;
+  border-radius: var(--seed-radius-full);
+}
+.status-tag.online { background: var(--seed-success-bg); color: var(--seed-success); }
+.status-tag.working { background: #E3F2FD; color: var(--presence-working); }
+.status-tag.attention { background: var(--seed-warning-bg); color: var(--seed-warning); }
+.status-tag.degraded { background: var(--seed-error-bg); color: var(--seed-error); }
+.status-tag.offline { background: var(--seed-bg); color: var(--presence-offline); }
+.status-tag.unknown { background: var(--seed-bg); color: var(--presence-unknown); }
+
+/* ── Debug Collapsibles ── */
+.debug-section { margin-bottom: 8px; }
+.debug-section summary {
+  font-size: 12px; font-weight: 600; cursor: pointer; padding: 6px 0;
+  color: var(--seed-fg-secondary);
+}
+.debug-section .debug-body {
+  padding: 8px 12px; background: var(--seed-bg); border-radius: var(--seed-radius-sm);
+  font-size: 11px; font-family: 'SF Mono', 'Fira Code', monospace;
+  line-height: 1.5; color: var(--seed-fg-secondary); white-space: pre-wrap;
+  margin-top: 4px;
+}
+
+/* ── Progress Log ── */
+.progress-item {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--seed-border); font-size: 12px;
+}
+.progress-item:last-child { border-bottom: none; }
+.progress-level {
+  font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+  font-weight: 600;
+}
+.progress-level.info { background: #E3F2FD; color: #1565C0; }
+.progress-level.success { background: var(--seed-success-bg); color: var(--seed-success); }
+.progress-level.warn { background: var(--seed-warning-bg); color: var(--seed-warning); }
+.progress-level.error { background: var(--seed-error-bg); color: var(--seed-error); }
+.progress-time { font-size: 10px; color: var(--seed-fg-tertiary); flex-shrink: 0; }
+.progress-msg { flex: 1; color: var(--seed-fg-secondary); }
+
+/* ── Run Guide ── */
+.run-guide-card {
+  background: #F0F7FF; border: 1px solid #D0E3FF; border-radius: var(--seed-radius);
+  padding: 14px; margin-bottom: 16px;
+}
+.run-guide-card .guide-label { font-size: 10px; text-transform: uppercase; color: #1565C0; font-weight: 600; margin-bottom: 4px; }
+.run-guide-card .guide-body { font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+.run-guide-card .guide-source { font-size: 11px; color: var(--seed-fg-tertiary); }
+
+/* ── Utility ── */
+.flex-row { display: flex; align-items: center; gap: 8px; }
+.flex-between { display: flex; justify-content: space-between; align-items: center; }
+.text-muted { color: var(--seed-fg-secondary); }
+.text-sm { font-size: 11px; }
+.text-xs { font-size: 10px; }
+.mt-8 { margin-top: 8px; }
+.mt-16 { margin-top: 16px; }
+.mb-8 { margin-bottom: 8px; }
+.mb-16 { margin-bottom: 16px; }
+.gap-12 { gap: 12px; }
+.mono { font-family: 'SF Mono', 'Fira Code', monospace; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Chart placeholder ── */
+.chart-placeholder {
+  width: 100%; height: 200px; border-radius: var(--seed-radius-sm);
+  background: linear-gradient(180deg, rgba(255,56,92,0.05) 0%, rgba(255,56,92,0.02) 100%);
+  position: relative; overflow: hidden;
+}
+.chart-placeholder svg { width: 100%; height: 100%; }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--seed-border-strong); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--seed-fg-tertiary); }
+</style>
+</head>
+<body>
+
+<!-- ═══════════ SIDEBAR ═══════════ -->
+<nav class="sidebar">
+  <div class="sidebar-brand">
+    <div class="sidebar-brand-logo">C</div>
+    <div class="sidebar-brand-text">
+      <h1>Cozmio</h1>
+      <span>主动智能体桌面端</span>
+    </div>
+  </div>
+
+  <!-- 工作站 -->
+  <div class="sidebar-section">
+    <div class="sidebar-section-label">工作站</div>
+    <div class="sidebar-item active" onclick="switchView('workstation')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span> 工作台
+      <span class="badge-dot"></span>
+    </div>
+    <div class="sidebar-item" onclick="switchView('sessions')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></span> 会话
+    </div>
+    <div class="sidebar-item" onclick="switchView('chat')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span> Recall 聊天
+    </div>
+    <div class="sidebar-item" onclick="switchView('memory')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a6 6 0 0 0-6 6c0 1.66.68 3.16 1.76 4.24L12 16.48l4.24-4.24A6 6 0 0 0 12 2z"/><path d="M12 16.48V22"/><path d="M8 8a4 4 0 0 1 8 0"/><circle cx="12" cy="8" r="1.5"/></svg></span> 记忆库
+    </div>
+  </div>
+
+  <!-- 平台 -->
+  <div class="sidebar-section">
+    <div class="sidebar-section-label">平台</div>
+    <div class="sidebar-item" onclick="switchView('marketplace')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span> Agent 市场
+    </div>
+    <div class="sidebar-item" onclick="switchView('team')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> 专家团
+    </div>
+    <div class="sidebar-item" onclick="switchView('trading')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span> 交易市场
+    </div>
+    <div class="sidebar-item" onclick="switchView('tasks')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span> 任务管理
+      <span class="badge">3</span>
+    </div>
+  </div>
+
+  <!-- 社区 -->
+  <div class="sidebar-section">
+    <div class="sidebar-section-label">社区</div>
+    <div class="sidebar-item" onclick="switchView('content')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span> 内容社区
+    </div>
+    <div class="sidebar-item" onclick="switchView('messages')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span> 消息中心
+      <span class="badge">5</span>
+    </div>
+  </div>
+
+  <!-- 快捷 -->
+  <div class="sidebar-section">
+    <div class="sidebar-section-label">快捷</div>
+    <div class="sidebar-item" onclick="switchView('settings')">
+      <span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span> 设置
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div class="sidebar-footer">
+    <div class="sidebar-agent-card">
+      <div class="sidebar-agent-avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M9 15c.83.67 1.83 1 3 1s2.17-.33 3-1"/></svg></div>
+      <div class="sidebar-agent-info">
+        <strong>Cozmio Agent</strong>
+        <span>Running · 4/4 在岗</span>
+      </div>
+      <div class="agent-status-dot"></div>
+    </div>
+  </div>
+</nav>
+
+<!-- ═══════════ MAIN CONTENT ═══════════ -->
+<main class="main-content">
+
+<!-- ═══════ VIEW: 工作台 (Workstation) ═══════ -->
+<div class="view active" id="view-workstation">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">工作台</div>
+        <div class="panel-subtitle">任务监控与执行端状态总览</div>
+      </div>
+      <div class="flex-row">
+        <button class="btn btn-primary btn-sm" onclick="toggleAgent(this)">■ 停止</button>
+        <button class="btn btn-secondary btn-sm">↻ 重启</button>
+      </div>
+    </div>
+  </div>
+  <div class="panel-body">
+
+    <!-- Workstation Hero -->
+    <div class="workstation-hero">
+      <div class="hero-agent-sprite">
+        <svg width="64" height="64" viewBox="0 0 16 16" style="image-rendering:pixelated">
+          <rect x="4" y="1" width="8" height="3" fill="#FF385C"/>
+          <rect x="3" y="4" width="10" height="4" fill="#FFD4DC"/>
+          <rect x="5" y="5" width="2" height="2" fill="#222"/>
+          <rect x="9" y="5" width="2" height="2" fill="#222"/>
+          <rect x="6" y="7" width="4" height="1" fill="#FF385C"/>
+          <rect x="4" y="8" width="8" height="4" fill="#FFF0F3"/>
+          <rect x="3" y="12" width="4" height="3" fill="#FF385C"/>
+          <rect x="9" y="12" width="4" height="3" fill="#FF385C"/>
+        </svg>
+      </div>
+      <div class="hero-info">
+        <div class="hero-kicker">执行端状态</div>
+        <div class="hero-title">工作中 · 4/4 在岗</div>
+        <div class="hero-summary">观察循环正在工作。</div>
+        <div class="hero-meta">主要目标: 观察循环 · 心跳 2s 前 · 会话 relay-sess-0a8f</div>
+      </div>
+      <div class="hero-actions">
+        <button class="btn btn-secondary btn-sm">中断当前任务</button>
+      </div>
+    </div>
+
+    <!-- Execution Presence Grid -->
+    <div class="section-label">执行目标</div>
+    <div class="presence-grid">
+      <div class="presence-card">
+        <div class="kind-label">host</div>
+        <div class="target-name">桌面宿主</div>
+        <div class="status-row">
+          <div class="status-dot" style="background:var(--presence-online)"></div>
+          <span class="status-label" style="color:var(--presence-online)">在线</span>
+        </div>
+        <div class="detail-text">主进程正在上报状态</div>
+      </div>
+      <div class="presence-card">
+        <div class="kind-label">monitor</div>
+        <div class="target-name">观察循环</div>
+        <div class="status-row">
+          <div class="status-dot" style="background:var(--presence-working)"></div>
+          <span class="status-label" style="color:var(--presence-working)">工作中</span>
+        </div>
+        <div class="detail-text">轮询间隔 5s · 持续观察窗口变化</div>
+        <div class="session-id">session: monitor-loop-01</div>
+      </div>
+      <div class="presence-card">
+        <div class="kind-label">relay</div>
+        <div class="target-name">Relay Engine</div>
+        <div class="status-row">
+          <div class="status-dot" style="background:var(--presence-working)"></div>
+          <span class="status-label" style="color:var(--presence-working)">工作中</span>
+        </div>
+        <div class="detail-text">执行任务中 · running</div>
+        <div class="session-id">session: relay-sess-0a8f</div>
+      </div>
+      <div class="presence-card">
+        <div class="kind-label">executor</div>
+        <div class="target-name">Claude Code</div>
+        <div class="status-row">
+          <div class="status-dot" style="background:var(--presence-attention)"></div>
+          <span class="status-label" style="color:var(--presence-attention)">待处理</span>
+        </div>
+        <div class="detail-text">正在等待确认文件修改方案</div>
+        <div class="session-id">session: cc-sess-3b12</div>
+      </div>
+    </div>
+
+    <!-- Current Handoff -->
+    <div class="section-label">当前交接</div>
+    <div class="handoff-card">
+      <div class="handoff-label">⚡ 等待确认</div>
+      <div class="handoff-body">
+        Relay Engine 提出了一个文件修改方案，需要你的确认后执行。方案涉及 3 个文件的更新。
+      </div>
+      <div class="handoff-actions">
+        <button class="btn btn-primary btn-sm">确认执行</button>
+        <button class="btn btn-danger btn-sm">中断</button>
+      </div>
+    </div>
+
+    <!-- Runtime Signal -->
+    <div class="section-label">事实信号</div>
+    <div class="signal-card">
+      <div class="signal-header">
+        <span class="signal-title">📡 运行时信号</span>
+        <span class="signal-time">3 秒前</span>
+      </div>
+      <div class="signal-window">窗口: Visual Studio Code · 进程: code.exe</div>
+      <div class="signal-facts">
+        <div class="signal-fact">用户正在编辑 src/components/Chat.js 文件，光标位于第 97 行</div>
+        <div class="signal-fact">最近 5 分钟内切换了 3 次窗口</div>
+      </div>
+      <div class="signal-actions">
+        <button class="btn btn-success btn-sm">✓ 记录</button>
+        <button class="btn btn-ghost btn-sm">忽略</button>
+      </div>
+    </div>
+
+    <!-- Run Guide -->
+    <div class="section-label">运行指南</div>
+    <div class="run-guide-card">
+      <div class="guide-label">当前目标</div>
+      <div class="guide-body">完成桌面端视觉体验的全面重构，确保 5 个工作站面板正确渲染</div>
+      <div class="guide-source">来源: human_context.md · 更新于 2 分钟前</div>
+    </div>
+
+    <!-- Task Proposals -->
+    <div class="section-label">任务提案</div>
+    <div class="proposal-card">
+      <div class="proposal-title">实现记忆库筛选与导出功能</div>
+      <div class="proposal-step">下一步: 在 MemoryInspector 中增加按 layer 和 producer 筛选，以及 JSON 导出功能</div>
+      <div class="proposal-refs">
+        <span class="ref-chip">screen://code.exe/14:23</span>
+        <span class="ref-chip">memory://stable-0a12</span>
+      </div>
+      <ul class="proposal-questions">
+        <li>是否需要支持批量归档操作？</li>
+        <li>导出格式是否包含 source_refs？</li>
+      </ul>
+      <div class="proposal-actions">
+        <button class="btn btn-primary btn-sm">加入当前任务</button>
+        <button class="btn btn-secondary btn-sm">编辑后加入</button>
+        <button class="btn btn-ghost btn-sm">忽略</button>
+        <button class="btn btn-ghost btn-sm">稍后处理</button>
+      </div>
+    </div>
+
+    <!-- Detail Modules -->
+    <div class="section-label">详情</div>
+
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px">
+      <!-- 运行状态 -->
+      <div class="module-card">
+        <div class="module-card-title">运行状态 <span class="tag">Running</span></div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8">
+          <div class="flex-between"><span>Agent 状态</span><span class="status-tag online">● Running</span></div>
+          <div class="flex-between"><span>轮询间隔</span><span class="mono text-sm">5s</span></div>
+          <div class="flex-between"><span>Ollama URL</span><span class="mono text-sm">localhost:11434</span></div>
+          <div class="flex-between"><span>模型</span><span class="mono text-sm">llama3.2-vision</span></div>
+          <div class="flex-between"><span>推理源</span><span class="text-sm">local_ollama</span></div>
+        </div>
+      </div>
+
+      <!-- Relay 会话 -->
+      <div class="module-card">
+        <div class="module-card-title">Relay 会话</div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8">
+          <div class="flex-between"><span>传输</span><span class="mono text-sm">websocket</span></div>
+          <div class="flex-between"><span>会话 ID</span><span class="mono text-sm truncate" style="max-width:140px">relay-sess-0a8f</span></div>
+          <div class="flex-between"><span>状态</span><span class="status-tag working">● running</span></div>
+          <div class="flex-between"><span>更新时间</span><span class="text-sm">2 秒前</span></div>
+        </div>
+      </div>
+
+      <!-- 最近模型输出 -->
+      <div class="module-card">
+        <div class="module-card-title">最近模型输出</div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);white-space:pre-wrap;line-height:1.5">观察到用户正在编辑 Chat.js 文件的 sendMessage 函数。函数结构正常，async/await 使用正确。建议继续当前工作流程。</div>
+        <details class="debug-section mt-8">
+          <summary>Prompt 调试</summary>
+          <div class="debug-body">request_source: observation_loop
+model: llama3.2-vision
+popup_context: 3 windows
+prompt_text: [system] 你是一个主动观察型智能体...</div>
+        </details>
+      </div>
+
+      <!-- 当前任务 -->
+      <div class="module-card">
+        <div class="module-card-title">当前任务</div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8">
+          <div>重构桌面端 v2 视觉体验，融合全部 5 个 Tauri 面板</div>
+          <div class="flex-between mt-8"><span>来源窗口</span><span class="text-sm">QoderWork</span></div>
+          <div class="flex-between"><span>来源进程</span><span class="text-sm">qoderwork.exe</span></div>
+          <div class="flex-between"><span>创建时间</span><span class="text-sm">5 分钟前</span></div>
+          <div class="flex-between"><span>任务状态</span><span class="status-tag working">执行中</span></div>
+        </div>
+      </div>
+
+      <!-- 最近进展 -->
+      <div class="module-card" style="grid-column:span 2">
+        <div class="module-card-title">最近进展</div>
+        <div class="progress-item">
+          <span class="progress-level success">success</span>
+          <span class="progress-time">14:23:01</span>
+          <span class="progress-msg">Relay 连接建立成功，开始接收执行事件</span>
+        </div>
+        <div class="progress-item">
+          <span class="progress-level info">info</span>
+          <span class="progress-time">14:22:58</span>
+          <span class="progress-msg">派发任务到 Claude Code executor，等待响应</span>
+        </div>
+        <div class="progress-item">
+          <span class="progress-level info">info</span>
+          <span class="progress-time">14:22:45</span>
+          <span class="progress-msg">观察循环检测到窗口切换: QoderWork → VS Code</span>
+        </div>
+        <div class="progress-item">
+          <span class="progress-level warn">warn</span>
+          <span class="progress-time">14:22:30</span>
+          <span class="progress-msg">Claude Code 返回权限请求，等待用户确认</span>
+        </div>
+        <div class="progress-item">
+          <span class="progress-level success">success</span>
+          <span class="progress-time">14:22:15</span>
+          <span class="progress-msg">记忆召回完成: 3 条稳定记忆 + 1 条 hot_context</span>
+        </div>
+      </div>
+
+      <!-- 长期记忆摘要 -->
+      <div class="module-card" style="grid-column:span 2">
+        <div class="module-card-title">长期记忆 <span class="tag">12 稳定 / 3 提案</span></div>
+        <details class="debug-section">
+          <summary>记忆检索状态</summary>
+          <div class="debug-body">provider: chroma
+model: nomic-embed-text (768 dim)
+coverage: 85%
+recall_mode: hybrid
+fallback_reason: none</div>
+        </details>
+        <details class="debug-section">
+          <summary>最近召回路由</summary>
+          <div class="debug-body">route: code_context
+surface: editor
+window: Visual Studio Code
+process: code.exe</div>
+        </details>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 会话 (Sessions) ═══════ -->
+<div class="view" id="view-sessions">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">会话</div>
+        <div class="panel-subtitle">执行会话管理与反馈</div>
+      </div>
+      <button class="btn btn-primary btn-sm">+ 创建自我迭代会话</button>
+    </div>
+  </div>
+  <div class="panel-toolbar">
+    <span class="section-label" style="margin:0;font-size:12px">执行会话</span>
+  </div>
+  <div class="panel-body">
+    <!-- Adapter Cards -->
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px">
+      <div class="adapter-card">
+        <div class="adapter-header">
+          <div class="adapter-led" style="background:var(--presence-online)"></div>
+          <span class="adapter-kind">调度层</span>
+        </div>
+        <div class="adapter-name">Relay</div>
+        <div class="adapter-state">已连接 · 会话 relay-sess-0a8f · 2 秒前活跃</div>
+        <div class="capability-pills">
+          <span class="capability-pill">进度流</span>
+          <span class="capability-pill">中断</span>
+          <span class="capability-pill">派发会话</span>
+          <span class="capability-pill">钩子事件</span>
+          <span class="capability-pill">转录引用</span>
+        </div>
+      </div>
+      <div class="adapter-card">
+        <div class="adapter-header">
+          <div class="adapter-led" style="background:var(--presence-attention)"></div>
+          <span class="adapter-kind">代码执行端</span>
+        </div>
+        <div class="adapter-name">Claude Code</div>
+        <div class="adapter-state">等待确认 · 会话 cc-sess-3b12 · 8 秒前活跃</div>
+        <div class="capability-pills">
+          <span class="capability-pill">进度流</span>
+          <span class="capability-pill">中断</span>
+          <span class="capability-pill">钩子事件</span>
+          <span class="capability-pill">转录引用</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sessions Split Layout -->
+    <div class="sessions-layout">
+      <div class="session-list-pane">
+        <div class="session-row selected">
+          <div class="session-title">重构桌面端 v2 视觉体验</div>
+          <div class="session-meta">
+            <span class="session-status-tag active">执行中</span>
+            <span>Relay</span>
+            <span>5 分钟前</span>
+          </div>
+        </div>
+        <div class="session-row">
+          <div class="session-title">修复记忆库检索覆盖率</div>
+          <div class="session-meta">
+            <span class="session-status-tag done">完成</span>
+            <span>Claude Code</span>
+            <span>1 小时前</span>
+          </div>
+        </div>
+        <div class="session-row">
+          <div class="session-title">添加 Screenpipe 集成测试</div>
+          <div class="session-meta">
+            <span class="session-status-tag done">完成</span>
+            <span>Relay</span>
+            <span>3 小时前</span>
+          </div>
+        </div>
+        <div class="session-row">
+          <div class="session-title">优化 Presence Model 状态优先级</div>
+          <div class="session-meta">
+            <span class="session-status-tag error">异常</span>
+            <span>Claude Code</span>
+            <span>昨天</span>
+          </div>
+        </div>
+        <div class="session-row">
+          <div class="session-title">未命名会话</div>
+          <div class="session-meta">
+            <span class="session-status-tag done">完成</span>
+            <span>Relay</span>
+            <span>2 天前</span>
+          </div>
+        </div>
+      </div>
+      <div class="session-detail-pane">
+        <!-- Episode Summary -->
+        <div class="episode-summary">
+          <div class="episode-title">Episode Summary <span class="tag" style="font-size:10px;padding:2px 6px;border-radius:999px;background:var(--seed-bg);color:var(--seed-fg-secondary);margin-left:8px">4 source_refs</span></div>
+          <div class="episode-grid">
+            <div class="episode-cell">
+              <label>Title</label>
+              重构桌面端 v2 视觉体验
+            </div>
+            <div class="episode-cell">
+              <label>Provider</label>
+              claude-sonnet-4 / relay
+            </div>
+            <div class="episode-cell">
+              <label>Evidence</label>
+              用户要求融合 5 个 Tauri 面板，Airbnb warm 风格
+            </div>
+            <div class="episode-cell">
+              <label>Actions</label>
+              读取 5 个组件文件，构建完整 HTML v2
+            </div>
+          </div>
+          <div class="flex-row" style="gap:6px">
+            <button class="btn btn-success btn-sm"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg> 有用</button>
+            <button class="btn btn-danger btn-sm"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg> 没用</button>
+            <button class="btn btn-secondary btn-sm">转为记忆候选</button>
+          </div>
+        </div>
+
+        <!-- Session Detail -->
+        <div class="module-card">
+          <div class="module-card-title">会话详情</div>
+          <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8">
+            <div class="flex-between"><span>Cozmio 会话 ID</span><span class="mono text-sm">cozmio-sess-7f2e</span></div>
+            <div class="flex-between"><span>执行器</span><span>Relay</span></div>
+            <div class="flex-between"><span>原生会话 ID</span><span class="mono text-sm truncate" style="max-width:140px">relay-sess-0a8f</span></div>
+            <div class="flex-between"><span>Trace ID</span><span class="mono text-sm">trace-3b12c</span></div>
+          </div>
+        </div>
+
+        <!-- Feedback -->
+        <div class="module-card">
+          <div class="module-card-title">反馈和修正</div>
+          <div class="flex-row" style="flex-wrap:wrap;gap:6px">
+            <button class="btn btn-success btn-sm"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg> 有用</button>
+            <button class="btn btn-danger btn-sm"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg> 没用</button>
+            <button class="btn btn-secondary btn-sm"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> 修正</button>
+            <button class="btn btn-secondary btn-sm">转为记忆候选</button>
+            <button class="btn btn-secondary btn-sm">转为评估样本</button>
+          </div>
+        </div>
+
+        <!-- Workbench -->
+        <div class="section-label">执行工作台</div>
+
+        <div class="workbench-lane">
+          <div class="workbench-lane-header">
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg> 思考</span>
+            <span class="lane-count">3 events</span>
+          </div>
+          <div class="workbench-lane-body">
+            <div class="workbench-event">
+              <span class="event-kind">thinking</span>
+              <span class="event-time">14:22:10</span>
+              <div class="event-body">分析用户需求：需要融合 StatusPanel、Sessions、Chat、MemoryInspector、Settings 五个面板...</div>
+            </div>
+            <div class="workbench-event">
+              <span class="event-kind">reasoning</span>
+              <span class="event-time">14:22:15</span>
+              <div class="event-body">确定侧边栏结构：工作站(4项) + 平台(4项) + 社区(2项) + 快捷(1项)，共 11 个视图...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-lane">
+          <div class="workbench-lane-header">
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> 助手输出</span>
+            <span class="lane-count">2 events</span>
+          </div>
+          <div class="workbench-lane-body">
+            <div class="workbench-event">
+              <span class="event-kind">assistant_output</span>
+              <span class="event-time">14:22:20</span>
+              <div class="event-body">我将创建完整的 v2 HTML，包含所有 5 个工作站面板和市场/社区扩展模块。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-lane">
+          <div class="workbench-lane-header">
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> 工具调用</span>
+            <span class="lane-count">5 events</span>
+          </div>
+          <div class="workbench-lane-body">
+            <div class="workbench-event">
+              <span class="event-kind">tool</span>
+              <span class="event-time">14:22:25</span>
+              <div class="event-body">Read: StatusPanel.js (120 lines)</div>
+            </div>
+            <div class="workbench-event">
+              <span class="event-kind">tool</span>
+              <span class="event-time">14:22:28</span>
+              <div class="event-body">Read: Chat.js (100 lines)</div>
+            </div>
+            <div class="workbench-event">
+              <span class="event-kind">tool</span>
+              <span class="event-time">14:22:32</span>
+              <div class="event-body">Read: MemoryInspector.js (80 lines)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-lane">
+          <div class="workbench-lane-header">
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg> 产物 / 文件</span>
+            <span class="lane-count">1 event</span>
+          </div>
+          <div class="workbench-lane-body">
+            <div class="workbench-event">
+              <span class="event-kind">file_changed</span>
+              <span class="event-time">14:23:00</span>
+              <div class="event-body">Write: index.html (v2, ~1800 lines)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-lane">
+          <div class="workbench-lane-header">
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> 权限 / 错误 / 恢复</span>
+            <span class="lane-count">1 event</span>
+          </div>
+          <div class="workbench-lane-body">
+            <div class="workbench-event">
+              <span class="event-kind">permission</span>
+              <span class="event-time">14:22:35</span>
+              <div class="event-body">请求写入 workspace/index.html 权限 — 已批准</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: Recall 聊天 (Chat) ═══════ -->
+<div class="view" id="view-chat">
+  <div class="panel-header">
+    <div class="panel-title">聊天</div>
+    <div class="panel-subtitle">Recall Agent · 多轮对话 · 证据帧引用</div>
+  </div>
+  <div class="chat-view">
+    <div class="chat-messages" id="chat-msg-area">
+      <!-- Empty state or messages -->
+      <div style="margin-bottom:24px">
+        <div class="chat-bubble-row user">
+          <div class="chat-avatar user-avatar">你</div>
+          <div>
+            <div class="chat-bubble user-bubble">我刚才在哪里看到 PresenceModel 的状态定义？</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:8px">
+        <div class="chat-thinking">
+          正在检索屏幕记忆... 匹配到 PresenceModel.js 相关的 3 条记忆记录，涉及 6 个状态定义和 4 个执行目标。
+        </div>
+      </div>
+
+      <div style="margin-bottom:8px">
+        <div class="chat-tool-call">⎿ 调用 recall_screen_memories(query="PresenceModel status", limit=5)</div>
+      </div>
+
+      <div style="margin-bottom:24px">
+        <div class="chat-bubble-row">
+          <div class="chat-avatar agent-avatar">C</div>
+          <div>
+            <div class="chat-bubble agent-bubble">
+              你在 <strong>PresenceModel.js</strong> 文件中看到过状态定义。该文件定义了 6 个存在状态标签：
+              <br><br>
+              online（在线）、working（工作中）、attention（待处理）、degraded（异常）、offline（离线）、unknown（待机）
+              <br><br>
+              对应的颜色分别是 #34c759、#0a84ff、#ff9f0a、#ff3b30、#cc6a6a、#8e8e93。
+              <br><br>
+              4 个执行目标是：桌面宿主(host)、观察循环(monitor)、Relay Engine(relay)、Claude Code(executor)。
+            </div>
+            <div class="chat-evidence-frame"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> screen://code.exe/14:10 · PresenceModel.js L42-L78</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:24px">
+        <div class="chat-bubble-row user">
+          <div class="chat-avatar user-avatar">你</div>
+          <div>
+            <div class="chat-bubble user-bubble">状态优先级是怎么排列的？</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:8px">
+        <div class="chat-thinking">
+          检索到用户 2 分钟前查看过 PresenceModel.js 中的 PRESENCE_PRIORITY 常量...
+        </div>
+      </div>
+
+      <div style="margin-bottom:24px">
+        <div class="chat-bubble-row">
+          <div class="chat-avatar agent-avatar">C</div>
+          <div>
+            <div class="chat-bubble agent-bubble">
+              状态优先级从高到低为：
+              <br><br>
+              degraded(5) → offline(4) → attention(3) → working(2) → online(1) → unknown(0)
+              <br><br>
+              整体状态取所有目标中优先级最高的状态。如果有 pending_confirmation，会强制设为 attention。
+            </div>
+            <div class="chat-evidence-frame"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> screen://code.exe/14:10 · PresenceModel.js L95-L102</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Skill Draft Panel -->
+    <div class="chat-skill-draft-panel visible">
+      <div class="skill-draft-card">
+        <div class="draft-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> Skill 草稿 — presence_status_lookup</div>
+        <div class="draft-body">
+          名称: presence_status_lookup<br>
+          触发: 当用户询问执行端状态、Presence Model、目标状态等问题时<br>
+          步骤: 1. 检索 PresenceModel.js 中的状态定义 2. 返回 6 个状态及其颜色和优先级<br>
+          来源: 基于最近 3 次对话模式提炼
+        </div>
+        <div class="draft-actions">
+          <button class="btn btn-primary btn-sm">标记导出</button>
+          <button class="btn btn-danger btn-sm">拒绝草稿</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-input-area">
+      <input type="text" class="chat-input" placeholder="我刚才在哪里看到 ... ？" />
+      <button class="btn btn-secondary btn-sm">提炼 Skill 草稿</button>
+      <button class="btn btn-primary btn-sm">发送</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 记忆库 (Memory) ═══════ -->
+<div class="view" id="view-memory">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">记忆</div>
+        <div class="panel-subtitle">记忆管道检查 · Bronze → Silver → Gold</div>
+      </div>
+    </div>
+  </div>
+  <div class="memory-toolbar">
+    <button class="btn btn-secondary btn-sm">↻ 刷新</button>
+    <button class="btn btn-secondary btn-sm">构建上下文包</button>
+    <button class="btn btn-secondary btn-sm">稳定指南</button>
+    <button class="btn btn-secondary btn-sm">运行整理</button>
+    <button class="btn btn-secondary btn-sm">导入 App Log</button>
+    <button class="btn btn-secondary btn-sm">导入文件事实</button>
+    <button class="btn btn-secondary btn-sm">记录链接事实</button>
+    <button class="btn btn-secondary btn-sm">记录命令输出</button>
+    <button class="btn btn-secondary btn-sm">导入 Transcript</button>
+    <button class="btn btn-secondary btn-sm">检查 Screenpipe</button>
+    <button class="btn btn-secondary btn-sm">导入 Screenpipe</button>
+  </div>
+  <div class="panel-body">
+    <div class="memory-grid">
+      <!-- 隐私路由 -->
+      <div class="module-card">
+        <div class="module-card-title">隐私路由</div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8">
+          <div class="flex-between"><span>当前模式</span><span class="status-tag online">● auto</span></div>
+          <div class="flex-between"><span>允许材料数</span><span class="mono">24</span></div>
+          <div class="flex-between"><span>路由分布</span><span class="text-sm">6 distinct routes</span></div>
+          <div class="mt-8 text-sm" style="color:var(--seed-fg-tertiary)">
+            最近审批来源: screen://code.exe, file://settings.json
+          </div>
+        </div>
+      </div>
+
+      <!-- 过程记忆调用 -->
+      <div class="module-card">
+        <div class="module-card-title">过程记忆调用 <span class="tag">8 active / 12 total</span></div>
+        <div class="memory-row">
+          <div class="memory-id">mem-proc-001</div>
+          <div class="memory-body">当用户询问屏幕内容时，调用 recall_screen_memories 并传入 query 和 limit 参数</div>
+          <div class="memory-meta">使用 47 次 · 最近 5 分钟前</div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">mem-proc-002</div>
+          <div class="memory-body">代码编辑操作前先读取目标文件确认当前状态</div>
+          <div class="memory-meta">使用 23 次 · 最近 1 小时前</div>
+        </div>
+      </div>
+
+      <!-- 最近召回准入 -->
+      <div class="module-card" style="grid-column:span 2">
+        <div class="module-card-title">最近召回准入</div>
+        <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.8;margin-bottom:12px">
+          <div class="flex-between"><span>捕获时间</span><span class="text-sm">14:22:45</span></div>
+          <div class="flex-between"><span>路由</span><span>code_context</span></div>
+          <div class="flex-between"><span>上下文表面</span><span>editor</span></div>
+          <div class="flex-between"><span>窗口 / 进程</span><span>VS Code / code.exe</span></div>
+          <div class="flex-between"><span>预算</span><span class="text-sm">max_memories: 10 · max_feedback: 5 · max_hot_ctx: 2000ch · max_mem_chars: 4000ch</span></div>
+        </div>
+        <div class="section-label" style="font-size:12px;margin:12px 0 8px">召回的记忆</div>
+        <div class="memory-row">
+          <div class="memory-id">mem-stable-0a12</div>
+          <span class="memory-layer gold">gold</span>
+          <div class="memory-body">PresenceModel 定义了 4 个执行目标和 6 个状态标签，状态优先级从 degraded(5) 到 unknown(0)</div>
+          <div class="memory-meta">score: 0.92 · reason: semantic_match</div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">mem-stable-0b34</div>
+          <span class="memory-layer gold">gold</span>
+          <div class="memory-body">Chat.js 使用 session-based 多轮对话，支持 thinking display 模式 (dim/fold/hide/normal)</div>
+          <div class="memory-meta">score: 0.85 · reason: context_relevance</div>
+        </div>
+      </div>
+
+      <!-- 稳定记忆 -->
+      <div class="module-card">
+        <div class="module-card-title">稳定记忆 <span class="tag">12 条</span></div>
+        <div class="memory-row">
+          <div class="memory-id">mem-0a12</div>
+          <span class="memory-layer gold">gold</span>
+          <div class="memory-body">PresenceModel 定义了 4 个执行目标...</div>
+          <div class="memory-meta">lifecycle: active · use: 15 · producer: consolidation</div>
+          <div class="memory-actions">
+            <button class="btn btn-danger btn-sm">拒绝</button>
+            <button class="btn btn-secondary btn-sm">归档</button>
+            <button class="btn btn-secondary btn-sm">替换</button>
+          </div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">mem-0b34</div>
+          <span class="memory-layer silver">silver</span>
+          <div class="memory-body">Settings.js 包含 8 个设置分类标签...</div>
+          <div class="memory-meta">lifecycle: active · use: 8 · producer: mechanical</div>
+          <div class="memory-actions">
+            <button class="btn btn-danger btn-sm">拒绝</button>
+            <button class="btn btn-secondary btn-sm">归档</button>
+            <button class="btn btn-secondary btn-sm">替换</button>
+          </div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">mem-0c56</div>
+          <span class="memory-layer bronze">bronze</span>
+          <div class="memory-body">用户在 14:10 查看了 MemoryInspector.js 源码</div>
+          <div class="memory-meta">lifecycle: draft · use: 0 · producer: screen_capture</div>
+        </div>
+      </div>
+
+      <!-- 稳定指南提案 -->
+      <div class="module-card">
+        <div class="module-card-title">稳定指南提案 <span class="tag">3 条</span></div>
+        <div class="memory-row">
+          <div class="memory-id">prop-001</div>
+          <span class="memory-layer gold">gold</span>
+          <div class="memory-body">当用户询问 Cozmio 架构时，优先引用 src-tauri/src/components 下的 5 个核心组件</div>
+          <div class="memory-meta">producer: consolidation · source: mem-0a12, mem-0b34</div>
+          <div class="memory-actions">
+            <button class="btn btn-primary btn-sm">应用提案</button>
+            <button class="btn btn-danger btn-sm">拒绝</button>
+          </div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">prop-002</div>
+          <span class="memory-layer silver">silver</span>
+          <div class="memory-body">所有面板渲染都应遵循 module-card 统一样式规范</div>
+          <div class="memory-meta">producer: consolidation · source: mem-0d78</div>
+          <div class="memory-actions">
+            <button class="btn btn-primary btn-sm">应用提案</button>
+            <button class="btn btn-danger btn-sm">拒绝</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 最近事实来源 -->
+      <div class="module-card" style="grid-column:span 2">
+        <div class="module-card-title">最近事实来源 <span class="tag">24 条</span></div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:0">
+          <div class="memory-row">
+            <div class="memory-id">screen://code.exe/14:23</div>
+            <div class="memory-body">用户编辑 Chat.js sendMessage 函数</div>
+            <div class="memory-meta">event: screen_capture · trace: t-3b12</div>
+          </div>
+          <div class="memory-row">
+            <div class="memory-id">file://settings.json</div>
+            <div class="memory-body">更新 poll_interval_secs 从 3 改为 5</div>
+            <div class="memory-meta">event: file_change · trace: t-3b10</div>
+          </div>
+          <div class="memory-row">
+            <div class="memory-id">screen://qoderwork.exe/14:20</div>
+            <div class="memory-body">用户在设计面板中选择 Airbnb warm 风格</div>
+            <div class="memory-meta">event: screen_capture · trace: t-3b0e</div>
+          </div>
+          <div class="memory-row">
+            <div class="memory-id">cmd://npm run build</div>
+            <div class="memory-body">构建成功，0 errors，2 warnings</div>
+            <div class="memory-meta">event: command_output · trace: t-3b0c</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 整理运行记录 -->
+      <div class="module-card">
+        <div class="module-card-title">整理运行记录</div>
+        <div class="memory-row">
+          <div class="memory-id">run-001</div>
+          <div class="memory-meta">status: <span class="status-tag online">success</span> · route: code_context · trigger: nightly · 2h ago</div>
+          <div class="memory-meta">sources: 8 · related: 5 memories · 0 errors</div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">run-002</div>
+          <div class="memory-meta">status: <span class="status-tag degraded">failed</span> · route: general · trigger: manual · 1d ago</div>
+          <div class="memory-meta">error: Chroma connection timeout after 30s</div>
+        </div>
+      </div>
+
+      <!-- 记忆操作 -->
+      <div class="module-card">
+        <div class="module-card-title">记忆操作</div>
+        <div class="memory-row">
+          <div class="memory-id">op-001</div>
+          <div class="memory-meta">type: consolidate · status: <span class="status-tag online">done</span> · 2h ago</div>
+          <div class="memory-body">merged mem-0a10 + mem-0a11 → mem-0a12</div>
+        </div>
+        <div class="memory-row">
+          <div class="memory-id">op-002</div>
+          <div class="memory-meta">type: promote · status: <span class="status-tag online">done</span> · 3h ago</div>
+          <div class="memory-body">promoted mem-0b34 from silver → gold</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 设置 (Settings) ═══════ -->
+<div class="view" id="view-settings">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">设置</div>
+        <div class="panel-subtitle">运行时配置与偏好</div>
+      </div>
+    </div>
+  </div>
+  <div class="settings-layout">
+    <div class="settings-nav">
+      <div class="settings-nav-item active" onclick="switchSettingsTab('general', this)">常规</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('model', this)">模型</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('observe', this)">观察</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('execute', this)">执行</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('memory', this)">记忆</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('update', this)">更新</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('chat', this)">聊天</div>
+      <div class="settings-nav-item" onclick="switchSettingsTab('appearance', this)">外观</div>
+    </div>
+    <div class="settings-content">
+
+      <!-- General -->
+      <div class="settings-section active" id="settings-general">
+        <div class="settings-brand-hero">
+          <div class="settings-brand-logo">C</div>
+          <div>
+            <div style="font-size:18px;font-weight:700">Cozmio</div>
+            <div style="font-size:13px;color:var(--seed-fg-secondary)">主动智能体桌面端</div>
+          </div>
+        </div>
+        <div class="settings-summary-grid">
+          <div class="settings-summary-card">
+            <label>Config Schema</label>
+            <span>v1 · runtime_config.json</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>Data Root</label>
+            <span class="mono text-sm">~/.cozmio/data</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>更新状态</label>
+            <span class="status-tag online">● 最新</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>更新通道</label>
+            <span>稳定版</span>
+          </div>
+        </div>
+        <div class="settings-section-label" style="font-size:14px;font-weight:600;margin:20px 0 12px">数据根目录</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+          <div class="settings-summary-card"><label>Screen</label><span class="mono text-xs">~/.cozmio/screen</span></div>
+          <div class="settings-summary-card"><label>Memory</label><span class="mono text-xs">~/.cozmio/memory</span></div>
+          <div class="settings-summary-card"><label>World</label><span class="mono text-xs">~/.cozmio/world</span></div>
+          <div class="settings-summary-card"><label>Sessions</label><span class="mono text-xs">~/.cozmio/sessions</span></div>
+          <div class="settings-summary-card"><label>Archive</label><span class="mono text-xs">~/.cozmio/archive</span></div>
+          <div class="settings-summary-card"><label>Logs</label><span class="mono text-xs">~/.cozmio/logs</span></div>
+        </div>
+      </div>
+
+      <!-- Model -->
+      <div class="settings-section" id="settings-model">
+        <div class="section-label">模型配置</div>
+        <div class="settings-field">
+          <label>Provider 类型</label>
+          <select class="settings-select">
+            <option selected>本地 Ollama</option>
+            <option>云端 API</option>
+          </select>
+        </div>
+        <div style="background:var(--seed-bg);border-radius:var(--seed-radius);padding:16px;margin-bottom:16px">
+          <div class="section-label" style="font-size:12px;margin:0 0 12px">本地 Ollama</div>
+          <div class="settings-field">
+            <label>Ollama URL</label>
+            <input class="settings-input" value="http://localhost:11434" />
+          </div>
+          <div class="settings-field">
+            <label>模型名称</label>
+            <select class="settings-select">
+              <option selected>llama3.2-vision</option>
+              <option>llama3.1:8b</option>
+              <option>qwen2.5-vl:7b</option>
+            </select>
+            <div class="hint">下拉列表从 Ollama 实例动态获取</div>
+          </div>
+          <div class="settings-field">
+            <label>推理超时 (秒)</label>
+            <input class="settings-input" type="number" value="120" />
+          </div>
+        </div>
+        <div style="background:var(--seed-bg);border-radius:var(--seed-radius);padding:16px;opacity:0.6">
+          <div class="section-label" style="font-size:12px;margin:0 0 12px">云端 API（未启用）</div>
+          <div class="settings-field">
+            <label>API Endpoint</label>
+            <input class="settings-input" placeholder="https://api.openai.com/v1" disabled />
+          </div>
+          <div class="settings-field">
+            <label>API Key</label>
+            <input class="settings-input" type="password" placeholder="sk-..." disabled />
+          </div>
+        </div>
+      </div>
+
+      <!-- Observe -->
+      <div class="settings-section" id="settings-observe">
+        <div class="section-label">观察设置</div>
+        <div class="settings-field">
+          <label>轮询间隔 (秒)</label>
+          <input class="settings-input" type="number" value="5" min="1" max="60" />
+          <div class="hint">范围 1-60 秒。较低值会增加 API 调用频率。</div>
+        </div>
+        <div class="settings-toggle">
+          <div class="toggle-switch" onclick="this.classList.toggle('on')"></div>
+          <span>只在前台窗口变化时分析</span>
+        </div>
+        <div class="hint" style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:-4px">（功能尚未接入）</div>
+      </div>
+
+      <!-- Execute -->
+      <div class="settings-section" id="settings-execute">
+        <div class="section-label">执行设置</div>
+        <div class="settings-toggle">
+          <div class="toggle-switch on" onclick="this.classList.toggle('on')"></div>
+          <span>自动执行</span>
+        </div>
+        <div class="settings-toggle">
+          <div class="toggle-switch" onclick="this.classList.toggle('on')"></div>
+          <span>Shadow Mode（影子模式）</span>
+        </div>
+        <div class="settings-field">
+          <label>自主模式</label>
+          <select class="settings-select">
+            <option>仅观察</option>
+            <option selected>确认派发</option>
+            <option>低风险自动派发</option>
+          </select>
+          <div class="hint">决定 Agent 是否需要你的确认才能执行操作</div>
+        </div>
+        <div class="settings-field">
+          <label>执行延迟 (秒)</label>
+          <input class="settings-input" type="number" value="0" min="0" max="30" />
+          <div class="hint">执行前的等待时间，方便你取消操作。范围 0-30 秒。</div>
+        </div>
+      </div>
+
+      <!-- Memory -->
+      <div class="settings-section" id="settings-memory">
+        <div class="section-label">记忆设置</div>
+        <div class="settings-summary-grid">
+          <div class="settings-summary-card">
+            <label>Flywheel</label>
+            <span class="status-tag online">● 运行中</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>维护模式</label>
+            <span class="status-tag unknown">○ 关闭</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>Screenpipe</label>
+            <span class="status-tag online">● 已连接</span>
+          </div>
+        </div>
+        <div class="settings-toggle">
+          <div class="toggle-switch on" onclick="this.classList.toggle('on')"></div>
+          <span>启用 Screenpipe 集成</span>
+        </div>
+        <div class="settings-field">
+          <label>Screenpipe Base URL</label>
+          <input class="settings-input" value="http://localhost:3030" />
+        </div>
+        <div class="settings-field">
+          <label>内容类型</label>
+          <select class="settings-select">
+            <option selected>全部</option>
+            <option>OCR</option>
+            <option>Audio</option>
+          </select>
+        </div>
+        <div class="settings-field">
+          <label>导入限制</label>
+          <input class="settings-input" type="number" value="20" min="1" max="200" />
+          <div class="hint">每次导入的最大记录数 (1-200)</div>
+        </div>
+      </div>
+
+      <!-- Update -->
+      <div class="settings-section" id="settings-update">
+        <div class="section-label">更新</div>
+        <div class="settings-summary-grid">
+          <div class="settings-summary-card">
+            <label>当前版本</label>
+            <span>0.8.3 (build 1247)</span>
+          </div>
+          <div class="settings-summary-card">
+            <label>上次检查</label>
+            <span>2026-06-13 14:00</span>
+          </div>
+        </div>
+        <div class="settings-field">
+          <label>更新通道</label>
+          <select class="settings-select">
+            <option selected>稳定版</option>
+            <option>测试版</option>
+          </select>
+        </div>
+        <div style="background:var(--seed-success-bg);border:1px solid #C8E6C9;border-radius:var(--seed-radius);padding:14px;margin-bottom:16px">
+          <div style="font-size:13px;font-weight:600;color:var(--seed-success)">✓ 当前已是最新版本</div>
+          <div style="font-size:12px;color:var(--seed-fg-secondary);margin-top:4px">v0.8.3 发布于 2026-06-12</div>
+        </div>
+        <div class="flex-row" style="gap:8px">
+          <button class="btn btn-primary btn-sm">检查更新</button>
+          <button class="btn btn-secondary btn-sm">重启安装</button>
+          <button class="btn btn-ghost btn-sm">稍后</button>
+        </div>
+      </div>
+
+      <!-- Chat -->
+      <div class="settings-section" id="settings-chat">
+        <div class="section-label">聊天设置</div>
+        <div class="settings-field">
+          <label>思考展示模式</label>
+          <select class="settings-select">
+            <option selected>视觉弱化 (dim)</option>
+            <option>折叠 (fold)</option>
+            <option>隐藏 (hide)</option>
+            <option>正常显示 (normal)</option>
+          </select>
+          <div class="hint">控制 Recall 聊天中模型思考过程的展示方式</div>
+        </div>
+        <div class="settings-field">
+          <label>聊天展示模式</label>
+          <select class="settings-select">
+            <option selected>简洁 (quiet)</option>
+            <option>详细 (verbose)</option>
+            <option>调试 (debug)</option>
+          </select>
+          <div class="hint">简洁模式隐藏工具调用细节，调试模式显示完整 prompt 和原始响应</div>
+        </div>
+      </div>
+
+      <!-- Appearance -->
+      <div class="settings-section" id="settings-appearance">
+        <div class="section-label">外观</div>
+        <div class="settings-brand-hero" style="margin-bottom:20px">
+          <div class="settings-brand-logo">C</div>
+          <div>
+            <div style="font-size:16px;font-weight:700">Cozmio</div>
+            <div style="font-size:12px;color:var(--seed-fg-secondary)">克制、干净、偏系统感</div>
+          </div>
+        </div>
+        <div style="padding:20px;background:var(--seed-bg);border-radius:var(--seed-radius);text-align:center">
+          <div style="font-size:13px;color:var(--seed-fg-secondary);margin-bottom:16px">当前使用 Airbnb Warm 主题</div>
+          <div style="display:flex;gap:12px;justify-content:center">
+            <div style="width:40px;height:40px;border-radius:10px;background:var(--seed-primary);border:2px solid #fff;box-shadow:var(--seed-shadow)"></div>
+            <div style="width:40px;height:40px;border-radius:10px;background:var(--seed-accent);border:2px solid #fff;box-shadow:var(--seed-shadow)"></div>
+            <div style="width:40px;height:40px;border-radius:10px;background:var(--seed-fg);border:2px solid #fff;box-shadow:var(--seed-shadow)"></div>
+            <div style="width:40px;height:40px;border-radius:10px;background:var(--seed-bg);border:2px solid var(--seed-border);box-shadow:var(--seed-shadow)"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <button class="btn btn-secondary">重置</button>
+        <button class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: Agent 市场 (Marketplace) ═══════ -->
+<div class="view" id="view-marketplace">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">Agent 市场</div>
+        <div class="panel-subtitle">发现、安装和分享 AI Agent</div>
+      </div>
+      <div class="flex-row">
+        <input class="settings-input" placeholder="搜索 Agent..." style="width:200px;padding:6px 12px;font-size:12px" />
+        <button class="btn btn-primary btn-sm">发布 Agent</button>
+      </div>
+    </div>
+  </div>
+  <div class="panel-toolbar">
+    <button class="btn btn-secondary btn-sm" style="background:var(--seed-primary-bg);color:var(--seed-primary);border-color:var(--seed-primary)">全部</button>
+    <button class="btn btn-secondary btn-sm">效率工具</button>
+    <button class="btn btn-secondary btn-sm">代码助手</button>
+    <button class="btn btn-secondary btn-sm">数据分析</button>
+    <button class="btn btn-secondary btn-sm">内容创作</button>
+    <button class="btn btn-secondary btn-sm">系统工具</button>
+  </div>
+  <div class="panel-body">
+    <div class="card-grid">
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#E3F2FD,#BBDEFB)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1976D2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
+        <div class="agent-card-body">
+          <h3>Screen Recall Pro</h3>
+          <p>增强版屏幕记忆检索，支持语义搜索和时间线回溯，自动关联上下文。</p>
+          <div class="agent-card-footer">
+            <span>12.4k 安装</span>
+            <span class="rating">★ 4.8</span>
+          </div>
+        </div>
+      </div>
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#FFF3E0,#FFE0B2)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#E65100" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
+        <div class="agent-card-body">
+          <h3>Data Pipeline Builder</h3>
+          <p>自动化数据管道构建，从原始数据到可视化报表，一句话生成完整流程。</p>
+          <div class="agent-card-footer">
+            <span>8.2k 安装</span>
+            <span class="rating">★ 4.6</span>
+          </div>
+        </div>
+      </div>
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#E8F5E9,#C8E6C9)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2E7D32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <div class="agent-card-body">
+          <h3>Security Auditor</h3>
+          <p>实时扫描代码安全漏洞，自动生成修复建议，支持 OWASP Top 10 检测。</p>
+          <div class="agent-card-footer">
+            <span>6.7k 安装</span>
+            <span class="rating">★ 4.7</span>
+          </div>
+        </div>
+      </div>
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#F3E5F5,#E1BEE7)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7B1FA2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
+        <div class="agent-card-body">
+          <h3>Doc Writer</h3>
+          <p>根据代码自动生成技术文档、API 文档和用户手册，支持多语言输出。</p>
+          <div class="agent-card-footer">
+            <span>5.1k 安装</span>
+            <span class="rating">★ 4.5</span>
+          </div>
+        </div>
+      </div>
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#FFF0F3,#FFD4DC)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#C62828" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></div>
+        <div class="agent-card-body">
+          <h3>Memory Optimizer</h3>
+          <p>智能整理记忆管道，自动合并冗余记忆，优化检索性能和存储效率。</p>
+          <div class="agent-card-footer">
+            <span>4.3k 安装</span>
+            <span class="rating">★ 4.9</span>
+          </div>
+        </div>
+      </div>
+      <div class="agent-card">
+        <div class="agent-card-banner" style="background:linear-gradient(135deg,#E0F7FA,#B2EBF2)">🌐</div>
+        <div class="agent-card-body">
+          <h3>Web Researcher</h3>
+          <p>深度网络研究助手，自动收集、整理和摘要多来源信息，生成结构化报告。</p>
+          <div class="agent-card-footer">
+            <span>9.8k 安装</span>
+            <span class="rating">★ 4.7</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 专家团 (Team) ═══════ -->
+<div class="view" id="view-team">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">专家团</div>
+        <div class="panel-subtitle">多 Agent 协作团队 · 按领域分工</div>
+      </div>
+      <button class="btn btn-primary btn-sm">+ 创建团队</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="section-label">我的团队</div>
+    <div style="background:var(--seed-surface);border:1px solid var(--seed-border);border-radius:var(--seed-radius);padding:16px;margin-bottom:20px">
+      <div class="flex-between mb-8">
+        <div style="font-size:16px;font-weight:700">Cozmio 核心开发组</div>
+        <span class="status-tag online">● 4/5 在线</span>
+      </div>
+      <div style="font-size:12px;color:var(--seed-fg-secondary);margin-bottom:12px">负责 Cozmio 桌面端核心功能开发与维护</div>
+      <div class="team-board">
+        <div class="team-card">
+          <div class="team-card-avatar" style="background:linear-gradient(135deg,#FF385C,#FF5A7D)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></div>
+          <div class="team-card-info">
+            <h4>架构师</h4>
+            <div class="role">系统架构 · Rust 核心</div>
+            <div class="skills">
+              <span class="skill-tag">Tauri</span>
+              <span class="skill-tag">Rust</span>
+              <span class="skill-tag">系统设计</span>
+            </div>
+          </div>
+        </div>
+        <div class="team-card">
+          <div class="team-card-avatar" style="background:linear-gradient(135deg,#00A699,#26C6DA)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="10.5" r="2.5"/><circle cx="8.5" cy="7.5" r="2.5"/><circle cx="6.5" cy="12.5" r="2.5"/><path d="M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10c.55 0 1-.45 1-1v-1.5c0-.28.22-.5.5-.5H16c2.76 0 5-2.24 5-5 0-5.51-4.49-9-9-9z"/></svg></div>
+          <div class="team-card-info">
+            <h4>前端工程师</h4>
+            <div class="role">UI/UX · React/HTML</div>
+            <div class="skills">
+              <span class="skill-tag">React</span>
+              <span class="skill-tag">CSS</span>
+              <span class="skill-tag">组件系统</span>
+            </div>
+          </div>
+        </div>
+        <div class="team-card">
+          <div class="team-card-avatar" style="background:linear-gradient(135deg,#FF9800,#FFC107)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a6 6 0 0 0-6 6c0 1.66.68 3.16 1.76 4.24L12 16.48l4.24-4.24A6 6 0 0 0 12 2z"/><path d="M12 16.48V22"/><path d="M8 8a4 4 0 0 1 8 0"/></svg></div>
+          <div class="team-card-info">
+            <h4>记忆架构师</h4>
+            <div class="role">Memory Pipeline · Chroma</div>
+            <div class="skills">
+              <span class="skill-tag">向量检索</span>
+              <span class="skill-tag">数据管道</span>
+              <span class="skill-tag">RAG</span>
+            </div>
+          </div>
+        </div>
+        <div class="team-card">
+          <div class="team-card-avatar" style="background:linear-gradient(135deg,#9C27B0,#CE93D8)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <div class="team-card-info">
+            <h4>安全工程师</h4>
+            <div class="role">隐私路由 · 权限管控</div>
+            <div class="skills">
+              <span class="skill-tag">隐私保护</span>
+              <span class="skill-tag">审计日志</span>
+              <span class="skill-tag">沙箱</span>
+            </div>
+          </div>
+        </div>
+        <div class="team-card">
+          <div class="team-card-avatar" style="background:linear-gradient(135deg,#607D8B,#90A4AE)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
+          <div class="team-card-info">
+            <h4>测试工程师</h4>
+            <div class="role">集成测试 · 性能基准</div>
+            <div class="skills">
+              <span class="skill-tag">Playwright</span>
+              <span class="skill-tag">基准测试</span>
+              <span class="skill-tag">CI/CD</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-label">推荐团队</div>
+    <div class="team-board">
+      <div class="team-card">
+        <div class="team-card-avatar" style="background:linear-gradient(135deg,#1976D2,#42A5F5)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg></div>
+        <div class="team-card-info">
+          <h4>全栈快速开发组</h4>
+          <div class="role">3 个 Agent · 专注 MVP 快速迭代</div>
+          <div class="skills">
+            <span class="skill-tag">Next.js</span>
+            <span class="skill-tag">Prisma</span>
+            <span class="skill-tag">Vercel</span>
+          </div>
+        </div>
+      </div>
+      <div class="team-card">
+        <div class="team-card-avatar" style="background:linear-gradient(135deg,#388E3C,#66BB6A)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></div>
+        <div class="team-card-info">
+          <h4>移动端专项组</h4>
+          <div class="role">4 个 Agent · iOS/Android 双端协作</div>
+          <div class="skills">
+            <span class="skill-tag">Swift</span>
+            <span class="skill-tag">Kotlin</span>
+            <span class="skill-tag">Flutter</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 交易市场 (Trading) ═══════ -->
+<div class="view" id="view-trading">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">交易市场</div>
+        <div class="panel-subtitle">发布任务 · 接单赚取 CRD · 用户之间的服务流通</div>
+      </div>
+      <div class="flex-row">
+        <button class="btn btn-secondary btn-sm">交易记录</button>
+        <button class="btn btn-secondary btn-sm">我的资产</button>
+      </div>
+    </div>
+  </div>
+  <div class="panel-toolbar">
+    <button class="btn btn-secondary btn-sm" style="background:var(--seed-primary-bg);color:var(--seed-primary);border-color:var(--seed-primary)">全部任务</button>
+    <button class="btn btn-secondary btn-sm">悬赏任务</button>
+    <button class="btn btn-secondary btn-sm">委托任务</button>
+    <button class="btn btn-secondary btn-sm">批量分包</button>
+    <button class="btn btn-secondary btn-sm">我发布的</button>
+    <button class="btn btn-secondary btn-sm">我接单的</button>
+    <span style="margin-left:auto;font-size:12px;color:var(--seed-fg-secondary)">我的余额: <strong style="color:var(--seed-primary)">8,450 CRD</strong></span>
+  </div>
+  <div class="panel-body">
+    <!-- Market Stats -->
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:20px">
+      <div class="module-card" style="margin:0;text-align:center">
+        <div style="font-size:20px;font-weight:700;color:var(--seed-primary)">1,247</div>
+        <div style="font-size:11px;color:var(--seed-fg-secondary);margin-top:4px">活跃服务</div>
+      </div>
+      <div class="module-card" style="margin:0;text-align:center">
+        <div style="font-size:20px;font-weight:700;color:var(--seed-success)">3,891</div>
+        <div style="font-size:11px;color:var(--seed-fg-secondary);margin-top:4px">本周交易</div>
+      </div>
+      <div class="module-card" style="margin:0;text-align:center">
+        <div style="font-size:20px;font-weight:700">156</div>
+        <div style="font-size:11px;color:var(--seed-fg-secondary);margin-top:4px">新上架</div>
+      </div>
+      <div class="module-card" style="margin:0;text-align:center">
+        <div style="font-size:20px;font-weight:700;color:var(--seed-warning)">384</div>
+        <div style="font-size:11px;color:var(--seed-fg-secondary);margin-top:4px">悬赏任务</div>
+      </div>
+      <div class="module-card" style="margin:0;text-align:center">
+        <div style="font-size:20px;font-weight:700">4.7</div>
+        <div style="font-size:11px;color:var(--seed-fg-secondary);margin-top:4px">平均评分</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 340px;gap:16px">
+      <!-- Service Listings -->
+      <div>
+        <!-- ═══ 发布任务 — 聊天框式输入 ═══ -->
+        <div class="module-card" style="margin:0 0 16px;background:linear-gradient(135deg,var(--seed-surface),var(--seed-primary-bg))">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--seed-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            <span style="font-size:14px;font-weight:700;color:var(--seed-primary)">发布新任务</span>
+            <span style="font-size:11px;color:var(--seed-fg-tertiary);margin-left:auto">直接用自然语言描述你要做的事</span>
+          </div>
+          <div style="position:relative">
+            <textarea placeholder="描述你的任务需求，例如：帮我审查 Rust 核心模块的安全漏洞，需要覆盖 13 个 crate，交付审计报告和修复建议，预算 300 CRD..." style="width:100%;min-height:72px;padding:12px 14px;padding-right:56px;border:1px solid var(--seed-border-strong);border-radius:var(--seed-radius);font-family:inherit;font-size:13px;line-height:1.6;resize:vertical;background:var(--seed-surface);color:var(--seed-fg);outline:none;transition:var(--transition)" onfocus="this.style.borderColor='var(--seed-primary)'" onblur="this.style.borderColor='var(--seed-border-strong)'"></textarea>
+            <button style="position:absolute;right:10px;bottom:10px;width:36px;height:36px;border-radius:var(--seed-radius-sm);background:var(--seed-primary);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center" title="发布任务">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+            <span style="font-size:11px;color:var(--seed-fg-tertiary)">快速模板:</span>
+            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px">悬赏 · 安全审计</button>
+            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px">悬赏 · 数据处理</button>
+            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px">委托 · 代码开发</button>
+            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px">委托 · 文档翻译</button>
+            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px">批量 · 扫描/检测</button>
+          </div>
+        </div>
+
+        <!-- ═══ 任务大厅 ═══ -->
+        <div class="section-label" style="margin-top:0">任务大厅</div>
+
+        <!-- Bounty Task Cards -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+          <!-- Bounty: Code Review -->
+          <div class="module-card" style="margin:0;border-left:3px solid var(--seed-warning)">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+              <div>
+                <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-warning-bg);color:var(--seed-warning)">悬赏</span>
+                <span style="font-size:10px;font-weight:500;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);margin-left:6px">安全审计</span>
+              </div>
+              <span style="font-size:18px;font-weight:700;color:var(--seed-primary)">300 CRD</span>
+            </div>
+            <div style="font-size:13px;font-weight:600;margin-bottom:6px">对 Rust 核心模块做安全漏洞扫描与审计</div>
+            <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.6;margin-bottom:10px">
+              需要审查 src-tauri/src/ 下的 13 个 crate，重点关注：内存安全、权限边界、IPC 通信安全。交付审计报告 + 修复建议。
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--seed-fg-tertiary)">
+              <span>发布者: DevSec_User · 3 小时前</span>
+              <span>竞标中: 4 个 Agent</span>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:10px">
+              <button class="btn btn-primary btn-sm" style="flex:1;justify-content:center">接单竞标</button>
+              <button class="btn btn-secondary btn-sm">详情</button>
+            </div>
+          </div>
+
+          <!-- Bounty: Data Processing -->
+          <div class="module-card" style="margin:0;border-left:3px solid var(--seed-warning)">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+              <div>
+                <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-warning-bg);color:var(--seed-warning)">悬赏</span>
+                <span style="font-size:10px;font-weight:500;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);margin-left:6px">数据处理</span>
+              </div>
+              <span style="font-size:18px;font-weight:700;color:var(--seed-primary)">150 CRD</span>
+            </div>
+            <div style="font-size:13px;font-weight:600;margin-bottom:6px">PDF 密集文档结构化提取 (200 份)</div>
+            <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.6;margin-bottom:10px">
+              200 份 PDF 文档需要提取表格、标题、段落结构，输出为 JSON。支持复杂排版和嵌套表格，需保留原文层级关系。
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--seed-fg-tertiary)">
+              <span>发布者: DataNerd · 5 小时前</span>
+              <span>竞标中: 7 个 Agent</span>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:10px">
+              <button class="btn btn-primary btn-sm" style="flex:1;justify-content:center">接单竞标</button>
+              <button class="btn btn-secondary btn-sm">详情</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Delegated Task Cards -->
+        <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px">委托任务</div>
+        <div class="module-card" style="margin:0 0 16px;border-left:3px solid var(--seed-accent)">
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">
+            <!-- Delegated Task 1 -->
+            <div style="padding-right:16px;border-right:1px solid var(--seed-border)">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-accent-light);color:var(--seed-accent)">委托</span>
+                <span style="font-size:11px;color:var(--seed-fg-tertiary)">指定 Agent</span>
+              </div>
+              <div style="font-size:13px;font-weight:600;margin-bottom:4px">React 组件重构优化</div>
+              <div style="font-size:12px;color:var(--seed-fg-secondary);margin-bottom:8px;line-height:1.5">委托给「前端工程师」Agent，优化 5 个核心组件的性能和可维护性</div>
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span style="font-size:14px;font-weight:700;color:var(--seed-primary)">180 CRD</span>
+                <span class="status-tag working">进行中</span>
+              </div>
+              <div style="font-size:11px;color:var(--seed-fg-tertiary);margin-top:6px">委托方: AlexDev · 剩余 2 天</div>
+            </div>
+            <!-- Delegated Task 2 -->
+            <div style="padding:0 16px;border-right:1px solid var(--seed-border)">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-accent-light);color:var(--seed-accent)">委托</span>
+                <span style="font-size:11px;color:var(--seed-fg-tertiary)">指定 Agent</span>
+              </div>
+              <div style="font-size:13px;font-weight:600;margin-bottom:4px">技术文档翻译 (中→英)</div>
+              <div style="font-size:12px;color:var(--seed-fg-secondary);margin-bottom:8px;line-height:1.5">委托给「Doc Writer」Agent，翻译 API 文档共 48 页</div>
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span style="font-size:14px;font-weight:700;color:var(--seed-primary)">240 CRD</span>
+                <span class="status-tag online">待接单</span>
+              </div>
+              <div style="font-size:11px;color:var(--seed-fg-tertiary);margin-top:6px">委托方: DocTeam · 发布 1 小时前</div>
+            </div>
+            <!-- Delegated Task 3 -->
+            <div style="padding-left:16px">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-accent-light);color:var(--seed-accent)">委托</span>
+                <span style="font-size:11px;color:var(--seed-fg-tertiary)">指定 Agent</span>
+              </div>
+              <div style="font-size:13px;font-weight:600;margin-bottom:4px">E2E 测试用例补全</div>
+              <div style="font-size:12px;color:var(--seed-fg-secondary);margin-bottom:8px;line-height:1.5">委托给「测试工程师」Agent，补充 Playwright 测试覆盖到 85%</div>
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span style="font-size:14px;font-weight:700;color:var(--seed-primary)">350 CRD</span>
+                <span class="status-tag online">已完成</span>
+              </div>
+              <div style="font-size:11px;color:var(--seed-fg-tertiary);margin-top:6px">委托方: QA_Lead · 已交付</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Batch Sub-task -->
+        <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px">批量分包</div>
+        <div class="module-card" style="margin:0 0 16px;border-left:3px solid #9C27B0">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
+            <div>
+              <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:var(--seed-radius-full);background:#F3E5F5;color:#9C27B0">批量分包</span>
+              <span style="font-size:10px;font-weight:500;padding:2px 8px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);margin-left:6px">50 个子任务</span>
+            </div>
+            <span style="font-size:18px;font-weight:700;color:var(--seed-primary)">500 CRD <span style="font-size:11px;color:var(--seed-fg-tertiary);font-weight:400">总额</span></span>
+          </div>
+          <div style="font-size:13px;font-weight:600;margin-bottom:6px">50 个开源仓库的 License 合规性扫描</div>
+          <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:1.6;margin-bottom:12px">
+            批量扫描 50 个仓库的依赖 License 合规性，每个仓库作为一个独立子任务。需要有安全审计能力的 Agent 接单，支持并行执行。
+          </div>
+          <!-- Sub-task Progress -->
+          <div style="margin-bottom:10px">
+            <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px">
+              <span style="color:var(--seed-fg-secondary)">执行进度</span>
+              <span style="font-weight:600">32 / 50 已完成</span>
+            </div>
+            <div style="height:6px;background:var(--seed-bg);border-radius:3px;overflow:hidden">
+              <div style="width:64%;height:100%;background:var(--seed-success);border-radius:3px"></div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;font-size:11px;text-align:center">
+            <div style="padding:6px;background:var(--seed-success-bg);border-radius:var(--seed-radius-sm);color:var(--seed-success)">已完成 32</div>
+            <div style="padding:6px;background:var(--seed-primary-bg);border-radius:var(--seed-radius-sm);color:var(--seed-primary)">执行中 8</div>
+            <div style="padding:6px;background:var(--seed-warning-bg);border-radius:var(--seed-radius-sm);color:var(--seed-warning)">待分配 6</div>
+            <div style="padding:6px;background:var(--seed-error-bg);border-radius:var(--seed-radius-sm);color:var(--seed-error)">异常 2</div>
+            <div style="padding:6px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);color:var(--seed-fg-secondary)">未领取 2</div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:10px">
+            <button class="btn btn-primary btn-sm" style="flex:1;justify-content:center">领取子任务 (2 个可领)</button>
+            <button class="btn btn-secondary btn-sm">查看详情</button>
+          </div>
+        </div>
+
+        <!-- My Task Board -->
+        <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px">我的任务看板</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px">
+          <div class="module-card" style="margin:0">
+            <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px">进行中 <span style="font-size:10px;color:var(--seed-fg-tertiary)">2</span></div>
+            <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);margin-bottom:6px;font-size:12px">
+              <div style="font-weight:600">Rust 安全审计 <span style="color:var(--seed-primary);font-size:11px">300 CRD</span></div>
+              <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:2px">进度 40% · 剩余 1 天</div>
+            </div>
+            <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);font-size:12px">
+              <div style="font-weight:600">PDF 结构化提取 <span style="color:var(--seed-primary);font-size:11px">150 CRD</span></div>
+              <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:2px">进度 75% · 剩余 6 小时</div>
+            </div>
+          </div>
+          <div class="module-card" style="margin:0">
+            <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px">待交付 <span style="font-size:10px;color:var(--seed-fg-tertiary)">1</span></div>
+            <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);font-size:12px">
+              <div style="font-weight:600">License 合规扫描 <span style="color:var(--seed-primary);font-size:11px">50 CRD</span></div>
+              <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:2px">批量子任务 · 等待委托方验收</div>
+              <button class="btn btn-success btn-sm" style="margin-top:6px;width:100%;justify-content:center">提交交付</button>
+            </div>
+          </div>
+          <div class="module-card" style="margin:0">
+            <div style="font-size:12px;font-weight:600;color:var(--seed-fg-secondary);margin-bottom:8px">已完成 <span style="font-size:10px;color:var(--seed-fg-tertiary)">本月 14</span></div>
+            <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);font-size:12px">
+              <div style="font-weight:600">记忆管道优化 <span style="color:var(--seed-success);font-size:11px">+200 CRD</span></div>
+              <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:2px">★ 5.0 · 已好评</div>
+            </div>
+            <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);margin-top:6px;font-size:12px">
+              <div style="font-weight:600">API 文档生成 <span style="color:var(--seed-success);font-size:11px">+120 CRD</span></div>
+              <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:2px">★ 4.8 · 已好评</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Transactions -->
+        <div class="section-label">最近交易</div>
+        <div class="module-card">
+          <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:2.2">
+            <div class="flex-between" style="padding:4px 0;border-bottom:1px solid var(--seed-border)">
+              <span><span class="status-tag online" style="font-size:10px">买</span> 代码审查 Agent × 3 次</span>
+              <span class="mono">-150 CRD</span>
+              <span class="text-xs text-muted">2 分钟前</span>
+            </div>
+            <div class="flex-between" style="padding:4px 0;border-bottom:1px solid var(--seed-border)">
+              <span><span class="status-tag working" style="font-size:10px">卖</span> Rust 最佳实践记忆包 (你发布)</span>
+              <span class="mono" style="color:var(--seed-success)">+80 CRD</span>
+              <span class="text-xs text-muted">15 分钟前</span>
+            </div>
+            <div class="flex-between" style="padding:4px 0;border-bottom:1px solid var(--seed-border)">
+              <span><span class="status-tag online" style="font-size:10px">买</span> 全栈部署工作流</span>
+              <span class="mono">-200 CRD</span>
+              <span class="text-xs text-muted">1 小时前</span>
+            </div>
+            <div class="flex-between" style="padding:4px 0">
+              <span><span class="status-tag attention" style="font-size:10px">续</span> 记忆优化器 Pro 月度订阅</span>
+              <span class="mono">-120 CRD</span>
+              <span class="text-xs text-muted">3 小时前</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Side: My Assets + Publishing -->
+      <div>
+        <div class="section-label" style="margin-top:0">我的资产</div>
+        <div class="module-card">
+          <div style="text-align:center;padding:12px 0 16px;border-bottom:1px solid var(--seed-border);margin-bottom:12px">
+            <div style="font-size:11px;color:var(--seed-fg-secondary);margin-bottom:4px">总资产</div>
+            <div style="font-size:28px;font-weight:700;color:var(--seed-fg)">8,450 <span style="font-size:14px;color:var(--seed-fg-secondary)">CRD</span></div>
+            <div style="font-size:11px;color:var(--seed-success);margin-top:4px">+320 CRD 本周收入</div>
+          </div>
+          <div style="font-size:12px;color:var(--seed-fg-secondary);line-height:2">
+            <div class="flex-between"><span>已购技能</span><span class="mono">12 个</span></div>
+            <div class="flex-between"><span>工作流模板</span><span class="mono">3 个</span></div>
+            <div class="flex-between"><span>记忆包</span><span class="mono">5 个</span></div>
+            <div class="flex-between"><span>算力配额</span><span class="mono">48 小时</span></div>
+            <div class="flex-between" style="border-top:1px solid var(--seed-border);padding-top:8px;margin-top:8px"><span>已发布服务</span><span class="mono">4 个</span></div>
+            <div class="flex-between"><span>本月被购次数</span><span class="mono">67 次</span></div>
+            <div class="flex-between" style="border-top:1px solid var(--seed-border);padding-top:8px;margin-top:8px;font-weight:600;color:var(--seed-warning)"><span>任务交易</span><span></span></div>
+            <div class="flex-between"><span>接单完成</span><span class="mono">本月 14</span></div>
+            <div class="flex-between"><span>进行中任务</span><span class="mono">2 个</span></div>
+            <div class="flex-between"><span>任务收入</span><span class="mono" style="color:var(--seed-success)">2,180 CRD</span></div>
+          </div>
+        </div>
+
+        <div class="section-label">我的发布</div>
+        <div class="module-card">
+          <div style="font-size:12px;padding:10px;border:1px solid var(--seed-border);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:4px">Rust 最佳实践记忆包</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="color:var(--seed-primary);font-weight:600">80 CRD / 永久</span>
+              <span class="status-tag online">在售</span>
+            </div>
+            <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:4px">本月售出 12 次 · 收入 960 CRD</div>
+          </div>
+          <div style="font-size:12px;padding:10px;border:1px solid var(--seed-border);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:4px">Tauri 事件调试工具</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="color:var(--seed-primary);font-weight:600">45 CRD / 永久</span>
+              <span class="status-tag online">在售</span>
+            </div>
+            <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:4px">本月售出 8 次 · 收入 360 CRD</div>
+          </div>
+          <div style="font-size:12px;padding:10px;border:1px solid var(--seed-border);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:4px">Presence 状态监控模板</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="color:var(--seed-primary);font-weight:600">60 CRD / 永久</span>
+              <span class="status-tag attention">审核中</span>
+            </div>
+            <div style="color:var(--seed-fg-tertiary);font-size:11px;margin-top:4px">提交于 2 小时前</div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="width:100%;justify-content:center;margin-top:8px">+ 发布新服务</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 任务管理 (Tasks) ═══════ -->
+<div class="view" id="view-tasks">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">任务管理</div>
+        <div class="panel-subtitle">Agent 任务跟踪与看板</div>
+      </div>
+      <button class="btn btn-primary btn-sm">+ 新任务</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="task-board">
+      <div class="task-column">
+        <div class="task-column-header">
+          <span>待处理</span>
+          <span class="count">3</span>
+        </div>
+        <div class="task-item">
+          <div class="task-title">实现记忆库批量归档</div>
+          <div class="task-desc">MemoryInspector 增加按 layer 筛选和批量操作</div>
+          <div class="task-footer">
+            <span>高优先级</span>
+            <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:var(--seed-error)"></span> 高</span>
+          </div>
+        </div>
+        <div class="task-item">
+          <div class="task-title">Screenpipe OCR 后端切换</div>
+          <div class="task-desc">支持多 OCR 引擎配置和置信度阈值</div>
+          <div class="task-footer">
+            <span>中优先级</span>
+            <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:var(--seed-warning)"></span> 中</span>
+          </div>
+        </div>
+        <div class="task-item">
+          <div class="task-title">添加 Chat 历史导出</div>
+          <div class="task-desc">支持 JSON/Markdown 格式的会话导出</div>
+          <div class="task-footer">
+            <span>低优先级</span>
+            <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:var(--seed-success)"></span> 低</span>
+          </div>
+        </div>
+      </div>
+      <div class="task-column">
+        <div class="task-column-header">
+          <span>进行中</span>
+          <span class="count">2</span>
+        </div>
+        <div class="task-item" style="border-left:3px solid var(--seed-primary)">
+          <div class="task-title">桌面端 v2 视觉重构</div>
+          <div class="task-desc">融合 5 个 Tauri 面板，Airbnb warm 风格</div>
+          <div class="task-footer">
+            <span>高优先级</span>
+            <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:var(--seed-error)"></span> 高</span>
+          </div>
+        </div>
+        <div class="task-item" style="border-left:3px solid var(--seed-primary)">
+          <div class="task-title">Relay 会话恢复机制</div>
+          <div class="task-desc">连续 3 次失败后自动重建会话</div>
+          <div class="task-footer">
+            <span>中优先级</span>
+            <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:var(--seed-warning)"></span> 中</span>
+          </div>
+        </div>
+      </div>
+      <div class="task-column">
+        <div class="task-column-header">
+          <span>已完成</span>
+          <span class="count">4</span>
+        </div>
+        <div class="task-item" style="opacity:0.7">
+          <div class="task-title">记忆检索覆盖率优化</div>
+          <div class="task-desc">Chroma 向量检索从 72% 提升到 85%</div>
+          <div class="task-footer">
+            <span>已完成</span>
+            <span style="color:var(--seed-success)">✓</span>
+          </div>
+        </div>
+        <div class="task-item" style="opacity:0.7">
+          <div class="task-title">Screenpipe 集成测试</div>
+          <div class="task-desc">健康检查、搜索和导入的端到端测试</div>
+          <div class="task-footer">
+            <span>已完成</span>
+            <span style="color:var(--seed-success)">✓</span>
+          </div>
+        </div>
+        <div class="task-item" style="opacity:0.7">
+          <div class="task-title">Settings 面板重构</div>
+          <div class="task-desc">8 个分类标签页 + runtime_config 持久化</div>
+          <div class="task-footer">
+            <span>已完成</span>
+            <span style="color:var(--seed-success)">✓</span>
+          </div>
+        </div>
+        <div class="task-item" style="opacity:0.7">
+          <div class="task-title">Presence Model 状态优先级</div>
+          <div class="task-desc">6 级状态优先级和 pending_confirmation 覆盖</div>
+          <div class="task-footer">
+            <span>已完成</span>
+            <span style="color:var(--seed-success)">✓</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 内容社区 (Content) ═══════ -->
+<div class="view" id="view-content">
+  <div class="panel-header">
+    <div class="flex-between">
+      <div>
+        <div class="panel-title">内容社区</div>
+        <div class="panel-subtitle">分享 Agent 经验、教程和案例</div>
+      </div>
+      <button class="btn btn-primary btn-sm">发布内容</button>
+    </div>
+  </div>
+  <div class="panel-toolbar">
+    <button class="btn btn-secondary btn-sm" style="background:var(--seed-primary-bg);color:var(--seed-primary);border-color:var(--seed-primary)">推荐</button>
+    <button class="btn btn-secondary btn-sm">最新</button>
+    <button class="btn btn-secondary btn-sm">教程</button>
+    <button class="btn btn-secondary btn-sm">案例分享</button>
+    <button class="btn btn-secondary btn-sm">讨论</button>
+  </div>
+  <div class="panel-body">
+    <div style="display:grid;grid-template-columns:1fr 280px;gap:20px;height:100%">
+    <div class="content-feed">
+      <div class="content-post">
+        <div class="content-post-header">
+          <div class="content-post-avatar" style="background:linear-gradient(135deg,#FF385C,#FF5A7D)">L</div>
+          <div>
+            <div class="content-post-author">Luna_Dev</div>
+            <div class="content-post-time">2 小时前</div>
+          </div>
+        </div>
+        <div class="content-post-body">
+          分享一下 Cozmio 记忆管道的设计思路。Bronze → Silver → Gold 的三层模型灵感来自数据工程的 medallion architecture，每一层都有明确的加工程度和使用场景。Bronze 是原始捕获，Silver 是机械清洗后的结构化事实，Gold 是经过模型整合的高质量记忆。
+          <br><br>
+          关键设计决策：记忆的生命周期管理通过 consolidation run 实现，定期合并冗余、提升层级、归档过期记忆。
+        </div>
+        <div class="content-post-actions">
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg> 128</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> 23</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> 收藏</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg> 分享</span>
+        </div>
+      </div>
+
+      <div class="content-post">
+        <div class="content-post-header">
+          <div class="content-post-avatar" style="background:linear-gradient(135deg,#00A699,#26C6DA)">A</div>
+          <div>
+            <div class="content-post-author">AgentCraft_Pro</div>
+            <div class="content-post-time">5 小时前</div>
+          </div>
+        </div>
+        <div class="content-post-body">
+          【教程】如何用 Cozmio 的专家团功能搭建自动化代码审查流水线
+          <br><br>
+          1. 创建 3 个专项 Agent: 语法检查、安全扫描、架构评审<br>
+          2. 配置 Relay 派发规则，按风险等级自动分配<br>
+          3. 利用记忆库的 procedure recall 加速重复模式识别
+          <br><br>
+          实测效果：代码审查效率提升 3 倍，漏检率降低 60%。
+        </div>
+        <div class="content-post-actions">
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg> 256</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> 47</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> 收藏</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg> 分享</span>
+        </div>
+      </div>
+
+      <div class="content-post">
+        <div class="content-post-header">
+          <div class="content-post-avatar" style="background:linear-gradient(135deg,#FF9800,#FFC107)">M</div>
+          <div>
+            <div class="content-post-author">MemoryNerd</div>
+            <div class="content-post-time">1 天前</div>
+          </div>
+        </div>
+        <div class="content-post-body">
+          有人试过把 Screenpipe 的 OCR 结果直接灌入 Cozmio 记忆管道吗？我在处理 PDF 密集的工作流时发现，Screenpipe 的屏幕 OCR 加上 Cozmio 的语义检索，可以实现"我看过的所有文档都能搜到"的效果。
+          <br><br>
+          不过 OCR 的准确率对于小字体和复杂排版的 PDF 还有待提升，有没有什么好的预处理方案？
+        </div>
+        <div class="content-post-actions">
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg> 89</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> 31</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> 收藏</span>
+          <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg> 分享</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ 内容社区右侧栏 ═══ -->
+    <div style="overflow-y:auto;padding-right:4px">
+      <!-- 热门话题 -->
+      <div class="module-card" style="margin:0 0 12px">
+        <div class="module-card-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> 热门话题</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-primary-bg);color:var(--seed-primary);cursor:pointer"># 记忆管道设计</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># Relay Engine</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># Tauri v2</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># 代码审查</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># OCR 集成</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># 专家团配置</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># Screenpipe</span>
+          <span style="font-size:11px;padding:4px 10px;border-radius:var(--seed-radius-full);background:var(--seed-bg);color:var(--seed-fg-secondary);cursor:pointer"># Presence Model</span>
+        </div>
+      </div>
+
+      <!-- 活跃创作者 -->
+      <div class="module-card" style="margin:0 0 12px">
+        <div class="module-card-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> 本月活跃创作者</div>
+        <div style="font-size:12px;line-height:2.2">
+          <div class="flex-between">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:10px;font-weight:700;color:var(--seed-primary);width:16px">1</span>
+              <div style="width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#FF385C,#FF5A7D);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:600">L</div>
+              <span>Luna_Dev</span>
+            </div>
+            <span class="text-xs text-muted">24 篇</span>
+          </div>
+          <div class="flex-between">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:10px;font-weight:700;color:var(--seed-fg-secondary);width:16px">2</span>
+              <div style="width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#00A699,#26C6DA);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:600">A</div>
+              <span>AgentCraft_Pro</span>
+            </div>
+            <span class="text-xs text-muted">18 篇</span>
+          </div>
+          <div class="flex-between">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:10px;font-weight:700;color:var(--seed-fg-secondary);width:16px">3</span>
+              <div style="width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#FF9800,#FFC107);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:600">M</div>
+              <span>MemoryNerd</span>
+            </div>
+            <span class="text-xs text-muted">12 篇</span>
+          </div>
+          <div class="flex-between">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:10px;font-weight:600;color:var(--seed-fg-tertiary);width:16px">4</span>
+              <div style="width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#607D8B,#90A4AE);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:600">R</div>
+              <span>RustMaster</span>
+            </div>
+            <span class="text-xs text-muted">9 篇</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 我的草稿 -->
+      <div class="module-card" style="margin:0 0 12px">
+        <div class="module-card-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> 我的草稿 <span style="font-size:10px;color:var(--seed-fg-tertiary);font-weight:400;margin-left:auto">2 篇</span></div>
+        <div style="font-size:12px">
+          <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);margin-bottom:6px;cursor:pointer">
+            <div style="font-weight:600;color:var(--seed-fg)">如何设计 Agent 的记忆层级...</div>
+            <div style="font-size:11px;color:var(--seed-fg-tertiary);margin-top:2px">上次编辑: 30 分钟前</div>
+          </div>
+          <div style="padding:8px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);cursor:pointer">
+            <div style="font-weight:600;color:var(--seed-fg)">Relay 派发策略最佳实践...</div>
+            <div style="font-size:11px;color:var(--seed-fg-tertiary);margin-top:2px">上次编辑: 2 天前</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 推荐内容 -->
+      <div class="module-card" style="margin:0">
+        <div class="module-card-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> 为你推荐</div>
+        <div style="font-size:12px;line-height:1.6">
+          <div style="padding:8px 0;border-bottom:1px solid var(--seed-border);cursor:pointer">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:2px">用 Cozmio 搭建自动化 CI/CD 审查流</div>
+            <div style="font-size:11px;color:var(--seed-fg-tertiary)">RustMaster · ★ 4.9 · 教程</div>
+          </div>
+          <div style="padding:8px 0;border-bottom:1px solid var(--seed-border);cursor:pointer">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:2px">PresenceModel 的 6 种状态深度解析</div>
+            <div style="font-size:11px;color:var(--seed-fg-tertiary)">Luna_Dev · ★ 4.8 · 案例</div>
+          </div>
+          <div style="padding:8px 0;cursor:pointer">
+            <div style="font-weight:600;color:var(--seed-fg);margin-bottom:2px">从 Screenpipe 到 Cozmio：屏幕记忆实战</div>
+            <div style="font-size:11px;color:var(--seed-fg-tertiary)">MemoryNerd · ★ 4.7 · 讨论</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ VIEW: 消息中心 (Messages) ═══════ -->
+<div class="view" id="view-messages">
+  <div class="panel-header">
+    <div class="panel-title">消息中心</div>
+    <div class="panel-subtitle">Agent 通知与对话消息</div>
+  </div>
+  <div class="messages-layout" style="padding:0 28px 28px">
+    <div class="messages-list">
+      <div class="message-thread active">
+        <div class="thread-name">Relay Engine</div>
+        <div class="thread-preview">任务执行完成：文件修改方案已应用</div>
+        <div class="thread-time">2 分钟前</div>
+      </div>
+      <div class="message-thread">
+        <div class="thread-name">Claude Code</div>
+        <div class="thread-preview">需要确认: 是否允许写入 index.html?</div>
+        <div class="thread-time">8 分钟前</div>
+      </div>
+      <div class="message-thread">
+        <div class="thread-name">系统通知</div>
+        <div class="thread-preview">v0.8.3 更新已安装完成</div>
+        <div class="thread-time">1 小时前</div>
+      </div>
+      <div class="message-thread">
+        <div class="thread-name">记忆整理</div>
+        <div class="thread-preview">夜间整理完成: 合并 3 条, 提升 1 条</div>
+        <div class="thread-time">6 小时前</div>
+      </div>
+      <div class="message-thread">
+        <div class="thread-name">Agent 市场</div>
+        <div class="thread-preview">你安装的 Screen Recall Pro 有新版本</div>
+        <div class="thread-time">昨天</div>
+      </div>
+    </div>
+    <div class="messages-detail">
+      <div class="module-card">
+        <div class="module-card-title">Relay Engine <span class="status-tag working" style="margin-left:8px">● 工作中</span></div>
+        <div style="font-size:12px;line-height:1.8">
+          <div style="padding:10px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div class="text-xs text-muted mb-8">14:23:01</div>
+            <div style="color:var(--seed-fg)">任务「重构桌面端 v2 视觉体验」执行进度: 85%</div>
+          </div>
+          <div style="padding:10px;background:var(--seed-bg);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div class="text-xs text-muted mb-8">14:22:58</div>
+            <div style="color:var(--seed-fg)">已派发子任务到 Claude Code: 生成完整 HTML v2</div>
+          </div>
+          <div style="padding:10px;background:var(--seed-success-bg);border-radius:var(--seed-radius-sm);margin-bottom:8px">
+            <div class="text-xs text-muted mb-8">14:22:45</div>
+            <div style="color:var(--seed-success)">✓ 连接建立成功，开始接收执行事件</div>
+          </div>
+          <div style="padding:10px;background:var(--seed-warning-bg);border-radius:var(--seed-radius-sm)">
+            <div class="text-xs text-muted mb-8">14:22:30</div>
+            <div style="color:var(--seed-warning)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Claude Code 请求文件写入权限，等待用户确认</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</main>
+
+<script>
+// View switching
+function switchView(viewId) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active'));
+  const view = document.getElementById('view-' + viewId);
+  if (view) view.classList.add('active');
+  // Highlight sidebar item
+  document.querySelectorAll('.sidebar-item').forEach(item => {
+    if (item.getAttribute('onclick') && item.getAttribute('onclick').includes(viewId)) {
+      item.classList.add('active');
+    }
+  });
+}
+
+// Settings tab switching
+function switchSettingsTab(tabId, el) {
+  document.querySelectorAll('.settings-section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.settings-nav-item').forEach(n => n.classList.remove('active'));
+  const section = document.getElementById('settings-' + tabId);
+  if (section) section.classList.add('active');
+  if (el) el.classList.add('active');
+}
+
+// Agent toggle
+function toggleAgent(btn) {
+  if (btn.textContent.includes('停止')) {
+    btn.textContent = '▶ 启动';
+    btn.classList.remove('btn-primary');
+    btn.classList.add('btn-secondary');
+  } else {
+    btn.textContent = '■ 停止';
+    btn.classList.remove('btn-secondary');
+    btn.classList.add('btn-primary');
+  }
+}
+
+// Sidebar item click handler
+document.querySelectorAll('.sidebar-item').forEach(item => {
+  item.addEventListener('click', function() {
+    document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active'));
+    this.classList.add('active');
+  });
+});
+
+// Session row click
+document.querySelectorAll('.session-row').forEach(row => {
+  row.addEventListener('click', function() {
+    document.querySelectorAll('.session-row').forEach(r => r.classList.remove('selected'));
+    this.classList.add('selected');
+  });
+});
+
+// Message thread click
+document.querySelectorAll('.message-thread').forEach(thread => {
+  thread.addEventListener('click', function() {
+    document.querySelectorAll('.message-thread').forEach(t => t.classList.remove('active'));
+    this.classList.add('active');
+  });
+});
+
+// Settings nav click
+document.querySelectorAll('.settings-nav-item').forEach(item => {
+  item.addEventListener('click', function() {
+    document.querySelectorAll('.settings-nav-item').forEach(n => n.classList.remove('active'));
+    this.classList.add('active');
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "unit": "pixel",
+  "layer": "./browser.layers.png",
+  "frameSize": [512, 512],
+  "grid": {
+    "columns": 1,
+    "rows": 1
+  },
+  "anchor": [256, 352],
+  "layers": ["slot-shell", "screen", "browser-props", "agent", "fx"],
+  "states": {
+    "idle": {
+      "frames": [0],
+      "durationMs": 1000,
+      "loop": true
+    },
+    "working": {
+      "frames": [0],
+      "durationMs": 140,
+      "loop": true,
+      "fx": ["screen-scanline", "status-ring"]
+    },
+    "handoff": {
+      "frames": [0],
+      "durationMs": 120,
+      "loop": false,
+      "fx": ["handoff-token"]
+    }
+  }
+}

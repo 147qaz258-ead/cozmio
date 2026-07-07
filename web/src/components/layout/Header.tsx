@@ -8,10 +8,12 @@ import { useLocale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const navLabels = {
+  "/": "home",
   "/agents": "agents",
   "/projects": "projects",
   "/cases": "cases",
   "/desktop": "desktop",
+  "/blog": "blog",
   "/request": "request",
 } as const;
 

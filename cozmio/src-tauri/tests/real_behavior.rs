@@ -4,7 +4,7 @@
 //! Unlike the old verify_real_behavior.py which called Ollama directly via HTTP,
 //! these tests go through the project's code paths:
 //! - Memory: cozmio_memory::AgentMemoryStore (not raw SQL)
-//! - Model: cozmio_model::ask_model_sync (not raw HTTP to Ollama)
+//! - Model: cozmio_storage::ask_model_sync (not raw HTTP to Ollama)
 //! - Embedding: cozmio_memory::create_provider + embed_pending_active_memories
 //!
 //! Run: cargo test --test real_behavior --features fastembed -- --nocapture
@@ -331,7 +331,7 @@ fn vector_store_ranking_correctness() {
 }
 
 // ============================================================
-// Model Module Tests (through cozmio_model, not raw HTTP)
+// Model Module Tests (through cozmio_storage, not raw HTTP)
 // ============================================================
 
 #[test]
@@ -342,7 +342,7 @@ fn model_call_through_project_module() {
     }
 
     // Call through the project's module, NOT through raw HTTP
-    let result = cozmio_model::ask_model_sync(
+    let result = cozmio_storage::ask_model_sync(
         "qwen3-vl:4b",
         &tiny_png_base64(),
         "Test Window - Verification",
@@ -362,13 +362,13 @@ fn model_call_through_project_module() {
                 &response[..response.len().min(200)]
             );
         }
-        Err(cozmio_model::ModelError::ApiError(ref msg)) if msg.contains("500") => {
+        Err(cozmio_storage::ModelError::ApiError(ref msg)) if msg.contains("500") => {
             // Ollama model runner crashed — infrastructure issue, not code bug
             eprintln!("SKIP: Ollama model runner crashed (500): {}", msg);
         }
         Err(e) => {
             panic!(
-                "model call through cozmio_model::ask_model_sync failed: {}",
+                "model call through cozmio_storage::ask_model_sync failed: {}",
                 e
             );
         }
@@ -380,26 +380,26 @@ fn model_parse_intervention_result() {
     // Test the project's response parser with real output formats
     let continue_output = "MODE: CONTINUE\nREASON: User is actively coding in VS Code";
     let result =
-        cozmio_model::parse_intervention_result(continue_output).expect("should parse CONTINUE");
-    assert_eq!(result.mode, cozmio_model::InterventionMode::Continue);
+        cozmio_storage::parse_intervention_result(continue_output).expect("should parse CONTINUE");
+    assert_eq!(result.mode, cozmio_storage::InterventionMode::Continue);
     assert!(result.reason.contains("VS Code"));
 
     let abstain_output = "MODE: ABSTAIN\nREASON: Screen shows lock screen, no activity evidence";
     let result =
-        cozmio_model::parse_intervention_result(abstain_output).expect("should parse ABSTAIN");
-    assert_eq!(result.mode, cozmio_model::InterventionMode::Abstain);
+        cozmio_storage::parse_intervention_result(abstain_output).expect("should parse ABSTAIN");
+    assert_eq!(result.mode, cozmio_storage::InterventionMode::Abstain);
     assert!(result.reason.contains("lock screen"));
 
     // Case insensitive
     let lowercase = "mode: continue\nreason: test case insensitive";
     let result =
-        cozmio_model::parse_intervention_result(lowercase).expect("should parse lowercase");
-    assert_eq!(result.mode, cozmio_model::InterventionMode::Continue);
+        cozmio_storage::parse_intervention_result(lowercase).expect("should parse lowercase");
+    assert_eq!(result.mode, cozmio_storage::InterventionMode::Continue);
 
     // Should fail on garbage
     let garbage = "this is not a valid model output at all";
     assert!(
-        cozmio_model::parse_intervention_result(garbage).is_err(),
+        cozmio_storage::parse_intervention_result(garbage).is_err(),
         "garbage input should fail to parse"
     );
 }
@@ -411,7 +411,7 @@ fn model_discover_first_model() {
         return;
     }
 
-    let result = cozmio_model::discover_first_model_sync("http://localhost:11434");
+    let result = cozmio_storage::discover_first_model_sync("http://localhost:11434");
     match result {
         Ok(model_name) => {
             assert!(
@@ -451,7 +451,7 @@ fn consolidation_model_reachable() {
     // 2. The consolidation model responds to a raw text request (no system prompt)
 
     // Verify model discovery works
-    let discovered = cozmio_model::discover_first_model_sync("http://localhost:11434");
+    let discovered = cozmio_storage::discover_first_model_sync("http://localhost:11434");
     assert!(discovered.is_ok(), "model discovery should work");
 
     // Verify the consolidation model can be called (raw request, no CONTINUE/ABSTAIN prompt)
@@ -493,14 +493,18 @@ fn consolidation_model_reachable() {
 #[test]
 fn prompt_does_not_hardcode_semantic_conclusions() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let model_client_path = src_dir.join("model_client.rs");
+    let model_client_path = src_dir.join("context").join("model_client.rs");
 
     if !model_client_path.exists() {
-        eprintln!("SKIP: model_client.rs not found at {:?}", model_client_path);
+        eprintln!(
+            "SKIP: context/model_client.rs not found at {:?}",
+            model_client_path
+        );
         return;
     }
 
-    let content = std::fs::read_to_string(&model_client_path).expect("read model_client.rs");
+    let content =
+        std::fs::read_to_string(&model_client_path).expect("read context/model_client.rs");
 
     // These are semantic conclusions that code must NOT hardcode
     // (the model should infer them from facts)
@@ -516,7 +520,7 @@ fn prompt_does_not_hardcode_semantic_conclusions() {
     for term in &forbidden_terms {
         assert!(
             !content.contains(term),
-            "model_client.rs must not contain semantic conclusion '{}': code provides facts, model interprets",
+            "context/model_client.rs must not contain semantic conclusion '{}': code provides facts, model interprets",
             term
         );
     }

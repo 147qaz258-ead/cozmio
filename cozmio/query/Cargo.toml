@@ -1,0 +1,18 @@
+﻿[package]
+name = "cozmio_query"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower-http = { version = "0.5", features = ["cors"] }
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+cozmio_fact_stream = { path = "../fact_stream" }
+cozmio_tools = { path = "../tools" }
+cozmio_perception = { path = "../perception" }
+cozmio_curator = { path = "../curator" }
+cozmio_memory = { path = "../memory" }

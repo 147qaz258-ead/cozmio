@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="light" data-lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cozmio Desktop — Local Node for Agent Network</title>
+  <meta name="description" content="Download Cozmio Desktop — turn your computer into a local node in the Agent Network. Observe, Remember, Match, Execute.">
+  <meta name="canvas:aspect-ratio" content="16:9">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&family=Inter:wght@400;450;500;550&family=Noto+Serif+SC:wght@400;500;600&family=Noto+Sans+SC:wght@400;450;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-font-smoothing: antialiased; }
+
+    /* ========================================
+       SEED TOKENS — identical to cozmio-research.html
+       ======================================== */
+    [data-theme="light"] {
+      --seed-bg: #FAF8F3;
+      --seed-fg: #1A1816;
+      --seed-primary: #2D5DA1;
+      --seed-accent: #9C7B4A;
+      --seed-surface: #F0EDE6;
+      --seed-radius: 3px;
+      --seed-success: #146C43;
+    }
+    [data-theme="dark"] {
+      --seed-bg: #1A1816;
+      --seed-fg: #EDE9E0;
+      --seed-primary: #6B9FD8;
+      --seed-accent: #C4A670;
+      --seed-surface: #262320;
+      --seed-radius: 3px;
+      --seed-success: #5EC88A;
+    }
+
+    /* Derived tokens — resolve dynamically from seed tokens set by [data-theme] on <html> */
+    :root {
+      --bg: var(--seed-bg);
+      --bg-elevated: var(--seed-surface);
+      --fg: var(--seed-fg);
+      --fg-secondary: color-mix(in srgb, var(--seed-fg) 62%, var(--seed-bg));
+      --fg-tertiary: color-mix(in srgb, var(--seed-fg) 40%, var(--seed-bg));
+      --accent: var(--seed-primary);
+      --accent-muted: color-mix(in srgb, var(--seed-primary) 12%, transparent);
+      --border: color-mix(in srgb, var(--seed-fg) 10%, var(--seed-bg));
+      --border-strong: color-mix(in srgb, var(--seed-fg) 18%, var(--seed-bg));
+      --surface: var(--seed-surface);
+      --radius: var(--seed-radius);
+      --font-display: 'Source Serif 4', 'Noto Serif SC', Georgia, 'Times New Roman', serif;
+      --font-body: 'Inter', 'Noto Sans SC', -apple-system, system-ui, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      --section-gap: clamp(64px, 10vw, 120px);
+      --content-max: 1200px;
+      --reading-max: 68ch;
+      --heading-max: 60px;
+    }
+
+    body {
+      font-family: var(--font-body);
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.6;
+      color: var(--fg);
+      background-color: var(--bg);
+      transition: background-color 0.35s ease, color 0.35s ease;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: radial-gradient(color-mix(in srgb, var(--fg) 3.5%, transparent) 1px, transparent 1px);
+      background-size: 32px 32px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    h1, h2, h3 { font-family: var(--font-display); font-weight: 500; }
+    h1 { font-size: clamp(36px, 5vw, var(--heading-max, 60px)); line-height: 1.08; letter-spacing: -0.025em; }
+    h2 { font-size: clamp(28px, 3.5vw, 40px); line-height: 1.15; letter-spacing: -0.015em; }
+    h3 { font-size: clamp(18px, 2vw, 22px); line-height: 1.3; letter-spacing: -0.005em; }
+    p { max-width: var(--reading-max); }
+    a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 30%, transparent); text-underline-offset: 3px; transition: text-decoration-color 0.2s; }
+    a:hover { text-decoration-color: var(--accent); }
+
+    .section-label { font-family: var(--font-body); font-size: 11px; font-weight: 550; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-tertiary); margin-bottom: 12px; }
+    .section-subtitle { font-family: var(--font-body); font-size: 16px; line-height: 1.6; color: var(--fg-secondary); max-width: 52ch; margin-top: 12px; }
+    .container { max-width: var(--content-max); margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px); }
+    section { position: relative; z-index: 1; padding: var(--section-gap) 0; }
+    .figure-caption { font-family: var(--font-body); font-size: 12px; color: var(--fg-tertiary); letter-spacing: 0.01em; margin-top: 16px; }
+    .figure-caption em { font-style: italic; font-family: var(--font-display); }
+
+    /* Scroll reveal */
+    .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.7s cubic-bezier(0.25,0.46,0.45,0.94), transform 0.7s cubic-bezier(0.25,0.46,0.45,0.94); }
+    .reveal.visible { opacity: 1; transform: translateY(0); }
+
+    /* ========================================
+       NAVIGATION
+       ======================================== */
+    .nav { position: fixed; top: 0; left: 0; right: 0; z-index: 100; padding: 0 clamp(20px, 4vw, 48px); height: 64px; display: flex; align-items: center; justify-content: space-between; transition: background-color 0.3s, border-color 0.3s, backdrop-filter 0.3s; border-bottom: 1px solid transparent; }
+    .nav.scrolled { background-color: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom-color: var(--border); }
+    .nav-logo { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--fg); }
+    .nav-logo svg { width: 28px; height: 28px; flex-shrink: 0; }
+    .nav-logo-text { font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    .nav-badge { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; padding: 2px 7px; border: 1px solid var(--border); border-radius: 2px; color: var(--fg-tertiary); margin-left: 4px; }
+    .nav-controls { display: flex; align-items: center; gap: 6px; }
+    .nav-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: transparent; color: var(--fg-secondary); font-family: var(--font-body); font-size: 12px; font-weight: 500; cursor: pointer; transition: border-color 0.2s, color 0.2s, background-color 0.2s; letter-spacing: 0.02em; }
+    .nav-btn:hover { border-color: var(--border-strong); color: var(--fg); background-color: var(--bg-elevated); }
+    .nav-btn svg { width: 15px; height: 15px; }
+    .nav-btn-icon { padding: 0; width: 32px; }
+
+    /* ========================================
+       HERO
+       ======================================== */
+    .hero { min-height: 88vh; display: flex; align-items: center; padding-top: 64px; }
+    .hero-inner { display: grid; grid-template-columns: 1fr; gap: 48px; align-items: center; }
+    @media (min-width: 960px) { .hero-inner { grid-template-columns: 1fr 440px; gap: 64px; } }
+    .hero-text h1 { margin-bottom: 24px; }
+    .hero-subtitle { font-size: 17px; line-height: 1.65; color: var(--fg-secondary); max-width: 54ch; margin-bottom: 32px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .btn-download { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 28px; background-color: var(--fg); color: var(--bg); border: none; border-radius: var(--radius); font-family: var(--font-body); font-size: 15px; font-weight: 550; cursor: pointer; text-decoration: none; letter-spacing: 0.02em; transition: opacity 0.2s; }
+    .btn-download:hover { opacity: 0.85; }
+    .btn-download svg { width: 18px; height: 18px; }
+    .hero-note { font-size: 13px; color: var(--fg-tertiary); letter-spacing: 0.01em; }
+    .hero-svg-wrap { display: flex; justify-content: center; }
+    .hero-svg-wrap svg { width: 100%; max-width: 460px; height: auto; }
+
+    /* ========================================
+       ORME FLOW (horizontal process diagram)
+       ======================================== */
+    .orme-wrap { margin-top: 48px; display: flex; justify-content: center; overflow-x: auto; }
+    .orme-wrap svg { width: 100%; max-width: 900px; height: auto; min-width: 600px; }
+
+    .orme-step-bg { fill: var(--bg-elevated); stroke: var(--border-strong); stroke-width: 1; rx: 4; transition: stroke 0.3s, fill 0.3s; }
+    .orme-step-group:hover .orme-step-bg { stroke: var(--accent); fill: var(--accent-muted); }
+    .orme-step-num { font-family: var(--font-display); font-size: 28px; font-weight: 400; fill: color-mix(in srgb, var(--fg) 8%, transparent); }
+    .orme-step-title { font-family: var(--font-display); font-size: 15px; font-weight: 500; fill: var(--fg); letter-spacing: -0.005em; }
+    .orme-step-desc { font-family: var(--font-body); font-size: 10px; fill: var(--fg-secondary); letter-spacing: 0.01em; }
+    .orme-arrow { fill: none; stroke: color-mix(in srgb, var(--fg) 20%, transparent); stroke-width: 1.2; stroke-dasharray: 6 4; animation: dash-flow 4s linear infinite; }
+    .orme-arrow-head { fill: color-mix(in srgb, var(--fg) 20%, transparent); }
+    .orme-icon { fill: none; stroke: var(--accent); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+    @keyframes dash-flow { to { stroke-dashoffset: -20; } }
+
+    /* ========================================
+       EXECUTORS
+       ======================================== */
+    .exec-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 40px; }
+    @media (min-width: 640px) { .exec-grid { grid-template-columns: repeat(2, 1fr); } }
+
+    .exec-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 24px 22px; display: flex; gap: 16px; align-items: flex-start; transition: transform 0.25s, border-color 0.25s; }
+    .exec-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+    .exec-icon { width: 36px; height: 36px; flex-shrink: 0; color: var(--accent); }
+    .exec-icon svg { width: 100%; height: 100%; }
+    .exec-info { flex: 1; }
+    .exec-name { font-family: var(--font-display); font-size: 16px; font-weight: 500; margin-bottom: 4px; }
+    .exec-desc { font-size: 13px; line-height: 1.5; color: var(--fg-secondary); margin-bottom: 8px; }
+    .exec-status { display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 2px; }
+    .exec-status--available { background-color: color-mix(in srgb, var(--seed-success) 12%, transparent); color: var(--seed-success); }
+    .exec-status--soon { background-color: color-mix(in srgb, var(--fg-tertiary) 10%, transparent); color: var(--fg-tertiary); }
+
+    /* ========================================
+       ARCHITECTURE SVG
+       ======================================== */
+    .arch-wrap { margin-top: 48px; display: flex; justify-content: center; overflow: visible; }
+    .arch-wrap svg { width: 100%; max-width: 720px; height: auto; }
+
+    .arch-hub-bg { fill: var(--accent); opacity: 0.06; stroke: var(--accent); stroke-width: 1; stroke-opacity: 0.25; }
+    .arch-hub-core { fill: var(--accent); animation: core-pulse 4s ease-in-out infinite; }
+    .arch-conn { fill: none; stroke: color-mix(in srgb, var(--fg) 16%, transparent); stroke-width: 1.2; }
+    .arch-conn-flow { stroke-dasharray: 7 5; animation: dash-flow 5s linear infinite; }
+    .arch-node-bg { fill: var(--bg-elevated); stroke: var(--border-strong); stroke-width: 1; rx: 4; transition: stroke 0.3s, fill 0.3s; }
+    .arch-node-group:hover .arch-node-bg { stroke: var(--accent); fill: var(--accent-muted); }
+    .arch-label { font-family: var(--font-body); font-size: 11px; font-weight: 500; fill: var(--fg); text-anchor: middle; letter-spacing: 0.02em; }
+    .arch-sublabel { font-family: var(--font-body); font-size: 9px; fill: var(--fg-tertiary); text-anchor: middle; letter-spacing: 0.03em; }
+    .arch-particle { fill: var(--accent); opacity: 0; animation: particle-flow 4s ease-in-out infinite; }
+    @keyframes core-pulse { 0%,100% { opacity: 0.85; } 50% { opacity: 1; } }
+    @keyframes particle-flow { 0% { offset-distance: 0%; opacity: 0; } 15% { opacity: 0.7; } 85% { opacity: 0.7; } 100% { offset-distance: 100%; opacity: 0; } }
+
+    @supports not (offset-path: path('M0,0')) { .arch-particle { display: none; } }
+
+    /* ========================================
+       DOWNLOAD SECTION
+       ======================================== */
+    .dl-grid { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 40px; }
+    @media (min-width: 768px) { .dl-grid { grid-template-columns: repeat(3, 1fr); } }
+
+    .dl-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 36px 28px; text-align: center; transition: transform 0.25s, border-color 0.25s; }
+    .dl-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+    .dl-card--active { border-color: var(--border-strong); }
+    .dl-icon { width: 48px; height: 48px; margin: 0 auto 20px; color: var(--fg-secondary); }
+    .dl-icon svg { width: 100%; height: 100%; }
+    .dl-platform { font-family: var(--font-display); font-size: 20px; font-weight: 500; margin-bottom: 8px; }
+    .dl-version { font-family: var(--font-mono); font-size: 12px; color: var(--fg-tertiary); margin-bottom: 4px; letter-spacing: 0.01em; }
+    .dl-size { font-size: 13px; color: var(--fg-tertiary); margin-bottom: 20px; }
+    .dl-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 42px; padding: 0 24px; border-radius: var(--radius); font-family: var(--font-body); font-size: 14px; font-weight: 500; letter-spacing: 0.02em; cursor: pointer; text-decoration: none; transition: opacity 0.2s; border: none; }
+    .dl-btn--active { background-color: var(--fg); color: var(--bg); }
+    .dl-btn--active:hover { opacity: 0.85; }
+    .dl-btn--disabled { background-color: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg-tertiary); cursor: default; }
+    .dl-btn svg { width: 16px; height: 16px; }
+    .dl-req { font-size: 12px; color: var(--fg-tertiary); margin-top: 14px; line-height: 1.5; }
+
+    /* ========================================
+       FOOTER
+       ======================================== */
+    .footer { border-top: 1px solid var(--border); padding: 56px 0 40px; }
+    .footer-inner { display: grid; grid-template-columns: 1fr; gap: 40px; }
+    @media (min-width: 768px) { .footer-inner { grid-template-columns: 1.5fr repeat(3, 1fr); gap: 32px; } }
+    .footer-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .footer-brand svg { width: 22px; height: 22px; }
+    .footer-brand-name { font-family: var(--font-display); font-size: 16px; font-weight: 600; }
+    .footer-tagline { font-size: 13px; color: var(--fg-secondary); }
+    .footer-col-title { font-size: 11px; font-weight: 550; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-tertiary); margin-bottom: 14px; }
+    .footer-col ul { list-style: none; }
+    .footer-col li { margin-bottom: 8px; }
+    .footer-col a { font-size: 13px; color: var(--fg-secondary); text-decoration: none; transition: color 0.2s; }
+    .footer-col a:hover { color: var(--fg); }
+    .footer-bottom { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+    .footer-copy, .footer-motto { font-size: 12px; color: var(--fg-tertiary); letter-spacing: 0.01em; }
+
+    @media (max-width: 639px) { .hero { min-height: auto; padding-top: 100px; padding-bottom: 48px; } .hero-svg-wrap { max-width: 320px; margin: 0 auto; } h1 { font-size: 32px; letter-spacing: -0.02em; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } .reveal { opacity: 1; transform: none; } }
+  </style>
+</head>
+<body>
+
+  <!-- ======== NAVIGATION ======== -->
+  <nav class="nav" id="mainNav" role="navigation" aria-label="Main navigation" data-component="nav">
+    <a href="cozmio-research.html" class="nav-logo" aria-label="Cozmio home">
+      <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="6" stroke="currentColor" stroke-width="1.4" fill="none"/>
+        <text x="14" y="19.5" text-anchor="middle" font-family="'Source Serif 4', serif" font-size="16" font-weight="600" fill="currentColor">C</text>
+      </svg>
+      <span class="nav-logo-text">Cozmio</span>
+      <span class="nav-badge">Desktop</span>
+    </a>
+    <div class="nav-controls">
+      <button class="nav-btn" id="langToggle" aria-label="Switch language"><span id="langLabel">EN</span></button>
+      <button class="nav-btn nav-btn-icon" id="themeToggle" aria-label="Toggle theme">
+        <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+      </button>
+    </div>
+  </nav>
+
+  <main data-component="main">
+    <!-- ======== HERO ======== -->
+    <section class="hero" id="hero" data-component="hero">
+      <div class="container">
+        <div class="hero-inner">
+          <div class="hero-text">
+            <p class="section-label">Cozmio Desktop</p>
+            <h1 data-i18n="hero.title">你的电脑，Agent 网络的本地节点。</h1>
+            <p class="hero-subtitle" data-i18n="hero.subtitle">Cozmio Desktop 将你的计算资源转化为 Agent 网络中的可靠节点。本地运行，连接真实文件、长期记忆与执行端——数据留在你的机器上，计算在你的环境中发生。</p>
+            <div class="hero-actions">
+              <a href="/download/cozmio-desktop-win.exe" class="btn-download" data-i18n="hero.download">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Download for Windows
+              </a>
+              <span class="hero-note" data-i18n="hero.note">macOS / Linux 即将推出 · v0.1.0-beta · 82 MB</span>
+            </div>
+          </div>
+
+          <div class="hero-svg-wrap" aria-label="Desktop application wireframe illustration">
+            <svg viewBox="0 0 400 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Desktop app concept">
+              <rect x="2" y="2" width="396" height="316" rx="6" stroke="var(--border-strong)" stroke-width="1" fill="var(--bg-elevated)"/>
+              <line x1="2" y1="30" x2="398" y2="30" stroke="var(--border)" stroke-width="1"/>
+              <circle cx="18" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <circle cx="32" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <circle cx="46" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <text x="200" y="19" text-anchor="middle" font-family="Inter, sans-serif" font-size="9" fill="var(--fg-tertiary)" letter-spacing="0.02em">Cozmio Desktop</text>
+              <!-- Sidebar -->
+              <line x1="110" y1="30" x2="110" y2="318" stroke="var(--border)" stroke-width="1"/>
+              <text x="20" y="52" font-family="Inter, sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">FILES</text>
+              <rect x="14" y="60" width="84" height="8" rx="1" fill="var(--accent-muted)"/>
+              <rect x="14" y="74" width="72" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="14" y="88" width="80" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="24" y="102" width="64" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="24" y="116" width="56" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="14" y="130" width="76" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <!-- Main panel -->
+              <text x="124" y="52" font-family="Inter, sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">EXECUTOR</text>
+              <rect x="120" y="60" width="268" height="140" rx="3" fill="color-mix(in srgb, var(--fg) 3%, transparent)" stroke="var(--border)" stroke-width="0.5"/>
+              <rect x="130" y="72" width="120" height="6" rx="1" fill="color-mix(in srgb, var(--accent) 20%, transparent)"/>
+              <rect x="130" y="84" width="180" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="96" width="140" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="108" width="200" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="120" width="160" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="132" width="90" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="144" width="170" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="156" width="110" height="6" rx="1" fill="color-mix(in srgb, var(--accent) 15%, transparent)"/>
+              <rect x="130" y="168" width="220" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <!-- Memory stream -->
+              <line x1="110" y1="214" x2="398" y2="214" stroke="var(--border)" stroke-width="1"/>
+              <text x="124" y="232" font-family="Inter, sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">MEMORY</text>
+              <circle cx="128" cy="250" r="3" fill="var(--accent)" opacity="0.5"/>
+              <rect x="138" y="246" width="100" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <circle cx="128" cy="266" r="3" fill="var(--accent)" opacity="0.3"/>
+              <rect x="138" y="262" width="140" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <circle cx="128" cy="282" r="3" fill="var(--accent)" opacity="0.2"/>
+              <rect x="138" y="278" width="80" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <!-- Status -->
+              <line x1="2" y1="306" x2="398" y2="306" stroke="var(--border)" stroke-width="0.5"/>
+              <circle cx="16" cy="311" r="3" fill="color-mix(in srgb, var(--accent) 60%, transparent)"/>
+              <text x="26" y="314" font-family="Inter, sans-serif" font-size="7" fill="var(--fg-tertiary)" letter-spacing="0.02em">Node Active · 4 executors</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== ORME FLOW ======== -->
+    <section id="orme" data-component="orme">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="orme.label">How It Works · 01</p>
+          <h2 data-i18n="orme.title">Observe → Remember → Match → Execute</h2>
+          <p class="section-subtitle" data-i18n="orme.subtitle">桌面节点的四步核心循环——从感知环境到交付结果。</p>
+        </div>
+
+        <div class="orme-wrap reveal" style="transition-delay:0.15s">
+          <svg viewBox="0 0 880 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ORME flow diagram">
+            <!-- Step 1: Observe -->
+            <g class="orme-step-group" style="cursor:pointer">
+              <rect x="10" y="10" width="190" height="200" class="orme-step-bg"/>
+              <text x="30" y="55" class="orme-step-num">01</text>
+              <!-- Icon: eye/observe -->
+              <circle cx="105" cy="95" r="16" class="orme-icon"/>
+              <circle cx="105" cy="95" r="6" class="orme-icon"/>
+              <line x1="89" y1="95" x2="76" y2="95" class="orme-icon"/>
+              <line x1="121" y1="95" x2="134" y2="95" class="orme-icon"/>
+              <text x="105" y="136" class="orme-step-title" text-anchor="middle" data-i18n="orme.0.title">Observe</text>
+              <text x="105" y="155" class="orme-step-desc" text-anchor="middle" data-i18n="orme.0.desc">屏幕捕获 · 窗口枚举</text>
+              <text x="105" y="170" class="orme-step-desc" text-anchor="middle" data-i18n="orme.0.desc2">感知你的工作环境</text>
+            </g>
+
+            <!-- Arrow 1→2 -->
+            <path d="M210,110 L230,110" class="orme-arrow"/>
+            <polygon points="228,106 236,110 228,114" class="orme-arrow-head"/>
+
+            <!-- Step 2: Remember -->
+            <g class="orme-step-group" style="cursor:pointer">
+              <rect x="240" y="10" width="190" height="200" class="orme-step-bg"/>
+              <text x="260" y="55" class="orme-step-num">02</text>
+              <!-- Icon: database/memory -->
+              <ellipse cx="335" cy="85" rx="14" ry="6" class="orme-icon"/>
+              <path d="M321,85 v18 a14,6 0 0,0 28,0 v-18" class="orme-icon"/>
+              <path d="M321,94 a14,6 0 0,0 28,0" class="orme-icon"/>
+              <text x="335" y="136" class="orme-step-title" text-anchor="middle" data-i18n="orme.1.title">Remember</text>
+              <text x="335" y="155" class="orme-step-desc" text-anchor="middle" data-i18n="orme.1.desc">长期记忆 · 上下文保持</text>
+              <text x="335" y="170" class="orme-step-desc" text-anchor="middle" data-i18n="orme.1.desc2">溯源信息不丢失</text>
+            </g>
+
+            <!-- Arrow 2→3 -->
+            <path d="M440,110 L460,110" class="orme-arrow" style="animation-delay:1s"/>
+            <polygon points="458,106 466,110 458,114" class="orme-arrow-head"/>
+
+            <!-- Step 3: Match -->
+            <g class="orme-step-group" style="cursor:pointer">
+              <rect x="470" y="10" width="190" height="200" class="orme-step-bg"/>
+              <text x="490" y="55" class="orme-step-num">03</text>
+              <!-- Icon: graph/match -->
+              <circle cx="555" cy="85" r="5" class="orme-icon"/>
+              <circle cx="575" cy="95" r="5" class="orme-icon"/>
+              <circle cx="540" cy="100" r="5" class="orme-icon"/>
+              <line x1="559" y1="87" x2="571" y2="93" class="orme-icon"/>
+              <line x1="552" y1="89" x2="544" y2="97" class="orme-icon"/>
+              <text x="565" y="136" class="orme-step-title" text-anchor="middle" data-i18n="orme.2.title">Match</text>
+              <text x="565" y="155" class="orme-step-desc" text-anchor="middle" data-i18n="orme.2.desc">能力图谱 · 路径匹配</text>
+              <text x="565" y="170" class="orme-step-desc" text-anchor="middle" data-i18n="orme.2.desc2">最优 Agent 路由</text>
+            </g>
+
+            <!-- Arrow 3→4 -->
+            <path d="M670,110 L690,110" class="orme-arrow" style="animation-delay:2s"/>
+            <polygon points="688,106 696,110 688,114" class="orme-arrow-head"/>
+
+            <!-- Step 4: Execute -->
+            <g class="orme-step-group" style="cursor:pointer">
+              <rect x="700" y="10" width="170" height="200" class="orme-step-bg"/>
+              <text x="720" y="55" class="orme-step-num">04</text>
+              <!-- Icon: terminal/execute -->
+              <rect x="770" y="78" width="24" height="18" rx="2" class="orme-icon"/>
+              <polyline points="775,84 780,89 775,94" class="orme-icon" style="stroke-width:1.5"/>
+              <line x1="782" y1="93" x2="789" y2="93" class="orme-icon" style="stroke-width:1.5"/>
+              <text x="785" y="136" class="orme-step-title" text-anchor="middle" data-i18n="orme.3.title">Execute</text>
+              <text x="785" y="155" class="orme-step-desc" text-anchor="middle" data-i18n="orme.3.desc">本地沙盒 · 完整日志</text>
+              <text x="785" y="170" class="orme-step-desc" text-anchor="middle" data-i18n="orme.3.desc2">可验证的交付物</text>
+            </g>
+          </svg>
+        </div>
+        <p class="figure-caption" data-i18n="orme.caption"><em>Fig. 1</em> — ORME 核心循环：Observe → Remember → Match → Execute，桌面节点的每一步执行都遵循此流程。</p>
+      </div>
+    </section>
+
+    <!-- ======== EXECUTOR INTEGRATIONS ======== -->
+    <section id="executors" data-component="executors">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="exec.label">Integrations · 02</p>
+          <h2 data-i18n="exec.title">Executor Integrations</h2>
+          <p class="section-subtitle" data-i18n="exec.subtitle">桌面节点内置多个执行端，在本地沙盒中运行代码、分析数据、生成内容。</p>
+        </div>
+
+        <div class="exec-grid">
+          <div class="exec-card reveal" data-component="executor-card" style="transition-delay:0.1s">
+            <div class="exec-icon">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="12,10 6,18 12,26"/><polyline points="24,10 30,18 24,26"/><line x1="20" y1="6" x2="16" y2="30"/>
+              </svg>
+            </div>
+            <div class="exec-info">
+              <p class="exec-name">Claude Code</p>
+              <p class="exec-desc" data-i18n="exec.0.desc">代码执行、调试与重构，支持多语言环境，完整执行日志。</p>
+              <span class="exec-status exec-status--available">Available</span>
+            </div>
+          </div>
+
+          <div class="exec-card reveal" data-component="executor-card" style="transition-delay:0.2s">
+            <div class="exec-icon">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="8" width="24" height="20" rx="2"/><line x1="6" y1="14" x2="30" y2="14"/><circle cx="10" cy="11" r="1.2"/><circle cx="14" cy="11" r="1.2"/><line x1="12" y1="20" x2="24" y2="20"/><line x1="12" y1="24" x2="20" y2="24"/>
+              </svg>
+            </div>
+            <div class="exec-info">
+              <p class="exec-name">Codex</p>
+              <p class="exec-desc" data-i18n="exec.1.desc">OpenAI Codex 集成，代码生成与自动化脚本执行。</p>
+              <span class="exec-status exec-status--available">Available</span>
+            </div>
+          </div>
+
+          <div class="exec-card reveal" data-component="executor-card" style="transition-delay:0.3s">
+            <div class="exec-icon">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="18" r="12"/><path d="M18,6 v6 l4,4"/><circle cx="18" cy="18" r="3"/>
+              </svg>
+            </div>
+            <div class="exec-info">
+              <p class="exec-name">Gemini</p>
+              <p class="exec-desc" data-i18n="exec.2.desc">Google Gemini 多模态能力，图像分析与跨格式推理。</p>
+              <span class="exec-status exec-status--available">Available</span>
+            </div>
+          </div>
+
+          <div class="exec-card reveal" data-component="executor-card" style="transition-delay:0.4s">
+            <div class="exec-icon">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="10,24 18,12 26,24"/><line x1="18" y1="12" x2="18" y2="6"/><line x1="10" y1="30" x2="26" y2="30"/>
+              </svg>
+            </div>
+            <div class="exec-info">
+              <p class="exec-name" data-i18n="exec.3.name">Custom CLI</p>
+              <p class="exec-desc" data-i18n="exec.3.desc">自定义命令行工具接入，将你的脚本和工具纳入执行链。</p>
+              <span class="exec-status exec-status--soon">Coming Soon</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== ARCHITECTURE SVG ======== -->
+    <section id="architecture" data-component="architecture">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="arch.label">Architecture · 03</p>
+          <h2 data-i18n="arch.title">Local Node Architecture</h2>
+          <p class="section-subtitle" data-i18n="arch.subtitle">桌面节点内部模块——从屏幕捕获到执行器路由的完整数据流。</p>
+        </div>
+
+        <div class="arch-wrap reveal" style="transition-delay:0.1s">
+          <svg viewBox="0 0 700 420" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Local node architecture">
+            <!-- Connections from center to modules -->
+            <path id="ac1" d="M350,200 Q200,130 130,100" class="arch-conn arch-conn-flow"/>
+            <path id="ac2" d="M350,200 Q500,130 570,100" class="arch-conn arch-conn-flow" style="animation-delay:1s"/>
+            <path id="ac3" d="M350,200 Q200,270 130,320" class="arch-conn arch-conn-flow" style="animation-delay:2s"/>
+            <path id="ac4" d="M350,200 Q500,270 570,320" class="arch-conn arch-conn-flow" style="animation-delay:3s"/>
+            <path id="ac5" d="M350,200 L350,380" class="arch-conn arch-conn-flow" style="animation-delay:1.5s"/>
+
+            <!-- Particles -->
+            <circle r="3" class="arch-particle" style="offset-path:path('M350,200 Q200,130 130,100')"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M350,200 Q500,130 570,100');animation-delay:1s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M350,200 Q200,270 130,320');animation-delay:2s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M350,200 Q500,270 570,320');animation-delay:3s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M350,200 L350,380');animation-delay:1.5s"/>
+
+            <!-- Center: Desktop Core -->
+            <rect x="290" y="160" width="120" height="80" rx="40" class="arch-hub-bg"/>
+            <circle cx="350" cy="200" r="20" class="arch-hub-core"/>
+            <text x="350" y="204" text-anchor="middle" font-family="Inter, sans-serif" font-size="8" font-weight="600" fill="var(--seed-bg)" letter-spacing="0.04em">CORE</text>
+            <text x="350" y="255" class="arch-label" data-i18n="arch.core">Desktop Core</text>
+
+            <!-- Module 1: Screen Capture (top-left) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="60" y="60" width="140" height="68" class="arch-node-bg"/>
+              <text x="130" y="88" class="arch-label" data-i18n="arch.m1">Screen Capture</text>
+              <text x="130" y="104" class="arch-sublabel" data-i18n="arch.m1.sub">cozmio_core · cozmio_capture</text>
+            </g>
+
+            <!-- Module 2: Window Enum (top-right) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="500" y="60" width="140" height="68" class="arch-node-bg"/>
+              <text x="570" y="88" class="arch-label" data-i18n="arch.m2">Window Enumeration</text>
+              <text x="570" y="104" class="arch-sublabel" data-i18n="arch.m2.sub">Tauri · OS APIs</text>
+            </g>
+
+            <!-- Module 3: Memory (bottom-left) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="60" y="285" width="140" height="68" class="arch-node-bg"/>
+              <text x="130" y="313" class="arch-label" data-i18n="arch.m3">Context Memory</text>
+              <text x="130" y="329" class="arch-sublabel" data-i18n="arch.m3.sub">cozmio_memory · Embeddings</text>
+            </g>
+
+            <!-- Module 4: Capability Graph (bottom-right) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="500" y="285" width="140" height="68" class="arch-node-bg"/>
+              <text x="570" y="313" class="arch-label" data-i18n="arch.m4">Capability Graph</text>
+              <text x="570" y="329" class="arch-sublabel" data-i18n="arch.m4.sub">Agent routing · Matching</text>
+            </g>
+
+            <!-- Module 5: Executor Router (bottom-center) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="280" y="360" width="140" height="50" class="arch-node-bg"/>
+              <text x="350" y="385" class="arch-label" data-i18n="arch.m5">Executor Router</text>
+              <text x="350" y="399" class="arch-sublabel" data-i18n="arch.m5.sub">Claude · Codex · Gemini · CLI</text>
+            </g>
+          </svg>
+        </div>
+        <p class="figure-caption" data-i18n="arch.caption"><em>Fig. 2</em> — 桌面节点内部架构：Desktop Core 协调五个功能模块，从感知到执行的完整数据流。</p>
+      </div>
+    </section>
+
+    <!-- ======== DOWNLOAD ======== -->
+    <section id="download" data-component="download">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="dl.label">Get Started · 04</p>
+          <h2 data-i18n="dl.title">Download Cozmio Desktop</h2>
+          <p class="section-subtitle" data-i18n="dl.subtitle">选择你的平台，开始将电脑加入 Agent 网络。</p>
+        </div>
+
+        <div class="dl-grid">
+          <!-- Windows -->
+          <div class="dl-card dl-card--active reveal" data-component="download-card" style="transition-delay:0.1s">
+            <div class="dl-icon">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="8" width="16" height="14" rx="1"/><rect x="26" y="8" width="16" height="14" rx="1"/>
+                <rect x="6" y="26" width="16" height="14" rx="1"/><rect x="26" y="26" width="16" height="14" rx="1"/>
+              </svg>
+            </div>
+            <p class="dl-platform">Windows</p>
+            <p class="dl-version">v0.1.0-beta</p>
+            <p class="dl-size" data-i18n="dl.win.size">82 MB · .exe installer</p>
+            <a href="/download/cozmio-desktop-win.exe" class="dl-btn dl-btn--active" data-i18n="dl.win.btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download
+            </a>
+            <p class="dl-req" data-i18n="dl.win.req">Windows 10/11 · x64 · 4 GB RAM</p>
+          </div>
+
+          <!-- macOS -->
+          <div class="dl-card reveal" data-component="download-card" style="transition-delay:0.2s">
+            <div class="dl-icon">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M24,8 C20,8 16,12 16,18 C16,26 20,36 24,40 C28,36 32,26 32,18 C32,12 28,8 24,8Z"/>
+                <line x1="24" y1="4" x2="24" y2="8"/><path d="M24,4 C28,4 30,6 30,6"/>
+              </svg>
+            </div>
+            <p class="dl-platform">macOS</p>
+            <p class="dl-version" data-i18n="dl.mac.version">Coming Soon</p>
+            <p class="dl-size" data-i18n="dl.mac.size">.dmg · Apple Silicon + Intel</p>
+            <span class="dl-btn dl-btn--disabled" data-i18n="dl.mac.btn">Coming Soon</span>
+            <p class="dl-req" data-i18n="dl.mac.req">macOS 13+ · Apple Silicon / Intel</p>
+          </div>
+
+          <!-- Linux -->
+          <div class="dl-card reveal" data-component="download-card" style="transition-delay:0.3s">
+            <div class="dl-icon">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="24" cy="16" r="8"/><path d="M16,28 C16,28 12,36 16,40 L20,40 L22,34"/>
+                <path d="M32,28 C32,28 36,36 32,40 L28,40 L26,34"/>
+                <line x1="22" y1="34" x2="26" y2="34"/>
+              </svg>
+            </div>
+            <p class="dl-platform">Linux</p>
+            <p class="dl-version" data-i18n="dl.linux.version">Coming Soon</p>
+            <p class="dl-size" data-i18n="dl.linux.size">.AppImage / .deb</p>
+            <span class="dl-btn dl-btn--disabled" data-i18n="dl.linux.btn">Coming Soon</span>
+            <p class="dl-req" data-i18n="dl.linux.req">Ubuntu 22.04+ / Fedora 38+ · x64</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======== FOOTER ======== -->
+  <footer class="footer" data-component="footer">
+    <div class="container">
+      <div class="footer-inner">
+        <div>
+          <div class="footer-brand">
+            <svg viewBox="0 0 28 28" fill="none" aria-hidden="true" style="width:22px;height:22px"><rect x="1" y="1" width="26" height="26" rx="6" stroke="currentColor" stroke-width="1.4" fill="none"/><text x="14" y="19.5" text-anchor="middle" font-family="'Source Serif 4', serif" font-size="16" font-weight="600" fill="currentColor">C</text></svg>
+            <span class="footer-brand-name">Cozmio</span>
+          </div>
+          <p class="footer-tagline" data-i18n="footer.tagline">Agent Build Network — 让 Agent 接住你的工作。</p>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">Product</p>
+          <ul>
+            <li><a href="cozmio-research.html" data-i18n="footer.home">Home</a></li>
+            <li><a href="#hero" data-i18n="footer.desktop">Desktop</a></li>
+            <li><a href="#download" data-i18n="footer.download">Download</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">Resources</p>
+          <ul>
+            <li><a href="cozmio-research.html#research" data-i18n="footer.docs">Documentation</a></li>
+            <li><a href="cozmio-research.html#research" data-i18n="footer.papers">Research Papers</a></li>
+            <li><a href="mailto:jinhongw840@gmail.com" data-i18n="footer.contact">Contact</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">Legal</p>
+          <ul>
+            <li><a href="cozmio-research.html" data-i18n="footer.privacy">Privacy</a></li>
+            <li><a href="cozmio-research.html" data-i18n="footer.terms">Terms</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p class="footer-copy">&copy; 2026 Cozmio. All rights reserved.</p>
+        <p class="footer-motto" data-i18n="footer.motto">Built with evidence, shipped with care.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    /* ========================================
+       i18n
+       ======================================== */
+    const i18n = {
+      zh: {
+        'hero.title': '你的电脑，Agent 网络的本地节点。',
+        'hero.subtitle': 'Cozmio Desktop 将你的计算资源转化为 Agent 网络中的可靠节点。本地运行，连接真实文件、长期记忆与执行端——数据留在你的机器上，计算在你的环境中发生。',
+        'hero.download': 'Download for Windows',
+        'hero.note': 'macOS / Linux 即将推出 · v0.1.0-beta · 82 MB',
+
+        'orme.label': 'How It Works · 01',
+        'orme.title': 'Observe → Remember → Match → Execute',
+        'orme.subtitle': '桌面节点的四步核心循环——从感知环境到交付结果。',
+        'orme.0.title': 'Observe', 'orme.0.desc': '屏幕捕获 · 窗口枚举', 'orme.0.desc2': '感知你的工作环境',
+        'orme.1.title': 'Remember', 'orme.1.desc': '长期记忆 · 上下文保持', 'orme.1.desc2': '溯源信息不丢失',
+        'orme.2.title': 'Match', 'orme.2.desc': '能力图谱 · 路径匹配', 'orme.2.desc2': '最优 Agent 路由',
+        'orme.3.title': 'Execute', 'orme.3.desc': '本地沙盒 · 完整日志', 'orme.3.desc2': '可验证的交付物',
+        'orme.caption': '<em>Fig. 1</em> — ORME 核心循环：Observe → Remember → Match → Execute，桌面节点的每一步执行都遵循此流程。',
+
+        'exec.label': 'Integrations · 02',
+        'exec.title': 'Executor Integrations',
+        'exec.subtitle': '桌面节点内置多个执行端，在本地沙盒中运行代码、分析数据、生成内容。',
+        'exec.0.desc': '代码执行、调试与重构，支持多语言环境，完整执行日志。',
+        'exec.1.desc': 'OpenAI Codex 集成，代码生成与自动化脚本执行。',
+        'exec.2.desc': 'Google Gemini 多模态能力，图像分析与跨格式推理。',
+        'exec.3.name': 'Custom CLI',
+        'exec.3.desc': '自定义命令行工具接入，将你的脚本和工具纳入执行链。',
+
+        'arch.label': 'Architecture · 03',
+        'arch.title': 'Local Node Architecture',
+        'arch.subtitle': '桌面节点内部模块——从屏幕捕获到执行器路由的完整数据流。',
+        'arch.core': 'Desktop Core',
+        'arch.m1': 'Screen Capture', 'arch.m1.sub': 'cozmio_core · cozmio_capture',
+        'arch.m2': 'Window Enumeration', 'arch.m2.sub': 'Tauri · OS APIs',
+        'arch.m3': 'Context Memory', 'arch.m3.sub': 'cozmio_memory · Embeddings',
+        'arch.m4': 'Capability Graph', 'arch.m4.sub': 'Agent routing · Matching',
+        'arch.m5': 'Executor Router', 'arch.m5.sub': 'Claude · Codex · Gemini · CLI',
+        'arch.caption': '<em>Fig. 2</em> — 桌面节点内部架构：Desktop Core 协调五个功能模块，从感知到执行的完整数据流。',
+
+        'dl.label': 'Get Started · 04',
+        'dl.title': 'Download Cozmio Desktop',
+        'dl.subtitle': '选择你的平台，开始将电脑加入 Agent 网络。',
+        'dl.win.size': '82 MB · .exe 安装包', 'dl.win.btn': 'Download', 'dl.win.req': 'Windows 10/11 · x64 · 4 GB RAM',
+        'dl.mac.version': '即将推出', 'dl.mac.size': '.dmg · Apple Silicon + Intel', 'dl.mac.btn': '即将推出', 'dl.mac.req': 'macOS 13+ · Apple Silicon / Intel',
+        'dl.linux.version': '即将推出', 'dl.linux.size': '.AppImage / .deb', 'dl.linux.btn': '即将推出', 'dl.linux.req': 'Ubuntu 22.04+ / Fedora 38+ · x64',
+
+        'footer.tagline': 'Agent Build Network — 让 Agent 接住你的工作。',
+        'footer.home': '主页', 'footer.desktop': 'Desktop', 'footer.download': '下载',
+        'footer.docs': '文档', 'footer.papers': '研究论文', 'footer.contact': '联系',
+        'footer.privacy': '隐私政策', 'footer.terms': '服务条款',
+        'footer.motto': 'Built with evidence, shipped with care.'
+      },
+      en: {
+        'hero.title': 'Your computer, a local node in the Agent Network.',
+        'hero.subtitle': 'Cozmio Desktop transforms your compute resources into a reliable node in the agent network. Runs locally, connects to real files, long-term memory, and executors — data stays on your machine, computation happens in your environment.',
+        'hero.download': 'Download for Windows',
+        'hero.note': 'macOS / Linux coming soon · v0.1.0-beta · 82 MB',
+
+        'orme.label': 'How It Works · 01',
+        'orme.title': 'Observe → Remember → Match → Execute',
+        'orme.subtitle': 'The four-step core loop of the desktop node — from perceiving the environment to delivering results.',
+        'orme.0.title': 'Observe', 'orme.0.desc': 'Screen capture · Window enum', 'orme.0.desc2': 'Perceive your workspace',
+        'orme.1.title': 'Remember', 'orme.1.desc': 'Long-term memory · Context', 'orme.1.desc2': 'Provenance never lost',
+        'orme.2.title': 'Match', 'orme.2.desc': 'Capability graph · Routing', 'orme.2.desc2': 'Optimal agent matching',
+        'orme.3.title': 'Execute', 'orme.3.desc': 'Local sandbox · Full logs', 'orme.3.desc2': 'Verifiable deliverables',
+        'orme.caption': '<em>Fig. 1</em> — ORME core loop: Observe → Remember → Match → Execute, every step of the desktop node follows this flow.',
+
+        'exec.label': 'Integrations · 02',
+        'exec.title': 'Executor Integrations',
+        'exec.subtitle': 'The desktop node ships with multiple executors, running code, analyzing data, and generating content in a local sandbox.',
+        'exec.0.desc': 'Code execution, debugging, and refactoring across multiple languages with complete execution logs.',
+        'exec.1.desc': 'OpenAI Codex integration for code generation and automated script execution.',
+        'exec.2.desc': 'Google Gemini multimodal capabilities — image analysis and cross-format reasoning.',
+        'exec.3.name': 'Custom CLI',
+        'exec.3.desc': 'Bring your own command-line tools into the execution chain.',
+
+        'arch.label': 'Architecture · 03',
+        'arch.title': 'Local Node Architecture',
+        'arch.subtitle': 'Internal modules of the desktop node — the complete data flow from screen capture to executor routing.',
+        'arch.core': 'Desktop Core',
+        'arch.m1': 'Screen Capture', 'arch.m1.sub': 'cozmio_core · cozmio_capture',
+        'arch.m2': 'Window Enumeration', 'arch.m2.sub': 'Tauri · OS APIs',
+        'arch.m3': 'Context Memory', 'arch.m3.sub': 'cozmio_memory · Embeddings',
+        'arch.m4': 'Capability Graph', 'arch.m4.sub': 'Agent routing · Matching',
+        'arch.m5': 'Executor Router', 'arch.m5.sub': 'Claude · Codex · Gemini · CLI',
+        'arch.caption': '<em>Fig. 2</em> — Local node architecture: Desktop Core coordinates five functional modules in a complete perception-to-execution data flow.',
+
+        'dl.label': 'Get Started · 04',
+        'dl.title': 'Download Cozmio Desktop',
+        'dl.subtitle': 'Choose your platform to join the Agent Network.',
+        'dl.win.size': '82 MB · .exe installer', 'dl.win.btn': 'Download', 'dl.win.req': 'Windows 10/11 · x64 · 4 GB RAM',
+        'dl.mac.version': 'Coming Soon', 'dl.mac.size': '.dmg · Apple Silicon + Intel', 'dl.mac.btn': 'Coming Soon', 'dl.mac.req': 'macOS 13+ · Apple Silicon / Intel',
+        'dl.linux.version': 'Coming Soon', 'dl.linux.size': '.AppImage / .deb', 'dl.linux.btn': 'Coming Soon', 'dl.linux.req': 'Ubuntu 22.04+ / Fedora 38+ · x64',
+
+        'footer.tagline': 'Agent Build Network — Let agents take on your work.',
+        'footer.home': 'Home', 'footer.desktop': 'Desktop', 'footer.download': 'Download',
+        'footer.docs': 'Documentation', 'footer.papers': 'Research Papers', 'footer.contact': 'Contact',
+        'footer.privacy': 'Privacy', 'footer.terms': 'Terms',
+        'footer.motto': 'Built with evidence, shipped with care.'
+      }
+    };
+
+    let currentLang = 'zh';
+    function applyLang(lang) {
+      currentLang = lang;
+      document.documentElement.setAttribute('data-lang', lang);
+      document.documentElement.setAttribute('lang', lang === 'zh' ? 'zh' : 'en');
+      document.getElementById('langLabel').textContent = lang === 'zh' ? 'EN' : '中';
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (i18n[lang] && i18n[lang][key] !== undefined) el.innerHTML = i18n[lang][key];
+      });
+    }
+    document.getElementById('langToggle').addEventListener('click', () => applyLang(currentLang === 'zh' ? 'en' : 'zh'));
+
+    /* Theme toggle */
+    const themeToggle = document.getElementById('themeToggle');
+    const themeIcon = document.getElementById('themeIcon');
+    const sunIcon = '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+    const moonIcon = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    function setTheme(t) { document.documentElement.setAttribute('data-theme', t); themeIcon.innerHTML = t === 'dark' ? moonIcon : sunIcon; }
+    themeToggle.addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'));
+
+    /* Nav scroll */
+    const nav = document.getElementById('mainNav');
+    let ticking = false;
+    window.addEventListener('scroll', () => { if (!ticking) { requestAnimationFrame(() => { nav.classList.toggle('scrolled', window.scrollY > 40); ticking = false; }); ticking = true; } });
+
+    /* Scroll reveal */
+    const ro = new IntersectionObserver(entries => { entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); }); }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    document.querySelectorAll('.reveal').forEach(el => ro.observe(el));
+  </script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+"""Worldbench local lab entrypoints."""
+

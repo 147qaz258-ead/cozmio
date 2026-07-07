@@ -1,0 +1,26 @@
+[package]
+name = "cozmio_mcp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json"] }
+cozmio_core = { path = "../core" }
+thiserror = "2"
+anyhow = "1"
+async-trait = "0.1"
+once_cell = "1"
+regex = "1"
+url = "2"
+tracing = "0.1"
+dirs = "5"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"
+base64 = "0.22"
+urlencoding = "2"
+chrono = "0.4"

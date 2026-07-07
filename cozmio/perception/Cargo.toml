@@ -1,0 +1,49 @@
+[package]
+name = "cozmio_perception"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+base64 = "0.22"
+image = "0.25"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Media_Ocr",
+    "Globalization",
+    "Storage",
+    "Storage_Streams",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
+cozmio_core = { path = "../core" }
+# cozmio_memory = { path = "../memory" }  # cyclic dep — fact_stream types inlined locally
+thiserror = "2"
+anyhow = "1"
+once_cell = "1"
+regex = "1"
+tracing = "0.1"
+dirs = "5"
+walkdir = "2"
+ulid = "1"
+
+[dev-dependencies]
+tempfile = "3"
+cozmio_judgment = { path = "../judgment" }
+cozmio_foreground = { path = "../foreground" }
+cozmio_induction = { path = "../induction" }

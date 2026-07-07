@@ -1,0 +1,147 @@
+{
+  "draft_version": 1,
+  "draft_kind": "dev_flywheel_review",
+  "draft_id": "05c206af65cc",
+  "created_at": "2026-06-12T21:52:56Z",
+  "source_path": "dev_flywheel/sources/source_20260612T215255Z_1ed8bf89b53d.json",
+  "source_hash": "sha256:5d28d9476b2450c81cd1eb921fcd5df5c02ddc89a07ac7eb3c07321bb9d70662",
+  "status": "draft",
+  "candidates": [
+    {
+      "kind": "handoff_patch",
+      "title": "Record dirty-worktree boundaries for the next agent",
+      "reason": "Git status has 262 entries, so the next agent needs explicit ownership and caveats.",
+      "evidence_refs": [
+        "git.status"
+      ],
+      "review_action": "accept_for_handoff",
+      "destination": "claude-progress.txt"
+    },
+    {
+      "kind": "verification_case",
+      "title": "Separate static pass from fresh runtime proof",
+      "reason": "The latest verification record contains pending runtime proof, which is a recurring false-green risk in this repo.",
+      "evidence_refs": [
+        "verification/last_result.json"
+      ],
+      "review_action": "accept_for_eval",
+      "destination": "verification or docs/superpowers/evals"
+    },
+    {
+      "kind": "verification_case",
+      "title": "Guard against treating fixture proof as product proof",
+      "reason": "Current evidence mentions fixtures; Cozmio rules require runtime or read-back proof before product completion claims.",
+      "evidence_refs": [
+        "verification/last_result.json",
+        "git.status"
+      ],
+      "review_action": "accept_for_eval",
+      "destination": "verification or docs/superpowers/evals"
+    },
+    {
+      "kind": "experience_completion_claim",
+      "title": "Require an experience completion claim before agent-facing completion",
+      "reason": "Current evidence touches agent-facing capability work; completion claims need live_input_ref, agent_trace_ref, user_visible_output_ref, fresh_runtime_artifact, negative_case_report, and not_fixture_only=true.",
+      "evidence_refs": [
+        "docs/superpowers/evals/experience_completion_contract.md",
+        "scripts/audit_experience_completion_claim.py"
+      ],
+      "review_action": "defer_until_runtime_proof",
+      "destination": "verification/experience_completion/<capability>_claim.json"
+    },
+    {
+      "kind": "skill_patch",
+      "title": "Review whether repeated workflow evidence belongs in a project skill",
+      "reason": "The source packet references skill review work or skill-related handoff text.",
+      "evidence_refs": [
+        "git.status",
+        "claude-progress.txt"
+      ],
+      "review_action": "accept_for_skill",
+      "destination": ".agents/skills"
+    }
+  ],
+  "review_actions": [
+    "accept_for_skill",
+    "accept_for_eval",
+    "accept_for_agents_patch",
+    "accept_for_claude_patch",
+    "accept_for_handoff",
+    "reject",
+    "defer_until_runtime_proof"
+  ],
+  "non_goals": [
+    "no automatic durable guidance edit",
+    "no automatic skill installation",
+    "no product memory write",
+    "no runtime wiring claim"
+  ],
+  "checks": [
+    "source refs and hashes are attached",
+    "candidate has a destination surface",
+    "candidate has a review action",
+    "accepted changes get focused verification",
+    "agent-facing completion claims run scripts/audit_experience_completion_claim.py"
+  ],
+  "experience_completion_gate": {
+    "status": "pass",
+    "contract": {
+      "path": "docs/superpowers/evals/experience_completion_contract.md",
+      "exists": true,
+      "bytes": 985,
+      "mtime_utc": "2026-06-12T21:20:11Z",
+      "hash": "sha256:8f617f3a6ca05e1dbeba3b6ea64c4326f9537d5669edf407e02470f7500f86c2",
+      "snippet": "# Experience Completion Contract\n\nUse this contract before claiming any agent-facing capability is complete.\n\nCompletion requires live experience evidence, not only code, fixture, or local audit proof.\n\nRequired claim fields:\n\n```json\n{\n  \"schema_version\": 0,\n  \"capability\": \"recall | memory | curator | tool | eval | other\",\n  \"user_scenario\": \"What the user was trying to do.\",\n  \"live_input_ref\": \"Path/ref for the live input.\",\n  \"agent_trace_ref\": \"Path/ref for the agent run trace.\",\n  \"user_visible_output_ref\": \"Path/ref for the user-visible output.\",\n  \"fresh_runtime_artifact\": \"Log/db/file/report proving fresh runtime behavior.\",\n  \"negative_case_report\": \"Report proving a bad/false-green claim fails.\",\n  \"not_fixture_only\": true\n}\n```\n\nRules:\n\n- Empty required fields fail.\n- `not_fixture_only` must be `true`.\n- Local audit, fixture, or static proof alone cannot satisfy completion.\n- If this audit fails, the status must stay `pass_static_runtime_pending` or lower.\n\n",
+      "truncated": false
+    },
+    "audit_script": {
+      "path": "scripts/audit_experience_completion_claim.py",
+      "exists": true,
+      "bytes": 2194,
+      "mtime_utc": "2026-06-12T21:20:11Z",
+      "hash": "sha256:f7ab6c3d01236129fb6d193a6930876460ccffbe58c4586c3fd8797839dc5ad8",
+      "snippet": "\"\"\"Audit an agent-facing completion claim for live experience evidence.\n\nThis script checks shape and evidence references. It does not decide whether\nthe experience is good; it prevents completion claims that only cite fixtures,\nlocal audits, or empty placeholders.\n\"\"\"\n\nimport argparse\nimport json\nimport sys\nfrom pathlib import Path\n\n\nREQUIRED_FIELDS = [\n    \"schema_version\",\n    \"capability\",\n    \"user_scenario\",\n    \"live_input_ref\",\n    \"agent_trace_ref\",\n    \"user_visible_output_ref\",\n    \"fresh_runtime_artifact\",\n    \"negative_case_report\",\n    \"not_fixture_only\",\n]\n\n\ndef parse_args():\n    parser = argparse.ArgumentParser(description=\"Audit an experience completion claim JSON.\")\n    parser.add_argument(\"--claim\", required=True, help=\"Path to claim JSON\")\n    return parser.parse_args()\n\n\ndef load_claim(path):\n    claim_path = Path(path)\n    if not claim_path.exists():\n        raise SystemExit(f\"claim file not found: {claim_path}\")\n    try:\n        return json.loads(claim_path.read_text(encoding=\"utf-8\"))\n    except Exception as exc:\n        raise SystemExit(f\"invalid JSON in {claim_path}: {exc}\") from exc\n\n\ndef is_empty(value):\n    if value is None:\n        return True\n    if isinstance(value, str):\n        return value.strip() == \"\"\n    return False\n\n\ndef audit_claim(claim):\n    failures = []\n    for field in REQUIRED_FIELDS:\n        if field not in claim:\n            failures.append(f\"missing required field: {field}\")\n            continue\n        if field != \"not_fixture_only\" and is_empty(claim[field]):\n            failures.append(f\"empty required field: {field}\")\n\n    if claim.get(\"schema_version\") != 0:\n        failures.append(\"schema_version must be 0\")\n\n    if claim.get(\"not_fixture_only\") is not True:\n        failures.append(\"not_fixture_only must be true\")\n\n    return failures\n\n\ndef main():\n    args = parse_args()\n    claim = load_claim(args.claim)\n    failures = audit_claim(claim)\n    if failures:\n        print(\"RESULT FAIL\")\n        for failure in failures:\n            print(f\"- {failure}\")\n        return 1\n    print(\"RESULT PASS\")\n    print(f\"capability={claim['capability']}\")\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n\n",
+      "truncated": false
+    },
+    "claim_root": "verification/experience_completion",
+    "claims": [
+      {
+        "path": "verification/experience_completion/bad_retrieval_fusion_claim.json",
+        "hash": "sha256:8164698dd9e8eb6ed8efe1a63e747eac332adf727c5fce9b37b0a6bbc7856a4b",
+        "expected": "fail",
+        "actual": "fail",
+        "expectation_met": true,
+        "audit": {
+          "command": [
+            "D:\\app\\python\\python.exe",
+            "scripts/audit_experience_completion_claim.py",
+            "--claim",
+            "verification/experience_completion/bad_retrieval_fusion_claim.json"
+          ],
+          "returncode": 1,
+          "stdout": "RESULT FAIL\n- empty required field: user_scenario\n- empty required field: live_input_ref\n- empty required field: agent_trace_ref\n- empty required field: user_visible_output_ref\n- empty required field: negative_case_report\n- not_fixture_only must be true\n",
+          "stderr": ""
+        }
+      },
+      {
+        "path": "verification/experience_completion/good_shape_retrieval_fusion_claim.json",
+        "hash": "sha256:458202c6a432bffd7a2642d9b5ae2b3140a32d7d9bedb53675070a1ebe06092a",
+        "expected": "pass",
+        "actual": "pass",
+        "expectation_met": true,
+        "audit": {
+          "command": [
+            "D:\\app\\python\\python.exe",
+            "scripts/audit_experience_completion_claim.py",
+            "--claim",
+            "verification/experience_completion/good_shape_retrieval_fusion_claim.json"
+          ],
+          "returncode": 0,
+          "stdout": "RESULT PASS\ncapability=retrieval_fusion\n",
+          "stderr": ""
+        }
+      }
+    ]
+  },
+  "draft_hash": "sha256:699435f951d667365f61f4ee1e5263d530cb37258f13a91e0e678bf3882969c8"
+}

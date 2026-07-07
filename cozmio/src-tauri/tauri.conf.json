@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Cozmio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.cozmio.app",
   "build": {
-    "frontendDist": "../src-tauri/src",
-    "devUrl": null,
-    "beforeDevCommand": "",
-    "beforeBuildCommand": ""
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev --prefix ../ui",
+    "beforeBuildCommand": "npm run build --prefix ../ui"
   },
   "app": {
     "withGlobalTauri": true,
@@ -41,10 +41,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": {
-      "../../scripts/paddle_ocr_daemon.py": "ocr-runtime/paddle_ocr_daemon.py",
-      "resources/ocr-runtime": "ocr-runtime"
-    },
+    "resources": {},
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"

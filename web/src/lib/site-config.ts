@@ -21,7 +21,12 @@ export const siteConfig = {
       "/api/downloads/latest?platform=windows&redirect=1",
   },
   navItems: [
+    { label: "研究", href: "/" },
     { label: "桌面节点", href: "/desktop" },
+    { label: "Agents", href: "/agents" },
+    { label: "项目", href: "/projects" },
+    { label: "案例", href: "/cases" },
     { label: "博客", href: "/blog" },
+    { label: "提交需求", href: "/request" },
   ],
 } as const;

@@ -1,0 +1,17 @@
+[package]
+name = "cozmio_memdir"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "2"
+walkdir = "2"
+tokio = { version = "1", features = ["full"] }
+log = "0.4"
+urlencoding = "2"
+dirs = "5"
+cozmio_memory = { path = "../memory" }

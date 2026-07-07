@@ -14,7 +14,7 @@
 
 - Rust + Tauri 桌面框架
 - cozmio_core: 截图、窗口枚举核心模块
-- cozmio_model: Ollama API 封装
+- cozmio_storage: Ollama API 封装
 - cozmio_memory: 记忆系统（SQLite + FTS5）
 - cozmio-box-worker: Claude Code 进程管理
 

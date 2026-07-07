@@ -1,3 +1,13 @@
+CREATE EXTENSION IF NOT EXISTS pgcrypto;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.nanoid(size integer DEFAULT 21)
+RETURNS text
+LANGUAGE sql
+AS $$
+	SELECT substring(
+		translate(encode(gen_random_bytes(size * 2), 'base64'), '/+', '_-')
+		from 1 for size
+	);
+$$;--> statement-breakpoint
 CREATE TYPE "public"."access_level" AS ENUM('public', 'beta', 'desktop', 'hardware');--> statement-breakpoint
 CREATE TYPE "public"."application_status" AS ENUM('new', 'reviewed', 'invited', 'rejected');--> statement-breakpoint
 CREATE TYPE "public"."platform" AS ENUM('windows', 'macos', 'linux');--> statement-breakpoint

@@ -22,11 +22,10 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use cozmio::agent_query_api::server::QueryApiServer;
-use cozmio::config::Config;
 use cozmio::fact_stream::{reader::FactStreamReader, storage::FactStreamStorage};
-use cozmio::recall_agent::reactor::content_text;
-use cozmio::recall_agent::session::RecallSession;
+use cozmio::query::api_server::QueryApiServer;
+use cozmio::recall::reactor::content_text;
+use cozmio::recall::session::RecallSession;
 
 mod bench;
 mod capture_probe;
@@ -42,6 +41,11 @@ struct Cli {
     /// Override data dir. Default: <local-data>/cozmio (same as desktop app).
     #[arg(long)]
     data_dir: Option<PathBuf>,
+
+    /// Override runtime config path. With --data-dir and no --config, defaults
+    /// to <data-dir>/cozmio.json so eval runs can stay self-contained.
+    #[arg(long)]
+    config: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -149,6 +153,12 @@ async fn main() -> EvalResult<()> {
             .unwrap_or_else(std::env::temp_dir)
             .join("cozmio")
     });
+    let config_path =
+        resolve_eval_config_path(cli.config.as_deref(), cli.data_dir.as_deref(), &data_dir);
+    let config = load_eval_context_config(config_path.as_deref())?;
+    if let Some(path) = &config_path {
+        eprintln!("[cozmio-eval] using runtime config {}", path.display());
+    }
 
     // Spawn the agent_query_api HTTP server in the background.
     let api_data_dir = data_dir.clone();
@@ -165,7 +175,7 @@ async fn main() -> EvalResult<()> {
 
     match cli.command {
         Command::Ask { question, out } => {
-            let result = run_one(&data_dir, "single", &question).await;
+            let result = run_one(&data_dir, &config, "single", &question).await;
             let json = serde_json::to_string_pretty(&result)?;
             println!("{}", json);
             if let Some(path) = out {
@@ -182,7 +192,7 @@ async fn main() -> EvalResult<()> {
             let mut results = Vec::new();
             for (case_id, question) in cases_list {
                 eprintln!("[cozmio-eval] Running case '{}'...", case_id);
-                let r = run_one(&data_dir, &case_id, &question).await;
+                let r = run_one(&data_dir, &config, &case_id, &question).await;
                 let status = if r.error.is_some() { "FAIL" } else { "OK" };
                 eprintln!(
                     "[cozmio-eval] Case '{}' {} ({} ms, history_len={})",
@@ -210,7 +220,8 @@ async fn main() -> EvalResult<()> {
             }
         }
         Command::Bench { suite, out } => {
-            let exit_code = bench::run_bench(&data_dir, suite.as_deref(), out.as_deref()).await?;
+            let exit_code =
+                bench::run_bench(&data_dir, &config, suite.as_deref(), out.as_deref()).await?;
             std::process::exit(exit_code);
         }
         Command::Compare { run_a, run_b } => {
@@ -223,12 +234,39 @@ async fn main() -> EvalResult<()> {
             std::process::exit(exit_code);
         }
         Command::Stage1 { out } => {
-            let exit_code = stage1_bench::run_stage1_bench(&data_dir, out.as_deref()).await?;
+            let exit_code =
+                stage1_bench::run_stage1_bench(&data_dir, &config, out.as_deref()).await?;
             std::process::exit(exit_code);
         }
     }
 
     Ok(())
+}
+
+fn resolve_eval_config_path(
+    explicit_config: Option<&Path>,
+    data_dir_override: Option<&Path>,
+    data_dir: &Path,
+) -> Option<PathBuf> {
+    explicit_config
+        .map(Path::to_path_buf)
+        .or_else(|| data_dir_override.map(|_| data_dir.join("cozmio.json")))
+}
+
+fn load_eval_context_config(
+    config_path: Option<&Path>,
+) -> EvalResult<cozmio::context::config::Config> {
+    let effective = match config_path {
+        Some(path) => {
+            let root = cozmio::runtime::config::load_from_path(path)?;
+            cozmio::runtime::config::EffectiveConfig { root }
+        }
+        None => cozmio::runtime::config::load_effective_config()?,
+    };
+
+    serde_json::to_value(effective.to_legacy_config())
+        .and_then(serde_json::from_value::<cozmio::context::config::Config>)
+        .map_err(|error| format!("failed to bridge runtime config for eval: {}", error).into())
 }
 
 async fn wait_for_api_endpoint(data_dir: &Path) -> EvalResult<()> {
@@ -237,7 +275,13 @@ async fn wait_for_api_endpoint(data_dir: &Path) -> EvalResult<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         if endpoint_file.exists() && token_file.exists() {
-            return Ok(());
+            if let Ok(addr_str) = std::fs::read_to_string(&endpoint_file) {
+                if let Ok(addr) = addr_str.trim().parse::<std::net::SocketAddr>() {
+                    if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -248,11 +292,15 @@ async fn wait_for_api_endpoint(data_dir: &Path) -> EvalResult<()> {
     .into())
 }
 
-pub(crate) async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
+pub(crate) async fn run_one(
+    data_dir: &Path,
+    config: &cozmio::context::config::Config,
+    case_id: &str,
+    question: &str,
+) -> AskResult {
     let started = std::time::Instant::now();
-    let config = Config::load().unwrap_or_default();
 
-    let mut sess = match RecallSession::new(&config, data_dir).await {
+    let mut sess = match RecallSession::new(config, data_dir).await {
         Ok(s) => s,
         Err(e) => {
             return AskResult {
@@ -269,11 +317,7 @@ pub(crate) async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> A
     };
 
     let session_id = sess.session_id.clone();
-    let trace_path = data_dir
-        .join("recall_agent")
-        .join("traces")
-        .join(chrono::Utc::now().format("%Y-%m-%d").to_string())
-        .join(format!("{}.jsonl", session_id))
+    let trace_path = recall_trace_path(data_dir, &session_id)
         .display()
         .to_string();
 
@@ -303,6 +347,12 @@ pub(crate) async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> A
             error: Some(format!("send_failed: {}", e)),
         },
     }
+}
+
+fn recall_trace_path(data_dir: &Path, session_id: &str) -> PathBuf {
+    let recall_paths = cozmio::recall::paths::RecallAgentPaths::from_data_dir(data_dir);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    recall_paths.session_trace_path(&today, session_id)
 }
 
 fn parse_cases_file(path: &Path) -> EvalResult<Vec<(String, String)>> {
@@ -346,4 +396,80 @@ fn cases_from_json_value(v: &serde_json::Value) -> EvalResult<Vec<(String, Strin
         .into());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_eval_config_path_prefers_explicit_config() {
+        let data_dir = Path::new("D:/tmp/data");
+        let explicit = Path::new("D:/tmp/eval-config.json");
+
+        let resolved = resolve_eval_config_path(Some(explicit), Some(data_dir), data_dir).unwrap();
+
+        assert_eq!(resolved, explicit);
+    }
+
+    #[test]
+    fn resolve_eval_config_path_uses_data_dir_config_for_data_dir_override() {
+        let data_dir = Path::new("D:/tmp/data");
+
+        let resolved = resolve_eval_config_path(None, Some(data_dir), data_dir).unwrap();
+
+        assert_eq!(resolved, data_dir.join("cozmio.json"));
+    }
+
+    #[test]
+    fn resolve_eval_config_path_uses_global_config_without_overrides() {
+        let data_dir = Path::new("D:/tmp/data");
+
+        assert!(resolve_eval_config_path(None, None, data_dir).is_none());
+    }
+
+    #[test]
+    fn load_eval_context_config_uses_explicit_model_route() {
+        let temp = tempfile::tempdir().unwrap();
+        let config_path = temp.path().join("cozmio-eval.json");
+        std::fs::write(
+            &config_path,
+            r#"{
+                "schema_version": 1,
+                "models": {
+                    "providers": {
+                        "local_ollama": {
+                            "provider_type": "ollama",
+                            "endpoint": "http://127.0.0.1:11434",
+                            "api_key_env": null
+                        }
+                    },
+                    "routes": {
+                        "eval_local": {
+                            "provider": "local_ollama",
+                            "model": "qwen3-vl:4b",
+                            "timeout_secs": 600
+                        }
+                    },
+                    "default_route": "eval_local"
+                },
+                "agents": {
+                    "routes": {
+                        "recall_agent": "eval_local"
+                    },
+                    "default_route": "eval_local"
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let config = load_eval_context_config(Some(&config_path)).unwrap();
+        let router = cozmio::context::model_router::AgentModelRouter::new(&config).unwrap();
+        let route = router.resolve("recall_agent").unwrap();
+
+        assert_eq!(route.provider_type, "ollama");
+        assert_eq!(route.endpoint, "http://127.0.0.1:11434");
+        assert_eq!(route.model, "qwen3-vl:4b");
+        assert_eq!(route.route_name, "eval_local");
+    }
 }

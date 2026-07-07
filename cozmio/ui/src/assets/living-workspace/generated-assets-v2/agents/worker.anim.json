@@ -1,0 +1,42 @@
+{
+  "unit": "pixel",
+  "sprite": "./worker.sprite.png",
+  "frameSize": [128, 128],
+  "grid": {
+    "columns": 8,
+    "rows": 8
+  },
+  "anchor": [64, 114],
+  "states": {
+    "idle": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 140,
+      "loop": true
+    },
+    "working": {
+      "row": 1,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 90,
+      "loop": true
+    },
+    "walking": {
+      "row": 2,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 80,
+      "loop": true
+    },
+    "handoff": {
+      "row": 5,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 90,
+      "loop": false
+    },
+    "error": {
+      "row": 7,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 120,
+      "loop": true
+    }
+  }
+}

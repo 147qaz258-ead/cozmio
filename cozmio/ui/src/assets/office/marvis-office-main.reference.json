@@ -1,0 +1,9 @@
+{
+  "status": "rejected",
+  "source": "C:/Users/29913/.codex/generated_images/019f20cc-b9ee-7292-abc1-9b4692aaae6e/ig_0c3410e4410b991f016a45ef6b53c481a1806d9ee01b90130d.png",
+  "copied_to": "cozmio/ui/src/assets/office/marvis-office-main.png",
+  "rejected_reason": "The generated raster plate is too hazy, soft, and visually inconsistent with dynamic animated workstation overlays.",
+  "current_runtime_asset": "cozmio/ui/src/components/agent/CrispOfficePlate.tsx",
+  "current_policy": "Use code-native SVG/CSS 2.5D geometry as the runtime spatial plate. Dynamic workstation form, agent presence, labels, state glow, and task flow remain React/CSS overlays driven by executor events.",
+  "next_high_fidelity_path": "Replace or augment CrispOfficePlate with a layered Spline/Blender source only when matching room variants and transparent cutouts are available."
+}

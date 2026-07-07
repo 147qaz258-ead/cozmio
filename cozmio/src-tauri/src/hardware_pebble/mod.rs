@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod device_connection;
 pub mod import;
 pub mod paths;
 pub mod types;
@@ -6,7 +7,6 @@ pub mod types;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use tempfile::TempDir;
 
     fn sample_events_jsonl() -> &'static str {
@@ -79,5 +79,215 @@ mod tests {
         let data_dir = tmp.path().join("data");
         let result = import::import_session(&data_dir, &source);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn import_session_rejects_unsafe_storage_ids() {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("unsafe.jsonl");
+        std::fs::write(
+            &source,
+            r#"{"device_id":"..","session_id":"boot-123","event_type":"mark_pressed"}"#,
+        )
+        .unwrap();
+
+        let data_dir = tmp.path().join("data");
+        let err = import::import_session(&data_dir, &source).unwrap_err();
+        assert!(err.contains("device_id"));
+        assert!(!data_dir.join("hardware_sessions").join("..").exists());
+    }
+
+    #[test]
+    fn import_events_for_session_rejects_mismatched_event_session() {
+        let tmp = TempDir::new().unwrap();
+        let event = types::PebbleEvent {
+            schema: None,
+            device_id: Some("pebble-d1-dev-001".to_string()),
+            session_id: Some("other-session".to_string()),
+            seq: None,
+            ts_ms: Some(1),
+            event_type: Some("mark_pressed".to_string()),
+            frame: None,
+            peak: None,
+            rms: None,
+            adc_raw: None,
+            vbat: None,
+            percent_bucket: None,
+            charging: None,
+            full: None,
+            status: None,
+            action: None,
+            ..Default::default()
+        };
+
+        let err = import::import_events_for_session(
+            tmp.path(),
+            "pebble-d1-dev-001",
+            "boot-123",
+            vec![event],
+        )
+        .unwrap_err();
+        assert!(err.contains("event session_id mismatch"));
+    }
+
+    #[test]
+    fn import_events_for_session_binds_missing_event_ids() {
+        let tmp = TempDir::new().unwrap();
+        let event = types::PebbleEvent {
+            schema: None,
+            device_id: None,
+            session_id: None,
+            seq: None,
+            ts_ms: Some(1),
+            event_type: Some("mark_pressed".to_string()),
+            frame: None,
+            peak: None,
+            rms: None,
+            adc_raw: None,
+            vbat: None,
+            percent_bucket: None,
+            charging: None,
+            full: None,
+            status: None,
+            action: None,
+            ..Default::default()
+        };
+
+        let result = import::import_events_for_session(
+            tmp.path(),
+            "pebble-d1-dev-001",
+            "boot-123",
+            vec![event],
+        )
+        .unwrap();
+        let read_back =
+            import::parse_events_jsonl(std::path::Path::new(&result.events_jsonl_path)).unwrap();
+        assert_eq!(read_back[0].device_id.as_deref(), Some("pebble-d1-dev-001"));
+        assert_eq!(read_back[0].session_id.as_deref(), Some("boot-123"));
+    }
+
+    #[test]
+    fn import_audio_copies_manifest_and_chunks() {
+        let tmp = TempDir::new().unwrap();
+        let source_audio = tmp.path().join("audio");
+        std::fs::create_dir_all(&source_audio).unwrap();
+        std::fs::write(source_audio.join("chunk_0000.raw"), [1_u8, 2, 3, 4]).unwrap();
+        std::fs::write(
+            source_audio.join("audio_manifest.jsonl"),
+            r#"{"chunk_id":0,"file":"chunk_0000.raw","start_frame":0,"end_frame":0,"start_ts_ms":1000,"end_ts_ms":1016,"sample_rate":16000,"bits":32,"channels":1}"#,
+        )
+        .unwrap();
+
+        let data_dir = tmp.path().join("data");
+        let copied =
+            import::import_audio(&data_dir, "pebble-d1-dev-001", "boot-123", &source_audio)
+                .unwrap();
+
+        assert_eq!(copied, 1);
+        assert!(paths::audio_manifest_path(&data_dir, "pebble-d1-dev-001", "boot-123").exists());
+        assert!(paths::audio_chunk_path(&data_dir, "pebble-d1-dev-001", "boot-123", 0).exists());
+    }
+
+    #[test]
+    fn import_audio_rejects_missing_chunk() {
+        let tmp = TempDir::new().unwrap();
+        let source_audio = tmp.path().join("audio");
+        std::fs::create_dir_all(&source_audio).unwrap();
+        std::fs::write(
+            source_audio.join("audio_manifest.jsonl"),
+            r#"{"chunk_id":0,"file":"chunk_0000.raw","start_frame":0,"end_frame":0,"start_ts_ms":1000,"end_ts_ms":1016,"sample_rate":16000,"bits":32,"channels":1}"#,
+        )
+        .unwrap();
+
+        let result = import::import_audio(
+            &tmp.path().join("data"),
+            "pebble-d1-dev-001",
+            "boot-123",
+            &source_audio,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn import_audio_rejects_unsafe_storage_ids() {
+        let tmp = TempDir::new().unwrap();
+        let source_audio = tmp.path().join("audio");
+        std::fs::create_dir_all(&source_audio).unwrap();
+
+        let result =
+            import::import_audio(&tmp.path().join("data"), "..", "boot-123", &source_audio);
+        assert!(result.unwrap_err().contains("device_id"));
+    }
+
+    #[test]
+    fn write_audio_chunk_from_device_rejects_byte_size_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let chunk = types::AudioChunkMeta {
+            chunk_id: 0,
+            file: "chunk_0000.raw".to_string(),
+            start_frame: 0,
+            end_frame: 0,
+            start_ts_ms: 1000,
+            end_ts_ms: 1016,
+            sample_rate: 16000,
+            bits: 32,
+            channels: 1,
+            byte_size: Some(8),
+            cumulative_bytes: Some(8),
+            duration_ms: Some(16),
+            crc32: None,
+        };
+
+        let err = import::write_audio_chunk_from_device(
+            tmp.path(),
+            "pebble-d1-dev-001",
+            "boot-123",
+            &chunk,
+            &[1_u8, 2, 3, 4],
+        )
+        .unwrap_err();
+
+        assert!(err.contains("byte_size mismatch"));
+    }
+
+    #[test]
+    fn parse_audio_manifest_text_preserves_crc32() {
+        let body = r#"{"chunk_id":0,"file":"chunk_0000.raw","start_frame":0,"end_frame":1,"start_ts_ms":1,"end_ts_ms":2,"sample_rate":16000,"bits":32,"channels":1,"byte_size":4,"crc32":"8570e973"}"#;
+
+        let chunks = import::parse_audio_manifest_text(body).unwrap();
+
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].crc32.as_deref(), Some("8570e973"));
+    }
+
+    #[test]
+    fn write_audio_chunk_from_device_rejects_crc32_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let chunk = types::AudioChunkMeta {
+            chunk_id: 0,
+            file: "chunk_0000.raw".to_string(),
+            start_frame: 0,
+            end_frame: 0,
+            start_ts_ms: 1000,
+            end_ts_ms: 1016,
+            sample_rate: 16000,
+            bits: 32,
+            channels: 1,
+            byte_size: Some(4),
+            cumulative_bytes: Some(4),
+            duration_ms: Some(16),
+            crc32: Some("00000000".to_string()),
+        };
+
+        let err = import::write_audio_chunk_from_device(
+            tmp.path(),
+            "pebble-d1-dev-001",
+            "boot-123",
+            &chunk,
+            b"raw!",
+        )
+        .unwrap_err();
+
+        assert!(err.contains("crc32 mismatch"));
     }
 }

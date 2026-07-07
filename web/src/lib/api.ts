@@ -1,4 +1,13 @@
-import { User, Task, TaskDetail, TaskEvent, TaskStatus, ApiResponse, PaginatedResponse } from "./types";
+import {
+  User,
+  Task,
+  TaskDetail,
+  TaskEvent,
+  TaskStatus,
+  ApiResponse,
+  PaginatedResponse,
+  AgentMatchRun,
+} from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
 
@@ -71,6 +80,34 @@ export async function getTask(id: string) {
 
 export async function createTask(data: { title: string; prompt: string; sourceUrl?: string }) {
   return request<{ id: string; status: string }>("/tasks", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createAgentMatchPreview(data: { request: string; source?: "home" | "use" | "login" }) {
+  return request<AgentMatchRun>("/agent-matches/preview", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createAgentMatch(data: { request: string; source?: "home" | "use" | "login" }) {
+  return request<AgentMatchRun>("/agent-matches", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function claimAgentMatch(data: { claimToken: string }) {
+  return request<AgentMatchRun>("/agent-matches/claim", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createTaskFromAgentMatch(data: { matchRunId: string; agentProfileId: string }) {
+  return request<{ id: string; status: string }>("/tasks/from-agent-match", {
     method: "POST",
     body: JSON.stringify(data),
   });

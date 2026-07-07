@@ -1,6 +1,11 @@
 # Build outputs
 cozmio/target/
 cozmio/src-tauri/node_modules/
+*.o
+*.pdb
+*.pill_label*
+NUL.*
+nul.*
 tmp/
 build-temp/
 
@@ -39,6 +44,7 @@ cozmio/*.log
 # Lock files (avoid conflicts)
 *.lock
 package-lock.json
+!worldbench/package-lock.json
 pnpm-lock.yaml
 yarn.lock
 
@@ -49,6 +55,9 @@ yarn.lock
 *.gif
 *.pdf
 !.gitkeep
+
+# Generated runtime raster pack for the Living Workspace scene.
+!cozmio/ui/src/assets/living-workspace/generated-assets-v2/**/*.png
 
 # Cloudflare
 .cloudflare/
@@ -90,13 +99,37 @@ hardware/cozmio-pebble/firmware/pebble-d1/.pio/
 
 # Local Agent flight tools & progress
 .claude/
+.codebuddy/
 .kiro/
+.qoder/
+.workbuddy/
+.npm-cache/
 claude-progress.txt
 feature_list.json
 verification/last_result.json
 verification/bench_runs/
 verification/agent_memory_eval/
+verification/ocr_runtime/
+verification/startup_cpu/
+
+# Local workspace inbox
+_local/
+cozmio-clean-export/
+
+# Demo build outputs
+demos/*/node_modules/
+demos/*/out/
 
 # Internal docs & BP & insights
 docs/insights/
 docs/promotion/
+
+# Extra verifications and artifacts
+verification/web_visual_audit/chrome-profile/
+cozmio/cozmio-box-worker/vendor/
+cozmio/box-worker/vendor/
+cozmio/**/vendor/
+verificationworldbench*
+
+# Verification build artifacts
+verification/target-rp10/

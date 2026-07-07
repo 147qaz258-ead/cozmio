@@ -1,0 +1,31 @@
+[package]
+name = "cozmio_curator"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+cozmio_core = { path = "../core" }
+cozmio_context = { path = "../context" }
+cozmio_memory = { path = "../memory" }
+cozmio_tools = { path = "../tools" }
+cozmio_world = { path = "../world" }
+cozmio_recall = { path = "../recall" }
+thiserror = "2"
+anyhow = "1"
+async-trait = "0.1"
+git2 = { version = "0.19", default-features = false }
+walkdir = "2"
+regex = "1"
+sha256 = "1.5"
+serde_yaml = "0.9"
+rusqlite = { version = "0.32", features = ["bundled"] }
+ulid = "1"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+hex = "0.4"

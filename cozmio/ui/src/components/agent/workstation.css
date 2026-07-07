@@ -1,0 +1,189 @@
+/* Cozmio Living Workspace — Workstation Screen Layer */
+
+.workstation-rig {
+  display: block;
+  width: 180px;
+  height: 150px;
+  overflow: visible;
+  filter: drop-shadow(0 14px 12px rgba(51, 65, 85, 0.14));
+  shape-rendering: geometricPrecision;
+}
+
+.rig-flow-line {
+  animation: rig-flow 1.8s ease-in-out infinite;
+}
+
+.rig-cursor {
+  animation: code-blink 1s step-end infinite;
+}
+
+.rig-agent-active {
+  animation: rig-agent-pulse 2.6s ease-in-out infinite;
+  transform-origin: 90px 82px;
+}
+
+@keyframes rig-flow {
+  0%, 100% { opacity: 0.46; }
+  50% { opacity: 1; }
+}
+
+@keyframes rig-agent-pulse {
+  0%, 100% { opacity: 0.94; }
+  50% { opacity: 1; }
+}
+
+/* ── Browser Room ──────────────────────── */
+.browser-toolbar {
+  display: flex; align-items: center; gap: 3px;
+  padding: 4px 6px; background: #e5e7eb; border-bottom: 1px solid #d1d5db;
+}
+.browser-dot { width: 5px; height: 5px; border-radius: 50%; }
+.browser-dot:nth-child(1) { background: #ef4444; }
+.browser-dot:nth-child(2) { background: #f59e0b; }
+.browser-dot:nth-child(3) { background: #22c55e; }
+.browser-url {
+  flex: 1; height: 8px; margin-left: 4px;
+  background: #fff; border-radius: 4px; border: 1px solid #d1d5db;
+}
+.browser-body {
+  padding: 6px; display: flex; flex-direction: column;
+  align-items: center; gap: 4px;
+}
+.browser-google { font-size: 8px; font-weight: 700; color: #4285f4; letter-spacing: -0.5px; }
+.browser-line {
+  width: 80%; height: 3px; background: #e5e7eb; border-radius: 2px;
+  animation: browser-scroll 6s linear infinite;
+}
+.browser-line:nth-child(odd) { width: 65%; }
+@keyframes browser-scroll {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-4px); opacity: 0.5; }
+}
+.browser-search {
+  width: 70%; height: 10px; margin-top: auto;
+  background: #fff; border: 1px solid #d1d5db; border-radius: 6px;
+}
+
+/* ── Code Room ─────────────────────────── */
+.code-titlebar {
+  display: flex; align-items: center; gap: 3px;
+  padding: 3px 6px; background: #181825; border-bottom: 1px solid #313244;
+}
+.code-dot { width: 5px; height: 5px; border-radius: 50%; background: #ef4444; }
+.code-dot:nth-child(2) { background: #f59e0b; }
+.code-dot:nth-child(3) { background: #22c55e; }
+.code-body { padding: 4px 6px; display: flex; flex-direction: column; gap: 2px; }
+.code-row { display: flex; gap: 3px; height: 3px; border-radius: 1px; }
+.code-kw  { background: #c678dd; width: 20px; }
+.code-fn  { background: #61afef; width: 28px; }
+.code-str { background: #98c379; width: 24px; }
+.code-var { background: #e5c07b; width: 16px; }
+.code-cm  { background: #5c6370; width: 40px; height: 2px; }
+.code-op  { background: #56b6c2; width: 10px; }
+.code-cursor {
+  width: 1px; height: 10px; background: #61afef;
+  margin: 2px 0 0 22px; animation: code-blink 1s step-end infinite;
+}
+@keyframes code-blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+.code-terminal {
+  margin-top: auto; padding: 3px 6px;
+  background: #11111b; border-top: 1px solid #313244;
+}
+.code-term-line { height: 2px; border-radius: 1px; margin-bottom: 2px; }
+.code-term-line:nth-child(1) { background: #a6e3a1; width: 50%; }
+.code-term-line:nth-child(2) { background: #cdd6f4; width: 70%; }
+
+/* ── Design Room ───────────────────────── */
+.design-layout { display: flex; height: 100%; }
+.design-layers {
+  width: 30%; background: #f3f4f6; border-right: 1px solid #e5e7eb;
+  padding: 4px 3px; display: flex; flex-direction: column; gap: 3px;
+}
+.design-layer { height: 8px; background: #e5e7eb; border-radius: 2px; }
+.design-layer.active { background: #8b5cf6; opacity: 0.3; }
+.design-canvas {
+  flex: 1; background: #fafafa; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 4px;
+}
+.design-block {
+  width: 60%; height: 16px; border-radius: 3px;
+  background: linear-gradient(135deg, #c084fc, #818cf8);
+}
+.design-ph { font-size: 7px; font-weight: 800; color: #9ca3af; }
+.design-colors { display: flex; gap: 3px; margin-top: auto; padding: 3px; }
+.design-clr { width: 6px; height: 6px; border-radius: 50%; }
+
+/* ── File Room ─────────────────────────── */
+.file-cabinet { display: flex; flex-direction: column; gap: 3px; padding: 4px; height: 100%; }
+.file-drawer {
+  height: 14px; background: linear-gradient(180deg, #fef3c7, #fde68a);
+  border-radius: 2px; border: 1px solid rgba(245,158,11,0.2); position: relative;
+}
+.file-drawer-handle {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  width: 12px; height: 2px; background: #92400e; border-radius: 1px;
+}
+.file-folders { display: flex; gap: 2px; margin-top: auto; }
+.file-folder { width: 16px; height: 12px; border-radius: 2px 2px 0 0; border: 1px solid rgba(0,0,0,0.08); }
+.file-folder:nth-child(1) { background: #fbbf24; }
+.file-folder:nth-child(2) { background: #60a5fa; }
+.file-folder:nth-child(3) { background: #34d399; }
+
+/* ── Terminal Room ─────────────────────── */
+.terminal-body { padding: 5px 6px; display: flex; flex-direction: column; gap: 2px; height: 100%; }
+.terminal-row { display: flex; align-items: center; gap: 3px; height: 4px; }
+.terminal-prompt { color: #22c55e; font-size: 6px; font-family: monospace; font-weight: 700; }
+.terminal-cmd { height: 3px; border-radius: 1px; background: #e2e8f0; }
+.terminal-out { height: 2px; border-radius: 1px; margin-left: 12px; }
+.terminal-out:nth-child(odd)  { background: #67e8f9; width: 55%; }
+.terminal-out:nth-child(even) { background: #a5f3fc; width: 40%; }
+.terminal-cursor-blk {
+  display: inline-block; width: 5px; height: 4px;
+  background: #22c55e; animation: code-blink 1s step-end infinite;
+}
+
+/* ── Docs & Notes ──────────────────────── */
+.docs-stack { padding: 5px; display: flex; flex-direction: column; gap: 3px; height: 100%; }
+.doc-page {
+  background: #fff; border: 1px solid #e5e7eb; border-radius: 2px;
+  padding: 3px 4px; display: flex; flex-direction: column; gap: 2px;
+}
+.doc-title { height: 3px; width: 60%; background: #374151; border-radius: 1px; }
+.doc-line { height: 2px; background: #d1d5db; border-radius: 1px; }
+.doc-line:nth-child(even) { width: 85%; }
+.doc-chart { display: flex; align-items: flex-end; gap: 2px; height: 12px; margin-top: auto; }
+.doc-bar { width: 5px; border-radius: 1px 1px 0 0; background: #8b5cf6; }
+.doc-bar:nth-child(1) { height: 40%; }
+.doc-bar:nth-child(2) { height: 70%; background: #60a5fa; }
+.doc-bar:nth-child(3) { height: 55%; background: #34d399; }
+.doc-bar:nth-child(4) { height: 90%; background: #f59e0b; }
+
+/* ── Owl Character Container ───────────── */
+.owl-wrap {
+  position: absolute; bottom: -4px; left: 50%; z-index: 3;
+  transform: translateX(-50%);
+  width: 28px; height: 34px; transition: transform 0.3s ease;
+}
+.owl-working { animation: owl-breathe 3s ease-in-out infinite; }
+@keyframes owl-breathe {
+  0%,100% { transform: translateX(-50%) scale(1); }
+  50% { transform: translateX(-50%) scale(1.04); }
+}
+
+/* ── Lamp (Code Room ceiling) ──────────── */
+.room-lamp {
+  position: absolute; top: 18px; right: 48px;
+}
+.lamp-wire { width: 1px; height: 10px; background: #9ca3af; margin: 0 auto; }
+.lamp-shade {
+  width: 12px; height: 6px; background: #fbbf24;
+  border-radius: 0 0 6px 6px; margin: 0 auto;
+  box-shadow: 0 3px 8px rgba(251,191,36,0.3);
+}
+
+/* ── Screen Form Transition ────────────── */
+.screen-enter { animation: screen-in 0.3s ease forwards; }
+@keyframes screen-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}

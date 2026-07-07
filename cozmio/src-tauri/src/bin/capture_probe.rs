@@ -19,10 +19,10 @@ use std::time::Duration;
 use serde::Serialize;
 
 use cozmio::fact_stream::{reader::FactStreamReader, storage::FactStreamStorage};
-use cozmio::screen_memory::capture::supervisor::CaptureSupervisor;
-use cozmio::screen_memory::paths::ScreenMemoryPaths;
-use cozmio::screen_memory::storage::schema::ensure_schema;
-use cozmio::screen_memory::storage::writer::{create_writer_channel, ScreenMemoryWriter};
+use cozmio::perception::capture::supervisor::CaptureSupervisor;
+use cozmio::perception::storage::schema::ensure_schema;
+use cozmio::perception::storage::writer::{create_writer_channel, ScreenMemoryWriter};
+use cozmio::utils::paths::AppPaths;
 
 use crate::{EvalError, EvalResult};
 
@@ -115,7 +115,8 @@ pub(crate) async fn run_capture_probe(
     eprintln!("[capture-probe] running for {} seconds...", secs);
 
     // Build paths
-    let sm_paths = ScreenMemoryPaths::from_data_dir(data_dir);
+    let app_paths = AppPaths::new(data_dir);
+    let sm_paths = app_paths.perception.screen.clone();
     sm_paths.ensure_dirs().map_err(|e| -> EvalError {
         format!("failed to create screen_memory dirs: {}", e).into()
     })?;
@@ -380,9 +381,7 @@ struct Counts {
 fn read_table_counts(db_path: &Path) -> EvalResult<Counts> {
     let conn =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| -> EvalError {
-                format!("open db readonly failed: {}", e).into()
-            })?;
+            .map_err(|e| -> EvalError { format!("open db readonly failed: {}", e).into() })?;
     let mut c = Counts::default();
     for (table, slot) in [
         ("frames", &mut c.frames),
@@ -401,9 +400,7 @@ fn read_table_counts(db_path: &Path) -> EvalResult<Counts> {
 fn read_ocr_status_count(db_path: &Path, status: &str) -> EvalResult<i64> {
     let conn =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| -> EvalError {
-                format!("open db readonly failed: {}", e).into()
-            })?;
+            .map_err(|e| -> EvalError { format!("open db readonly failed: {}", e).into() })?;
     let n: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM frames WHERE ocr_status = ?1",

@@ -1,0 +1,39 @@
+[package]
+name = "cozmio_recall"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower-http = { version = "0.5", features = ["cors"] }
+reqwest = { version = "0.12", features = ["json"] }
+cozmio_core = { path = "../core" }
+cozmio_perception = { path = "../perception" }
+cozmio_context = { path = "../context" }
+cozmio_tools = { path = "../tools" }
+thiserror = "2"
+anyhow = "1"
+async-trait = "0.1"
+once_cell = "1"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+sha2 = "0.10"
+ulid = "1"
+cozmio_subagent = { path = "../subagent" }
+cozmio_world = { path = "../world" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+dirs = "5"
+tauri = { version = "2" }
+
+[features]
+default = []
+untranslated = []
+
+[dev-dependencies]
+tempfile = "3"

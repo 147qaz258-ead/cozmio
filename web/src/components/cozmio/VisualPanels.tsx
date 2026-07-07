@@ -4,13 +4,13 @@ import { cozmioAssets } from "@/lib/cozmio-assets";
 import { CozButton, CozCard, CozIconOrb, CozStatus } from "./Primitives";
 
 export const caseItems = [
-  { title: "多租户 SaaS 管理平台", tag: "Web 应用", img: cozmioAssets.caseSaas, meta: "14 天", agents: "6 Agents", rate: "98% 满意度" },
-  { title: "销售数据分析与预测", tag: "数据分析", img: cozmioAssets.caseData, meta: "12 天", agents: "6 Agents", rate: "98% 满意度" },
-  { title: "自动化内容生成流水线", tag: "自动化", img: cozmioAssets.caseAutomation, meta: "9 天", agents: "5 Agents", rate: "97% 满意度" },
-  { title: "品牌官网与设计系统", tag: "设计", img: cozmioAssets.caseDesign, meta: "16 天", agents: "4 Agents", rate: "95% 满意度" },
-  { title: "开发者 API 平台", tag: "Web 应用", img: cozmioAssets.caseApi, meta: "18 天", agents: "5 Agents", rate: "96% 满意度" },
-  { title: "行业研究报告生成", tag: "研究", img: cozmioAssets.caseResearch, meta: "7 天", agents: "4 Agents", rate: "94% 满意度" },
-  { title: "客户支持自动化助手", tag: "自动化", img: cozmioAssets.caseSupport, meta: "10 天", agents: "5 Agents", rate: "97% 满意度" },
+  { title: "多租户 SaaS 管理平台", tag: "Web 应用", img: cozmioAssets.caseSaas, meta: "产品 + 代码", agents: "多 Agent", rate: "参考链路" },
+  { title: "销售数据分析与预测", tag: "数据分析", img: cozmioAssets.caseData, meta: "研究 + 数据", agents: "多 Agent", rate: "参考链路" },
+  { title: "自动化内容生成流水线", tag: "自动化", img: cozmioAssets.caseAutomation, meta: "流程 + 工具", agents: "多 Agent", rate: "参考链路" },
+  { title: "品牌官网与设计系统", tag: "设计", img: cozmioAssets.caseDesign, meta: "视觉 + 前端", agents: "多 Agent", rate: "参考链路" },
+  { title: "开发者 API 平台", tag: "Web 应用", img: cozmioAssets.caseApi, meta: "后端 + 文档", agents: "多 Agent", rate: "参考链路" },
+  { title: "行业研究报告生成", tag: "研究", img: cozmioAssets.caseResearch, meta: "检索 + 报告", agents: "多 Agent", rate: "参考链路" },
+  { title: "客户支持自动化助手", tag: "自动化", img: cozmioAssets.caseSupport, meta: "知识库 + 自动化", agents: "多 Agent", rate: "参考链路" },
 ];
 
 export function HeroVisual({ src, alt, className = "" }: { src: string; alt: string; className?: string }) {
@@ -101,11 +101,11 @@ export function MiniCaseCard({ item, horizontal = false }: { item: (typeof caseI
       <div className={horizontal ? "order-1 flex flex-col justify-center" : "pt-5"}>
         <span className="coz-badge inline-flex w-fit px-3 py-1 text-xs font-semibold text-[#7a6230]">{item.tag}</span>
         <h3 className="mt-4 text-xl font-bold tracking-tight">{item.title}</h3>
-        <p className="mt-3 text-sm leading-6 text-[#706961]">从需求到交付，Agent 协作完成可复用成果，过程透明并沉淀记录。</p>
+        <p className="mt-3 text-sm leading-6 text-[#706961]">这类任务可以由不同 Agent 分工处理，并通过 Desktop Node 接入真实工作环境。</p>
         <div className="mt-5 flex items-center justify-between text-xs text-[#78716a]">
           <span>{item.meta}</span>
           <span>{item.agents}</span>
-          <span className="font-semibold text-[#34a853]">已交付</span>
+          <span className="font-semibold text-[#237768]">{item.rate}</span>
         </div>
       </div>
     </CozCard>
@@ -196,7 +196,7 @@ export function ExecutorStrip() {
             {index === 4 ? "+" : <Zap className="h-5 w-5 text-[#f17623]" />}
           </div>
           <h3 className="font-bold">{name}</h3>
-          <div className="mt-5"><CozStatus>{index === 4 ? "支持更多工具接入" : "在线"}</CozStatus></div>
+          <div className="mt-5"><CozStatus>{index === 4 ? "支持更多工具接入" : "可接入"}</CozStatus></div>
         </CozCard>
       ))}
     </div>

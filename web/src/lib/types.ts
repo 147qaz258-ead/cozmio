@@ -48,3 +48,50 @@ export interface PaginatedResponse<T> extends ApiResponse<T[]> {
     total: number;
   };
 }
+
+export type AgentProfileStatus = "available" | "preview" | "offline";
+
+export interface AgentProfile {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string;
+  category: string;
+  tags: string[];
+  capabilities: string[];
+  limitations: string[];
+  exampleTasks: string[];
+  status: AgentProfileStatus;
+  source?: string;
+  a2aCardJson?: unknown;
+}
+
+export interface AgentMatchCandidate {
+  agentProfileId: string;
+  slug: string;
+  name: string;
+  summary: string;
+  category: string;
+  rank: number;
+  score: number;
+  reasons: string[];
+  limits: string[];
+  nextAction: string;
+  tags: string[];
+  status: AgentProfileStatus;
+}
+
+export interface AgentMatchRun {
+  id: string;
+  request?: string;
+  requestText?: string;
+  status: "preview" | "matched" | "fallback" | "failed" | "claimed" | "completed" | "expired";
+  providerStatus: "ai" | "provider_success" | "local_fallback" | "experimental_fallback" | "provider_error" | "unavailable";
+  providerLabel?: string;
+  localFallback?: boolean;
+  claimToken?: string;
+  expiresAt?: string;
+  preview?: unknown;
+  full?: unknown;
+  candidates: AgentMatchCandidate[];
+}

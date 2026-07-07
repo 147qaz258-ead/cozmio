@@ -1,0 +1,48 @@
+//! NotebookEdit tool prompt: description and JSON spec.
+
+use once_cell::sync::Lazy;
+use serde_json::{json, Value};
+
+use super::constants::NOTEBOOK_EDIT_TOOL_NAME;
+
+pub const DESCRIPTION: &str = "Replace the contents of a specific cell in a Jupyter notebook.";
+
+pub const PROMPT: &str = "Completely replaces the contents of a specific cell in a Jupyter notebook (.ipynb file) with new source. Jupyter notebooks are interactive documents that combine code, text, and visualizations, commonly used for data analysis and scientific computing. The notebook_path parameter must be an absolute path, not a relative path. The cell_number is 0-indexed. Use edit_mode=insert to add a new cell at the index specified by cell_number. Use edit_mode=delete to delete the cell at the index specified by cell_number.";
+
+pub static NOTEBOOK_EDIT_SPEC: Lazy<Value> = Lazy::new(|| {
+    json!({
+        "type": "function",
+        "function": {
+            "name": NOTEBOOK_EDIT_TOOL_NAME,
+            "description": DESCRIPTION,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "notebook_path": {
+                        "type": "string",
+                        "description": "The absolute path to the Jupyter notebook file to edit (must be absolute, not relative)"
+                    },
+                    "cell_id": {
+                        "type": "string",
+                        "description": "The ID of the cell to edit. When inserting a new cell, the new cell will be inserted after the cell with this ID, or at the beginning if not specified."
+                    },
+                    "new_source": {
+                        "type": "string",
+                        "description": "The new source for the cell"
+                    },
+                    "cell_type": {
+                        "type": "string",
+                        "enum": ["code", "markdown"],
+                        "description": "The type of the cell (code or markdown). If not specified, it defaults to the current cell type. If using edit_mode=insert, this is required."
+                    },
+                    "edit_mode": {
+                        "type": "string",
+                        "enum": ["replace", "insert", "delete"],
+                        "description": "The type of edit to make (replace, insert, delete). Defaults to replace."
+                    }
+                },
+                "required": ["notebook_path", "new_source"]
+            }
+        }
+    })
+});

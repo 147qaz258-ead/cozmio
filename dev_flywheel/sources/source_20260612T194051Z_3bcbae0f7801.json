@@ -1,0 +1,455 @@
+{
+  "packet_version": 1,
+  "packet_kind": "dev_flywheel_source",
+  "run_id": "3bcbae0f7801",
+  "created_at": "2026-06-12T19:40:51Z",
+  "repo_root": "D:\\C_Projects\\Agent\\cozmio",
+  "git": {
+    "branch": {
+      "command": [
+        "git",
+        "branch",
+        "--show-current"
+      ],
+      "returncode": 0,
+      "stdout": "fix/stage1-32-ocr-runtime-quality\n",
+      "stderr": ""
+    },
+    "head": {
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "returncode": 0,
+      "stdout": "6d721e54ddce01bddfe1677d5e40836ad169aa34\n",
+      "stderr": ""
+    },
+    "status": {
+      "command": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "returncode": 0,
+      "stdout": " M .gitignore\n M CLAUDE.md\n M claude-progress.txt\n M feature_list.json\n M verification/last_result.json\n D web/content.zip\n M worldbench/src/main.ts\n?? cozmio-desktop-v2.html\n?? docs/superpowers/plans/2026-06-13-dev-flywheel-workbench-plan.md\n?? docs/superpowers/specs/2026-06-13-dev-flywheel-workbench-design.md\n?? scripts/dev_flywheel.py\n?? verification/ocr_alignment_after_content_like_gate.md\n?? verification/ocr_alignment_after_content_like_gate/\n?? verification/ocr_alignment_after_fallback.md\n?? verification/ocr_alignment_after_fallback/\n?? verification/ocr_alignment_after_inherited_audit.md\n?? verification/ocr_alignment_after_inherited_audit/\n?? verification/ocr_alignment_after_jpeg_offset_fix.md\n?? verification/ocr_alignment_after_jpeg_offset_fix/\n?? verification/ocr_alignment_after_offset_fix.md\n?? verification/ocr_alignment_after_offset_fix/\n?? verification/ocr_alignment_after_restart.md\n?? verification/ocr_alignment_after_restart/\n?? verification/ocr_alignment_after_roi_loss_fix.md\n?? verification/ocr_alignment_after_roi_loss_fix/\n?? verification/ocr_alignment_after_work_area.md\n?? verification/ocr_alignment_after_work_area/\n?? verification/ocr_alignment_fresh.md\n?? verification/ocr_alignment_fresh/\n?? verification/ocr_alignment_fresh_chrome_after_mask.md\n?? verification/ocr_alignment_fresh_chrome_after_mask/\n?? verification/ocr_quality_after_content_like_gate.json\n?? verification/ocr_quality_after_fallback.json\n?? verification/ocr_quality_after_inherited_audit.json\n?? verification/ocr_quality_after_jpeg_offset_fix.json\n?? verification/ocr_quality_after_offset_fix.json\n?? verification/ocr_quality_after_restart.json\n?? verification/ocr_quality_after_roi_loss_fix.json\n?? verification/ocr_quality_current.json\n?? verification/ocr_quality_fresh.md\n?? verification/ocr_quality_fresh_after_rgb_mask.json\n?? verification/ocr_quality_fresh_after_self_mask.json\n?? verification/ocr_quality_fresh_after_work_area.json\n?? verification/ocr_quality_fresh_chrome_after_rgb_mask.json\n?? verification/ocr_quality_notepad.md\n?? verification/ocr_quality_roi_audit.md\n?? verification/raw_text_export.jsonl\n?? verification/raw_text_export_test.jsonl\n?? verification/web_visual_audit/\n?? verification/worldbench/\n?? worldbench/dist/\n?? worldbench/package-lock.json\n",
+      "stderr": ""
+    },
+    "log": {
+      "command": [
+        "git",
+        "log",
+        "--oneline",
+        "-5"
+      ],
+      "returncode": 0,
+      "stdout": "6d721e54 fix: stabilize worldbench replay visuals\nfb4e2b7e docs: refresh agent guidance and planning docs\n52c126bd chore: archive verification summaries\nd6b4c8d0 chore: add audit and evaluation scripts\nb34d2b39 feat: add pebble audio storage firmware\n",
+      "stderr": ""
+    },
+    "diff_stat": {
+      "command": [
+        "git",
+        "diff",
+        "--stat"
+      ],
+      "returncode": 0,
+      "stdout": " .gitignore                    |   1 +\n CLAUDE.md                     | 142 ++++--------------------------------------\n claude-progress.txt           | 110 ++++++++++++++++++++++++++++++++\n feature_list.json             |  54 +++++++++++++++-\n verification/last_result.json |  63 ++++++++++---------\n web/content.zip               | Bin 273690 -> 0 bytes\n worldbench/src/main.ts        |  32 +++++++++-\n 7 files changed, 240 insertions(+), 162 deletions(-)\n",
+      "stderr": "warning: in the working copy of '.gitignore', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'CLAUDE.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'claude-progress.txt', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'feature_list.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'worldbench/src/main.ts', LF will be replaced by CRLF the next time Git touches it\n"
+    },
+    "diff": {
+      "command": [
+        "git",
+        "diff",
+        "--"
+      ],
+      "returncode": 0,
+      "stdout": "raw diff skipped; rerun with --include-raw-diff to capture a bounded raw diff",
+      "stderr": ""
+    },
+    "status_entries": [
+      {
+        "code": "M",
+        "path": ".gitignore",
+        "raw": " M .gitignore"
+      },
+      {
+        "code": "M",
+        "path": "CLAUDE.md",
+        "raw": " M CLAUDE.md"
+      },
+      {
+        "code": "M",
+        "path": "claude-progress.txt",
+        "raw": " M claude-progress.txt"
+      },
+      {
+        "code": "M",
+        "path": "feature_list.json",
+        "raw": " M feature_list.json"
+      },
+      {
+        "code": "M",
+        "path": "verification/last_result.json",
+        "raw": " M verification/last_result.json"
+      },
+      {
+        "code": "D",
+        "path": "web/content.zip",
+        "raw": " D web/content.zip"
+      },
+      {
+        "code": "M",
+        "path": "worldbench/src/main.ts",
+        "raw": " M worldbench/src/main.ts"
+      },
+      {
+        "code": "??",
+        "path": "cozmio-desktop-v2.html",
+        "raw": "?? cozmio-desktop-v2.html"
+      },
+      {
+        "code": "??",
+        "path": "docs/superpowers/plans/2026-06-13-dev-flywheel-workbench-plan.md",
+        "raw": "?? docs/superpowers/plans/2026-06-13-dev-flywheel-workbench-plan.md"
+      },
+      {
+        "code": "??",
+        "path": "docs/superpowers/specs/2026-06-13-dev-flywheel-workbench-design.md",
+        "raw": "?? docs/superpowers/specs/2026-06-13-dev-flywheel-workbench-design.md"
+      },
+      {
+        "code": "??",
+        "path": "scripts/dev_flywheel.py",
+        "raw": "?? scripts/dev_flywheel.py"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_content_like_gate.md",
+        "raw": "?? verification/ocr_alignment_after_content_like_gate.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_content_like_gate/",
+        "raw": "?? verification/ocr_alignment_after_content_like_gate/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_fallback.md",
+        "raw": "?? verification/ocr_alignment_after_fallback.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_fallback/",
+        "raw": "?? verification/ocr_alignment_after_fallback/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_inherited_audit.md",
+        "raw": "?? verification/ocr_alignment_after_inherited_audit.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_inherited_audit/",
+        "raw": "?? verification/ocr_alignment_after_inherited_audit/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_jpeg_offset_fix.md",
+        "raw": "?? verification/ocr_alignment_after_jpeg_offset_fix.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_jpeg_offset_fix/",
+        "raw": "?? verification/ocr_alignment_after_jpeg_offset_fix/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_offset_fix.md",
+        "raw": "?? verification/ocr_alignment_after_offset_fix.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_offset_fix/",
+        "raw": "?? verification/ocr_alignment_after_offset_fix/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_restart.md",
+        "raw": "?? verification/ocr_alignment_after_restart.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_restart/",
+        "raw": "?? verification/ocr_alignment_after_restart/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_roi_loss_fix.md",
+        "raw": "?? verification/ocr_alignment_after_roi_loss_fix.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_roi_loss_fix/",
+        "raw": "?? verification/ocr_alignment_after_roi_loss_fix/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_work_area.md",
+        "raw": "?? verification/ocr_alignment_after_work_area.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_after_work_area/",
+        "raw": "?? verification/ocr_alignment_after_work_area/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_fresh.md",
+        "raw": "?? verification/ocr_alignment_fresh.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_fresh/",
+        "raw": "?? verification/ocr_alignment_fresh/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_fresh_chrome_after_mask.md",
+        "raw": "?? verification/ocr_alignment_fresh_chrome_after_mask.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_alignment_fresh_chrome_after_mask/",
+        "raw": "?? verification/ocr_alignment_fresh_chrome_after_mask/"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_content_like_gate.json",
+        "raw": "?? verification/ocr_quality_after_content_like_gate.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_fallback.json",
+        "raw": "?? verification/ocr_quality_after_fallback.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_inherited_audit.json",
+        "raw": "?? verification/ocr_quality_after_inherited_audit.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_jpeg_offset_fix.json",
+        "raw": "?? verification/ocr_quality_after_jpeg_offset_fix.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_offset_fix.json",
+        "raw": "?? verification/ocr_quality_after_offset_fix.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_restart.json",
+        "raw": "?? verification/ocr_quality_after_restart.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_after_roi_loss_fix.json",
+        "raw": "?? verification/ocr_quality_after_roi_loss_fix.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_current.json",
+        "raw": "?? verification/ocr_quality_current.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_fresh.md",
+        "raw": "?? verification/ocr_quality_fresh.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_fresh_after_rgb_mask.json",
+        "raw": "?? verification/ocr_quality_fresh_after_rgb_mask.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_fresh_after_self_mask.json",
+        "raw": "?? verification/ocr_quality_fresh_after_self_mask.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_fresh_after_work_area.json",
+        "raw": "?? verification/ocr_quality_fresh_after_work_area.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_fresh_chrome_after_rgb_mask.json",
+        "raw": "?? verification/ocr_quality_fresh_chrome_after_rgb_mask.json"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_notepad.md",
+        "raw": "?? verification/ocr_quality_notepad.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/ocr_quality_roi_audit.md",
+        "raw": "?? verification/ocr_quality_roi_audit.md"
+      },
+      {
+        "code": "??",
+        "path": "verification/raw_text_export.jsonl",
+        "raw": "?? verification/raw_text_export.jsonl"
+      },
+      {
+        "code": "??",
+        "path": "verification/raw_text_export_test.jsonl",
+        "raw": "?? verification/raw_text_export_test.jsonl"
+      },
+      {
+        "code": "??",
+        "path": "verification/web_visual_audit/",
+        "raw": "?? verification/web_visual_audit/"
+      },
+      {
+        "code": "??",
+        "path": "verification/worldbench/",
+        "raw": "?? verification/worldbench/"
+      },
+      {
+        "code": "??",
+        "path": "worldbench/dist/",
+        "raw": "?? worldbench/dist/"
+      },
+      {
+        "code": "??",
+        "path": "worldbench/package-lock.json",
+        "raw": "?? worldbench/package-lock.json"
+      }
+    ]
+  },
+  "state_files": [
+    {
+      "path": "verification/last_result.json",
+      "exists": true,
+      "bytes": 20475,
+      "mtime_utc": "2026-06-12T19:37:21Z",
+      "hash": "sha256:64805c2e418ff12da03a61a3b1c4a94745a89a2b27d233c1769b2f0bd5cdda42",
+      "snippet": "﻿{\r\n    \"eval_name\":  \"worldbench_3d_verification_2026_06_13\",\r\n    \"generated_at\":  \"2026-06-13T03:18:24.4215882+08:00\",\r\n    \"date\":  \"2026-06-13\",\r\n    \"status\":  \"failed\",\r\n    \"scope\":  \"Worldbench 3D RP-12/RP-13 verification and runtime artifact portability\",\r\n    \"result_type\":  \"worldbench_3d_verification\",\r\n    \"summary\":  \"Worldbench 3D verification: 15 pass, 1 fail, 1 blocked. Live Thinker provider and live desktop intake are hard gates; dry-run/no_new_data cannot satisfy completion.\",\r\n    \"verification\":  [\r\n                         {\r\n                             \"check\":  \"python compile latent_world_core/worldbench\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"9 Python files compiled\",\r\n                             \"output\":  \"\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench inventory\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"inventory_out=verification\\\\worldbench\\\\inventory.json\\r\\nexisting_file_count=12\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench build_manifest\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"manifest_out=verification\\\\worldbench\\\\latest\\\\worldbench_replay_manifest.json\\r\\nsource_file_count=12\\r\\nmissing_file_count=0\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench runner replay\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"python.exe : No sentence-transformers model found with name Qwen/Qwen3-Embedding-0.6B. Creating a new one with mean poo\\r\\nling.\\r\\nAt D:\\\\C_Projects\\\\Agent\\\\cozmio\\\\verification\\\\stage1\\\\verify_worldbench_3d.ps1:142 char:9\\r\\n+         \\u0026 python -m latent_world_core.worldbench.runner --manifest ve ...\\r\\n+         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\\r\\n    + CategoryInfo          : NotSpecified: (No sentence-tra...h mean pooling.:String) [], RemoteException\\r\\n    + FullyQualifiedErrorId : NativeCommandError\\r\\n \\r\\nNo sentence-transformers model found with name BAAI/bge-m3. Creating a new one with mean pooling.\\r\\nrun_id=worldbench-20260612T191837Z-991443fc\\r\\nprocessed_count=500\\r\\nartifact_root=verification\\\\worldbench\\\\latest\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench crash fixture\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  2,\r\n                             \"notes\":  \"crash fixture produced fresh crash artifact result.json; nonzero exit is expected evidence\",\r\n                             \"output\":  \"python.exe : No sentence-transformers model found with name Qwen/Qwen3-Embedding-0.6B. Creating a new one with mean poo\\r\\nling.\\r\\nAt D:\\\\C_Projects\\\\Agent\\\\cozmio\\\\verification\\\\stage1\\\\verify_worldbench_3d.ps1:150 char:20\\r\\n+ ... ashOutput = \\u0026 python -m latent_world_core.worldbench.runner --simulat ...\\r\\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\\r\\n    + CategoryInfo          : NotSpecified: (No sentence-tra...h mean pooling.:String) [], RemoteException\\r\\n    + FullyQualifiedErrorId : NativeCommandError\\r\\n \\r\\nNo sentence-transformers model found with name BAAI/bge-m3. Creating a new one with mean pooling.\\r\\ncrash_artifact=verification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-f38fcb2c\\\\result.json\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench thinker dry-run\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"status=dry_run_preflight\\r\\nreport=verification\\\\worldbench\\\\latest\\\\thinker_ab_report.json\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench thinker live provider\",\r\n                             \"status\":  \"BLOCKED\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"required live provider or data source was unavailable; this cannot pass by dry-run\",\r\n                             \"output\":  \"status=blocked_provider_unavailable\\r\\nreport=verification\\\\worldbench\\\\latest\\\\thinker_ab_report.json\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench live desktop intake command\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"raw_activity_log=verification\\\\worldbench\\\\live\\\\raw_activity_log.jsonl\\r\\nraw_activity_count=20\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"worldbench live desktop intake freshness\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"fresh non-empty raw_activity_log.jsonl was written after verification started\",\r\n                             \"output\":  \"\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"rust portability checker\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"co\n\n[dev_flywheel omitted middle content]\n\ne-8d60488e\\\\result.json:1: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:2: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:3: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:4: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:5: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:6: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:7: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:8: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:9: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:10: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:11: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:12: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:13: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:14: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:15: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:16: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:17: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:18: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:19: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:20: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:21: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:23: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:24: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:25: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:26: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:27: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:28: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:30: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:31: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:32: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:33: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:34: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:35: invalid_json\\nverification\\\\worldbench\\\\crash_fixture\\\\crash_artifacts\\\\worldbench-crash-fixture-8d60488e\\\\result.json:36: invalid_json\\nverification\\\\worldbench\\\\crash_f\\n...[truncated]\"\r\n                         },\r\n                         {\r\n                             \"check\":  \"stage1 no field protocols scan\",\r\n                             \"status\":  \"PASS\",\r\n                             \"exit_code\":  0,\r\n                             \"notes\":  \"command exited 0\",\r\n                             \"output\":  \"[scan_stage1_no_field_protocols] scanning mainline implementation...\\r\\n\\r\\n[scan_stage1_no_field_protocols] scanning Stage 1 plans for accidental field protocols...\\r\\n========================================\\r\\n[scan_stage1_no_field_protocols] PASS: no Stage 1 field protocols in mainline implementation\"\r\n                         }\r\n                     ],\r\n    \"m1_m2_m3\":  {\r\n                     \"m1\":  \"pending_commit_dirty_worktree_only\",\r\n                     \"m2\":  \"checked by cargo/server/API commands when available; see verification entries\",\r\n                     \"m3\":  \"requires fresh verification/worldbench runtime artifacts, live Thinker output, and live desktop intake; see verification entries\"\r\n                 },\r\n    \"files_changed\":  [\r\n                          \"verification/stage1/verify_worldbench_3d.ps1\",\r\n                          \"docs/superpowers/specs/2026-06-13-worldbench-runtime-artifact-contract.md\",\r\n                          \"feature_list.json\",\r\n                          \"verification/last_result.json\"\r\n                      ],\r\n    \"remaining_caveats\":  [\r\n                              \"No pass is recorded unless every hard gate passes.\",\r\n                              \"Provider unavailable and no_new_data are blocking evidence, not successful completion evidence.\",\r\n                              \"Other workers may still be implementing latent_world_core/worldbench, worldbench, or desktop bridge files outside this worker ownership range.\"\r\n                          ]\r\n}\r\n",
+      "truncated": true
+    },
+    {
+      "path": "claude-progress.txt",
+      "exists": true,
+      "bytes": 80259,
+      "mtime_utc": "2026-06-12T19:14:29Z",
+      "hash": "sha256:f7d29d2edfe29134db42b0422bd03a1a6985440178139905afa920e3e5203940",
+      "snippet": "2026-06-13 Agent Finder + Cinematic Web Redesign Spec - design_ready_for_review\n\nBranch: fix/stage1-32-ocr-runtime-quality (dirty worktree; no M1 commit claimed)\n\nWhat changed:\n- Added design spec: docs/superpowers/specs/2026-06-13-agent-finder-cinematic-web-redesign-design.md\n- Scope covers homepage, /use Agent Finder, two-column login page, Desktop page visual repair, real AI provider integration, match data/API design, A2A data compatibility, visual/motion rules, and verification plan.\n- User-selected direction recorded: no black/dark workbench aesthetic; logged-in /use becomes a light one-sentence Agent Finder, not an agent grid or task console.\n\nVerification:\n- PASS: placeholder scan for TODO/TBD/待定/占位 returned no actionable placeholders.\n- PASS: section outline includes product type, current evidence, reframing, UI states, page designs, AI provider design, API/data model, A2A boundary, success picture, implementation slices, verification plan, and self-check.\n- PASS: git diff --check -- docs/superpowers/specs/2026-06-13-agent-finder-cinematic-web-redesign-design.md\n\nStatus:\n- design_ready_for_review\n- No implementation, build, deploy, or M1 commit claimed.\n- Next step after user approval: convert this spec into an implementation plan.\n\n2026-06-13 Startup Performance / World Digestion Cursor Fix - pass_static_runtime_pending\n\nBranch: fix/stage1-32-ocr-runtime-quality (dirty worktree; no M1 commit claimed)\n\nSymptom:\n- User reported current project startup/use feels especially slow and asked about startup caching.\n\nEvidence before fix:\n- cozmio.log showed memory_runtime world_compression writing many world-day new_segment entries in rapid sequence.\n- scan_day_files/scan_session_files used a single latest_*_path cursor. On each scan, older md files did not match latest path and were treated as unread from offset 0.\n- Current local runtime estimate: old scanning would read 42.73 MiB from 12 world/days files plus 5.29 MiB from 69 world/sessions files per scan.\n- scheduler used tokio::time::interval(60s) immediately after startup cycle, so the first idle tick fired immediately instead of after 60 seconds.\n\nWhat changed:\n- cozmio/src-tauri/src/memory_runtime/packet.rs:\n  - Added mechanical per-file day_byte_offsets and session_byte_offsets to PacketCursor with serde default compatibility.\n  - Added legacy cursor migration: files older than the old latest path are marked processed via metadata length only during first empty-map migration, instead of read into memory/replayed.\n  - Added coverage-preserving guard: after migration, a newly appearing older-named day file is still processed normally.\n  - Existing latest file offset is preserved during migration; offset slicing now clamps to a char boundary and handles truncation without panic.\n  - Added focused tests for legacy day cursor migration, append-only per-file offsets, and post-migration older-file processing.\n- cozmio/src-tauri/src/memory_runtime/scheduler.rs:\n  - Consumes the initial tokio interval tick before entering the idle loop, so startup cycle is not followed by an immediate second idle cycle.\n\nVerification:\n- PASS: cargo fmt --manifest-path cozmio/src-tauri/Cargo.toml --package cozmio.\n- PASS: cargo test -p cozmio memory_runtime::packet --lib --no-run.\n- PASS: cargo check -p cozmio --lib.\n- PASS: powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1.\n- BLOCKED_BY_WINDOWS_TEST_HARNESS: cargo test -p cozmio scan_day_files_ --lib -- --test-threads=1 built, then exited STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139), matching the known local test execution caveat.\n- PASS_STATIC_ESTIMATE: current data estimate shows new cursor migration skips 42.73 MiB day + 5.29 MiB session historical reads.\n\nStatus:\n- pass_static_runtime_pending.\n- M1 pending: no commit claimed.\n- M2 static route exists: main.rs already spawns memory_runtime scheduler, which uses the changed packet cursor scanner.\n- M3 pending: restart cozmio.exe, then check fresh cozmio.log for startup world_compression behavior and packet_cursor.json for day_byte_offsets/session_byte_offsets.\n\nRemaining:\n- model trace JSONL still uses the old single latest path/line style; not fixed in this narrow startup-hotspot patch.\n- Live restart proof still needed before claiming startup performance is fixed in production runtime.\n\n2026-06-13 Pebble D1 Hardware Integration - pass_static_runtime_pending\n\nBranch: fix/stage1-32-ocr-runtime-quality (dirty worktree; no M1 commit claimed)\n\nWhat changed:\n- Firmware audio import path:\n  - Added/kept audio_store chunk writing for raw int32 PCM under /sessions/{session_id}/audio/.\n  - poll_audio now reads raw I2S samples via audio_read_raw(), emits audio_level, and writes raw PCM frames to SD chunks.\n  - audio chunk manifest end_frame now records the last written frame.\n  - Very-long press now closes audio/session files so manifests are flushed before session end.\n- Firmware device status:\n  - local_status_server now accepts a StatusSnapshot update.\n  - main.cpp refreshes /status snapshot with device_id, session_id, privacy_audio, battery, and storage status.\n- Desktop Rust hardware_pebble:\n  - Added AudioChunkMeta and device status/connection types.\n  - Added audio manifest parsing, strict audio chunk import, list_pebble_audio, and import_pebble_audio commands.\n  - Added async device_connection module for HTTP /status polling, optional events fetch, connection state, and Tauri event emission.\n  - main.rs registers the new commands and spawns the device poller.\n- Desktop UI:\n  - Added DevicePanel.js with connection controls, device info, live event stream, synced session list, JSONL import, and audio chunk import.\n  - App.js adds the Device nav item and panel.\n  - styles.css adds compact device-panel styling.\n- Firmware build config:\n  - Fixed BLE PlatformIO dependency from unavailable t-vk/ESP32 BLE Keyboard ^0.3.3 to ^0.3.2.\n  - Added SSD1306/GFX deps to BLE env because it compiles the OLED source too.\n- Do\n\n[dev_flywheel omitted middle content]\n\nompts/system.md: rewritten to a concise Claude Code-style operational prompt covering when to read, when to write, stale memory, consolidation, forbidden behavior, and output discipline.\n- memory_curator/inbox.rs: added a mechanical memory candidate queue with source kinds for explicit memory requests, corrections/approval, recall completions, tool failures, verification results, and world slices.\n- memory_curator/spool.rs: memory/inbox items are registered as curator sources with first-run/min threshold 1 byte and max slice 16 KiB; each source now carries its own max_slice_bytes into create_source_slice().\n- scripts/audit_memory_lifecycle.py: mechanical audit for MEMORY.md shape, formal files, safe relative pointers, and inbox JSON schema.\n\nVerification:\n- PASS: python -m py_compile scripts/audit_memory_lifecycle.py.\n- PASS: python scripts/audit_memory_lifecycle.py --data-root \"$env:TEMP/cozmio-memory-lifecycle-fixture\" --init-fixture.\n- PASS: cargo check -p cozmio --lib from D:\\C_Projects\\Agent\\cozmio\\cozmio.\n- PASS: cargo test -p cozmio memory_curator::spool --lib --no-run.\n- PASS: cargo test -p cozmio memory_curator::inbox --lib --no-run.\n- PASS: cargo test -p cozmio memory_runtime::context_provider --lib --no-run.\n- PASS: cargo test -p cozmio memory_runtime::model_memory_files --lib --no-run.\n- PASS: cargo test -p cozmio memory_curator::system_prompt --lib --no-run.\n- PASS: powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1.\n- BLOCKED_BY_WINDOWS_TEST_HARNESS: cargo test -p cozmio memory_curator::inbox --lib -- --test-threads=1 builds the binary, then exits STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139), matching the existing local harness caveat.\n\nAudit standard:\n- MEMORY.md must start with # MEMORY and contain only short relative markdown pointer lines.\n- USER.md, workflow.md, project.md, and world.md must exist and be linked from MEMORY.md.\n- Memory pointers must be relative, use forward slashes, avoid parent traversal, and resolve to existing files.\n- memory/inbox/*.json must contain timestamp, source_kind, and raw_text; source_kind must be one of the mechanical source kinds.\n- Curator prompt must not hardcode memory paths; paths are supplied by runtime context.\n- Gate-0 must pass; no code-level semantic labels may be introduced.\n\nStatus:\n- pass_static_runtime_pending. M1 commit not made. M3 runtime proof not claimed. Recall round-trip not claimed.\n\nNext:\n- Wire real producers to memory_curator::inbox::write_inbox_item: explicit user memory requests, user corrections/approval, recall completions, tool failures, verification results, and world slice availability.\n- Restart desktop runtime and verify an inbox item creates memory/curator_spool/run artifacts.\n- Then prove the round trip: curator-written memory is later retrieved by Recall and changes an answer.\n\n---\n\n2026-06-09 Stage 1 Plan 32 OCR Runtime Quality Remediation - pass_runtime_with_image_evidence\n\nBranch: fix/stage1-32-ocr-runtime-quality. M1 commit is still pending; HEAD/master commit equality was confirmed by the subagent before this dirty Plan 32 worktree.\n\nWhat changed:\n- MP4 recording now detects alive-but-empty or stalled ffmpeg segments and falls back to the existing JPEG sequence path.\n- JPEG sequence frame offset_ms now maps to the one-based JPEG filename index, so image extraction can find the frame it is auditing.\n- skipped_duplicate OCR frames now retain ocr_inherited_from_frame_id instead of dropping provenance.\n- OCR quality and alignment audits now follow inherited OCR provenance while extracting the current frame image.\n- Added scripts/audit_runtime_write_stability.py to gate fresh write stability, media availability, inherited duplicate provenance, world freshness, and vector freshness.\n\nVerification:\n- PASS: cargo check -p cozmio --lib.\n- PASS: cargo build -p cozmio --release and restart release app PID 7464.\n- PASS: python -m py_compile scripts/audit_ocr_quality.py scripts/audit_ocr_alignment.py scripts/audit_runtime_write_stability.py scripts/audit_retrieval_fusion.py.\n- PASS: powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1.\n- PASS: python scripts/audit_runtime_write_stability.py --data-root \"$env:LOCALAPPDATA\\cozmio\" --fresh-only-minutes 15 --sample 160 --out verification/runtime_write_stability/runtime_write_stability_after_jpeg_offset_fix.json.\n- PASS: python scripts/audit_ocr_alignment.py --data-root \"$env:LOCALAPPDATA\\cozmio\" --fresh-only-minutes 10 --sample 4 --out-dir verification/ocr_alignment_after_jpeg_offset_fix --out verification/ocr_alignment_after_jpeg_offset_fix.md; sampled 4, images extracted 4.\n- PASS: python scripts/audit_ocr_quality.py --data-root \"$env:LOCALAPPDATA\\cozmio\" --fresh-only-minutes 10 --sample 160 --out verification/ocr_quality_after_jpeg_offset_fix.json --save-samples verification/ocr_quality_after_jpeg_offset_fix_samples; sampled 139, sample_images_saved 126, exit 0. The 13 extraction failures came from older mixed-window frames still inside the 10-minute window before the JPEG offset fix.\n- PASS: python scripts/audit_world.py --data-root \"$env:LOCALAPPDATA\\cozmio\".\n- PASS: python scripts/audit_vector.py --data-root \"$env:LOCALAPPDATA\\cozmio\".\n- PASS: python scripts/audit_retrieval_fusion.py --data-root \"$env:LOCALAPPDATA\\cozmio\" --completion-mode.\n\nCaveats:\n- M1 commit not made; do not claim master landing yet.\n- cargo fmt --check -p cozmio is blocked by unrelated pre-existing format drift; rustfmt was run only on touched OCR files.\n- Direct Rust test execution still exits STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139) on this Windows harness, matching the existing caveat.\n\nNext:\n- Stage only Plan 32 files per the subagent boundary audit; exclude memory lifecycle/research/web/content.zip unless the user explicitly asks to include them.\n- Then move to Memory round-trip RP-1: repair audit_memory.py and prove memory inbox -> curator spool -> write evidence -> Recall read-back.\n\n---\n",
+      "truncated": true
+    },
+    {
+      "path": "feature_list.json",
+      "exists": true,
+      "bytes": 224627,
+      "mtime_utc": "2026-06-12T19:04:39Z",
+      "hash": "sha256:3da9993d12e70d59b440cdf229b4af1244831dd61988716cca0a527db9a89d47",
+      "snippet": "{\n  \"current_task_id\": \"STARTUP-PERFORMANCE-WORLD-DIGESTION-CURSOR-2026-06-13\",\n  \"completed_task\": {\n    \"id\": \"STARTUP-PERFORMANCE-WORLD-DIGESTION-CURSOR-2026-06-13\",\n    \"title\": \"Startup Performance: World Digestion Cursor Fix\",\n    \"type\": \"runtime_performance + packet_cursor + scheduler_timing\",\n    \"status\": \"pass_static_runtime_pending\",\n    \"verification_script\": \"cargo fmt --manifest-path cozmio/src-tauri/Cargo.toml --package cozmio; cargo test -p cozmio memory_runtime::packet --lib --no-run; cargo check -p cozmio --lib; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1\",\n    \"last_verification\": {\n      \"status\": \"pass_static_runtime_pending\",\n      \"timestamp\": \"2026-06-13\",\n      \"summary\": \"Fixed a measured startup/runtime hotspot without reducing coverage: world digestion cursoring now records per-file byte offsets for day/session sources and migrates the old single latest-path cursor by marking older files as already processed only on first empty-map migration. After migration, newly appearing older-named files are still read normally. The scheduler also waits one real 60-second interval after the startup cycle instead of immediately running the first idle cycle. Static verification passed. Local data estimate: old scans would read 42.73 MiB from world/days plus 5.29 MiB from world/sessions each scan; new cursor migration skips those repeated historical reads. Live restart M3 remains pending.\"\n    },\n    \"notes\": \"No semantic fields or route-specific product logic added. M1 commit pending. M2 static route exists because main.rs already spawns memory_runtime scheduler. M3 pending until cozmio.exe is restarted and fresh cozmio.log shows no repeated historical world-day/session backlog replay.\"\n  },\n  \"previous_completed_task_startup_prev\": {\n    \"id\": \"HARDWARE-INTEGRATION-PEBBLE-D1-2026-06-13\",\n    \"title\": \"Pebble D1 Hardware Integration: Audio Import, Device Panel, BLE Demo Spec\",\n    \"type\": \"firmware + tauri_backend + desktop_ui + specification\",\n    \"status\": \"pass_static_runtime_pending\",\n    \"verification_script\": \"cargo check -p cozmio --bin cozmio; cargo test -p cozmio hardware_pebble --bin cozmio -- --test-threads=1; node --check cozmio/src-tauri/src/components/DevicePanel.js; node --check cozmio/src-tauri/src/components/App.js; python -m platformio run -e esp32-s3-devkitc-1; python -m platformio run -e esp32-s3-devkitc-1-ble; powershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1\",\n    \"last_verification\": {\n      \"status\": \"pass_static_runtime_pending\",\n      \"timestamp\": \"2026-06-13\",\n      \"summary\": \"Implemented Pebble D1 hardware plan static slice: firmware raw PCM chunk storage and HTTP status snapshots, Rust audio manifest import/list commands, async HTTP device status poller and Tauri commands, desktop Device panel, and BLE demo mode requirements doc. Fixed BLE PlatformIO dependency constraints so both default and BLE firmware environments build. Rust binary check passed, hardware_pebble focused tests passed 8/8, JS syntax checks passed, both PlatformIO firmware builds passed, and Stage 1 forbidden-field scan passed. Live device Wi-Fi, SD-card import, serial logs, and desktop click-through remain runtime M3 pending.\"\n    },\n    \"notes\": \"Plan source: .qoder/specs/hardware-integration-plan.md. Spec written: docs/superpowers/specs/2026-06-13-pebble-d1-ble-demo-mode.md. No M1 commit claimed. M2 static wiring exists for Tauri commands and startup poller in main.rs. M3 live hardware evidence is pending.\"\n  },\n  \"previous_completed_task_hardware_prev\": {\n    \"id\": \"WORLD-INTEGRATION-PHASE1-2026-06-13\",\r\n    \"title\": \"World-Desktop Integration Phase 1 (Offline Thesis Verification)\",\r\n    \"type\": \"python_probes + batch_inject + attractor_verification + ab_experiment + stability\",\r\n    \"status\": \"pass_static_runtime_pending\",\r\n    \"verification_script\": \"python -m latent_world_core.probes.export_raw_text --data-root \\\"$LOCALAPPDATA/cozmio\\\" --limit 5000 --out verification/raw_text_export.jsonl; python -m latent_world_core.probes.batch_inject --jsonl verification/raw_text_export.jsonl --limit 5000 --export-terrain --out verification/batch_inject_report.json; python -m latent_world_core.probes.thinker_ab --data-root \\\"$LOCALAPPDATA/cozmio\\\" --out verification/thinker_ab_report.json; python -m latent_world_core.probes.long_inject --data-root \\\"$LOCALAPPDATA/cozmio\\\" --hours 2 --out verification/long_inject_report.json; powershell -NoProfile -ExecutionPolicy Bypass -File verification/stage1/verify_world_integration_phase1.ps1\",\r\n    \"last_verification\": {\r\n      \"status\": \"pass_static_runtime_pending\",\r\n      \"timestamp\": \"2026-06-13\",\r\n      \"summary\": \"Implemented 4 offline thesis verification probes: export_raw_text (zero-filter export of OCR + window events), batch_inject (batch injection + attractor + prediction error discrimination), thinker_ab (A/B experiment comparing events vs terrain packet for LLM proactive behavior), long_inject (2+ hour stability monitoring). All probes compile and run. Attractor and discrimination require larger data volumes to show signal. A/B experiment requires live LLM endpoint.\"\r\n    },\r\n    \"notes\": \"Spec: docs/superpowers/specs/2026-06-13-world-desktop-integration-implementation-design.md. Plan: docs/superpowers/plans/2026-06-13-world-desktop-integration-phase1-plan.md. No M1 commit claimed. Three absolute prohibitions enforced: no filtering/throttling, no silent error recovery, no hardcoded semantic optimizations.\"\r\n  },\n  \"previous_completed_task0\": {\n    \"id\": \"USER-ACTIVITY-WORLD-V2-STAGE1-SUBSTRATE-2026-06-11\",\n    \"title\": \"User Activity World V2 Stage 1 Substrate\",\n    \"type\": \"python_package + model_assets + encoder_contract + world_core + real_adapter + terrain + rollout + replay\",\r\n    \"status\": \"pass_static_runtime_pending\",\r\n    \"verification_script\": \"python -m latent_world_core.probes.stage1_acceptance; python -m latent_wo\n\n[dev_flywheel omitted middle content]\n\nem.md appended long-term memory section. Config: optional curator_model_name Option<String> (default None = share model_name). Legacy retirement (RP-12): removed 9 schedule_consolidation_after_event calls + 2 schedule_idle/runtime calls + 14 #[tauri::command] annotations on memory_consolidation/mod.rs + 14 invoke_handler! entries + 3 auto_remember_model_output* fns. Function bodies preserved per spec §9.4. Pending future-extension slots (per spec §12): manual user trigger (TriggerReason::Manual variant landed), stronger curator model (curator_model_name field landed), memory encryption, cross-device sync, vector/graph index, Memory Auditor agent. Live-ollama end-to-end model behavior validation deferred per spec §14 line 1 (fixture-only is the explicit success criterion).\"\r\n    },\r\n    {\r\n      \"id\": \"SCREEN-MEMORY-E2E\",\r\n      \"title\": \"Screen Memory End-to-End Verification\",\r\n      \"type\": \"traditional_software\",\r\n      \"status\": \"partial_pass\",\r\n      \"verification_script\": \"python verification/probes/post_supervisor_wiring.py\",\r\n      \"last_verification\": {\r\n        \"status\": \"partial_pass\",\r\n        \"timestamp\": \"2026-05-24\",\r\n        \"summary\": \"3/4 subsystems alive: video 9474 frames, segments 40, window_events 412. BUG-1 FIXED (writer.rs:61 INSERT OR IGNORE → INSERT OR REPLACE). OCR still 0 — PaddleOCR too slow on CPU (35s/frame, need 1-3s). Need to replace OCR engine with Tesseract or Windows OCR. BUG-2 remains: bench kills agent_query_api.\"\r\n      },\r\n      \"notes\": \"Plan: docs/superpowers/handoffs/2026-05-23-screen-memory-end-to-end-handoff.md | Report: verification/probes/screen_memory_e2e_report_2026-05-23.md | BUG-1 FIXED: writer.rs INSERT OR IGNORE → INSERT OR REPLACE. BUG-2: bench kills agent_query_api → start separately. BLOCKER: PaddleOCR too slow on CPU, need Tesseract or Windows OCR.\"\r\n    },\r\n    {\r\n      \"id\": \"OCR-RUNTIME-PACKAGING-BOUNDARY\",\r\n      \"title\": \"OCR runtime packaging boundary — embedded/app-data runtime before dev fallback\",\r\n      \"type\": \"traditional_software\",\r\n      \"status\": \"partial_pass\",\r\n      \"verification_script\": \"cargo check --manifest-path cozmio/src-tauri/Cargo.toml -p cozmio && powershell -ExecutionPolicy Bypass -File scripts/stage_ocr_runtime.ps1 -ProbeOnly\",\r\n      \"last_verification\": {\r\n        \"status\": \"partial_pass\",\r\n        \"timestamp\": \"2026-05-25\",\r\n        \"summary\": \"OCR discovery now prefers COZMIO_OCR_RUNTIME_DIR, Tauri bundled resource runtime, app-data runtime, and near-exe packaged runtime before dev verification venv/system Python. Per-candidate probe failures now log stdout/stderr/timeout/exit status. tauri.conf.json bundles the daemon script and the ocr-runtime resource slot. stage_ocr_runtime.ps1 ProbeOnly verified the local venv-gpu can initialize PaddleOCR with CUDA. cargo check passed. Unit test execution remains blocked by pre-existing Windows STATUS_ENTRYPOINT_NOT_FOUND.\"\r\n      },\r\n      \"notes\": \"This fixes the product boundary that caused 'PaddleOCR not installed' to mean too many different things. End users should not install Python manually; release builds must stage an embedded runtime via scripts/stage_ocr_runtime.ps1 or later replace it with a signed first-start runtime download/native OCR. Large runtime artifacts are intentionally ignored under cozmio/src-tauri/resources/ocr-runtime.\"\r\n    },\r\n    {\r\n      \"id\": \"CAPTURE-PROBE\",\r\n      \"title\": \"Capture Probe — 数据层完整性 5 维探针\",\r\n      \"type\": \"traditional_software\",\r\n      \"status\": \"partial_pass\",\r\n      \"verification_script\": \"cargo run --release --bin cozmio-eval -- capture-probe --secs 90\",\r\n      \"last_verification\": {\r\n        \"status\": \"partial_pass\",\r\n        \"timestamp\": \"2026-05-24\",\r\n        \"summary\": \"4/5 PASS, 1 FAIL: frames_growing WARN (6 frames), segments_writing PASS, window_events_writing SKIP (headless), ocr_progress FAIL (PaddleOCR too slow — 35s/frame on CPU, need 1-3s), mp4_decodable PASS. writer.rs INSERT OR IGNORE bug fixed. ocr_runner .mp4.tmp fallback + screenshot fallback added. PaddleOCR switched to mobile models (10x faster than server). DAEMON_RESPONSE_TIMEOUT 30s→120s. Still need to replace PaddleOCR with Tesseract or Windows OCR.\"\r\n      },\r\n      \"notes\": \"Baseline: verification/probes/capture_probe_baseline.json | Plan: docs/superpowers/plans/2026-05-23-capture-probe-and-screen-memory-data-layer-plan.md | BLOCKER: PaddleOCR predict() takes 35s even with mobile models on CPU. Must replace with Tesseract (~1-3s) or Windows OCR (~0.5-1s). Additional fixes: writer.rs INSERT OR IGNORE→REPLACE, .mp4.tmp fallback, screenshot fallback, verdict reorder, prewarm timeout 180s.\"\r\n    },\r\n    {\r\n      \"id\": \"EVAL-V2-BRONZE-GOLD-ROUNDTRIP-2026-05-26\",\r\n      \"title\": \"Eval v2: Bronze→Gold 回路验证 (30 题 + runner + judge)\",\r\n      \"type\": \"model_output_verification\",\r\n      \"status\": \"pass_static_awaiting_user_cases\",\r\n      \"verification_script\": \"pwsh -ExecutionPolicy Bypass -File verification/cozmio_eval_v2_bronze_gold/run_all.ps1\",\r\n      \"last_verification\": {\r\n        \"status\": \"pass_static_awaiting_user_cases\",\r\n        \"timestamp\": \"2026-05-26\",\r\n        \"summary\": \"RP-1: 30-case template + snapshot script + .gitignore. RP-2: cozmio-cli eval-v2 run/score subcommand (ReAct loop + 4 tools + cloud judge). RP-3: run_all.ps1 + summarize.py. All static verification pass (cargo build -p cozmio-cli). Awaiting user to fill 30 cases and run pipeline.\"\r\n      },\r\n      \"notes\": \"Plan: docs/superpowers/plans/2026-05-25-eval-bronze-gold-roundtrip-plan.md. Anchor spec: docs/superpowers/specs/2026-05-25-bronze-silver-gold-anchor.md. 3 dimensions: truthfulness, abstention, completeness. Thresholds: truthfulness≥3.5 + abstention≥4.0 = silver_not_needed; truthfulness<2.5 OR abstention<2.5 = silver_required. 3 categories: can_answer(10), should_abstain(10), amend_or_correct(10). Judge: gemini-3-flash-preview via cloud endpoint. Tools: grep_screen (FTS5), read_screen (time-range), grep_memory (file search), read_memory (read .md).\"\r\n    }\r\n  ]\r\n}\r\n",
+      "truncated": true
+    },
+    {
+      "path": "AGENTS.md",
+      "exists": true,
+      "bytes": 7265,
+      "mtime_utc": "2026-06-09T18:07:26Z",
+      "hash": "sha256:fea0fb220bd1abe36e7264e7382d7df7e18d0f95f7e9ef30d16caf833ea56521",
+      "snippet": "# AGENTS.md\n\nRepository instructions for Codex when working in this project.\n\nKeep this file short. Put feature designs, product direction, stage plans, and research notes under `docs/superpowers/` or `.agents/skills/`, not here.\n\n## Build\n\n```bash\ncd cozmio && cargo build\ncd cozmio/src-tauri && npm run tauri dev\ncd cozmio && cargo test\n```\n\n## Repository Layout\n\n```text\ncozmio/                          # Rust/Tauri application workspace\n├── cozmio_core/                 # screenshot and window enumeration\n├── cozmio_memory/               # memory crate\n├── cozmio_model/                # model wrapper crate\n├── cozmio-box-worker/           # Box worker process\n├── cozmio-cli/                  # CLI tools\n├── relay-client/                # relay client\n├── relay-engine/                # relay engine\n├── src-tauri/                   # desktop app backend\n├── cozmio_capture/              # capture crate\n├── cozmio_verify/               # verification crate\n└── memory-cli/                  # memory CLI\n\nweb/                             # Next.js frontend + API\n├── src/\n├── api/\n│   ├── src/\n│   └── dist/\n└── content/\n```\n\n## Module Shape\n\nEach `cozmio_*` crate should follow this shape where applicable:\n\n- `lib.rs` re-exports only; no business logic.\n- `types.rs`, `store.rs`, `ops.rs`, `schemas.rs`, `tools.rs`, `error.rs`.\n- `ops.rs` should not directly depend on `store.rs`.\n- Domain tools live in the domain `tools.rs`.\n- Keep source files at or below 400 lines unless there is an existing local exception.\n\n## Coding Rules\n\n- Do not use `unwrap()` in non-test Rust code.\n- Do not use `println!` for application logging.\n- Do not log secrets or user data.\n- Do not write directly on `master`; use `fix/`, `feat/`, or `refactor/` branches.\n- New public functions need focused tests.\n- Model-output validation needs fixed samples or fixtures.\n- Prefer existing local patterns over new abstractions.\n\n## Agent Boundaries\n\n- Code may provide facts, tools, schemas, permissions, paths, timestamps, ids, counts, scores, raw text, provenance, traces, and audit records.\n- Code must not hardcode or infer user intent, task stage, importance, urgency, focus, stuckness, or workflow meaning.\n- Tool and context surfaces should expose capabilities, not force a fixed model route.\n- Prefer capability registration, middleware hooks, and contract-level constraints over hardcoded tool order or route-specific product logic.\n- A fixture, audit, or prompt example must not become a mandatory production call sequence unless the product explicitly requires that behavior.\n- If a semantic summary is stored, it must be model-produced and include source/provenance.\n\nForbidden field/protocol names in mainline code:\n\n```text\nis_oscillating\njust_arrived\nlast_switch_direction\nstuck\ntask_stage\nuser_intent\nworkspace_hint\nurgency\nimportance\nis_focused\nauto_remember_model_output\n```\n\nFor detailed agent architecture guidance, use the project skills under `.agents/skills/`.\n\n## Evaluation North Star\n\nWhen evaluating Cozmio's agent behavior, default to the project evaluation pyramid in:\n\n```text\ndocs/superpowers/research/2026-06-10-situation-to-progress-evaluation.md\n```\n\nTop-level score: `Situation-to-Progress Score` — whether Cozmio can understand a real user situation and provide help that moves the user's work forward.\n\n- Use `python scripts/eval_situation_to_progress.py --list-cases` to inspect the current benchmark cases.\n- Use `python scripts/eval_situation_to_progress.py --case-id <id> --response-file <path> --out verification/situation_to_progress/<report>.json` to score a candidate response.\n- Use `python scripts/eval_situation_to_progress.py --paired-self-test --out verification/situation_to_progress/paired_self_test.json` after changing the rubric, cases, markers, or scorer.\n- Use `python scripts/eval_situation_to_progress.py --calibration-file docs/superpowers/evals/situation_to_progress_calibration_v0.jsonl --out verification/situation_to_progress/calibration_v0_report.json` to compare heuristic scores against manual calibration records.\n- Use `python scripts/eval_situation_to_progress.py --minimal-pairs-file docs/superpowers/evals/situation_to_progress_minimal_pairs_v0.jsonl --out verification/situation_to_progress/minimal_pairs_v0_report.json` to check subtle wording differences, such as \"case\" vs \"target\" or \"later\" vs \"now\".\n- Use `python scripts/eval_situation_to_progress.py --minimal-pairs-file docs/superpowers/evals/situation_to_progress_minimal_pairs_zh_v0.jsonl --out verification/situation_to_progress/minimal_pairs_zh_v0_report.json` for Chinese subtle wording checks.\n- Use `docs/superpowers/evals/situation_to_progress_project_cases_v0.jsonl` for repository issue checks such as false-green completion claims and fixture proof being mistaken for live progress.\n- Do not replace this top-level score with a wall of parallel local metrics.\n- OCR, tools, memory, context, traces, runtime freshness, and provider health are diagnostic signals, not product-value scores by themselves.\n- If a user gives an example, do not promote that example into the global product target unless the user explicitly says so.\n- Do not turn a scoring/rubric discussion into implementation work before the benchmark cases and rubric are accepted.\n\n## Data Rules\n\n- Bronze data is raw evidence and should be append-only.\n- Silver data is mechanical derivation: parsing, normalization, indexing, joining, ordering, vectorization, diagnostics.\n- Gold data is model-facing context/tool output.\n- Do not turn Silver mechanics into semantic labels such as intent, importance, urgency, or task stage.\n- Extraction errors are data quality issues. Preserve provenance so downstream layers can inspect and recover.\n\n## Verification\n\nRun the relevant focused checks for the files you changed. For Stage 1 / agent / memory / screen / world / tool changes, also run:\n\n```powershell\npowershell -NoProfile -ExecutionPolicy Bypass -File verification/scan_stage1_no_field_protocols.ps1\n```\n\nBefore claiming mainline wiring, collect:\n\n- M1: change is committed on the intended branch.\n- M2: runtime entrypoint actually routes/spawns the module.\n- M3: fresh runtime artifact exists in logs, database, memory files, world files, or verification output.\n\nFor Curator inbox lifecycle claims, M3 must include the concrete chain:\n\n- `memory/inbox/*.json`\n- `memory/curator_spool/runs/<run_id>/source_slice.md` and terminal `result.json`\n- a formal memory file write plus `memory/write_audit/...`\n- `memory_curator/consumption.jsonl`\n- a successful read-back from the written memory file\n\nRepository-wide PR gates are defined in `.github/workflows/pr-ci.yml`:\n\n- Hard gate: `cargo build --workspace`, `cargo test --workspace`, forbidden-field scan.\n- Soft gate: `cargo fmt --check`, `cargo clippy`, file-size checks.\n\n## Session Handoff\n\nAt the start of substantial work, read:\n\n- `claude-progress.txt`\n- `feature_list.json`\n- `verification/last_result.json` if present\n- recent git status/history\n\nAt the end of substantial work, update the relevant handoff files with actual status and verification evidence. Do not record speculative plans in `AGENTS.md`.\n",
+      "truncated": false
+    },
+    {
+      "path": "CLAUDE.md",
+      "exists": true,
+      "bytes": 586,
+      "mtime_utc": "2026-06-12T19:39:03Z",
+      "hash": "sha256:dd7cd9e126f20ee5b1d20910cd48b1731ccd26489c99d39e5c42df5e8b094efd",
+      "snippet": "# CLAUDE.md\n\n@AGENTS.md\n\n## Claude Code Bridge\n\nThis file exists because Claude Code reads `CLAUDE.md`; the repository source of\ntruth remains `AGENTS.md`.\n\n- Follow `AGENTS.md` for build, verification, semantic boundaries, and handoff\n  rules.\n- Use `.agents/skills/developer-flywheel/SKILL.md` when wrapping up a development\n  session, reviewing repeated failures, or turning a successful workflow into a\n  reusable Codex/Claude Code asset.\n- Keep Claude-specific notes here only when they cannot live in `AGENTS.md`.\n- Do not duplicate the full repository instructions in this file.\n",
+      "truncated": false
+    }
+  ],
+  "recent_docs": [
+    {
+      "path": "docs/superpowers/plans/2026-06-13-dev-flywheel-workbench-plan.md",
+      "bytes": 4674,
+      "mtime_utc": "2026-06-12T19:40:15Z",
+      "hash": "sha256:97e78a2b312a628d9292b752910d7223a47a7297cc85fe6d676b381477b7c595"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-dev-flywheel-workbench-design.md",
+      "bytes": 5772,
+      "mtime_utc": "2026-06-12T19:40:15Z",
+      "hash": "sha256:0dcf8ed7bdcd6df78f9de00f510a52d9f201740f09dff6d9d81158d7c416fe05"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-06-13-agent-desktop-experience-config-replay-plan.md",
+      "bytes": 33127,
+      "mtime_utc": "2026-06-12T19:15:27Z",
+      "hash": "sha256:5585f3cb8de889e0ec2d7c7db53bb3f5a0c035080f21f67aa30d9a7b54d53174"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-agent-finder-cinematic-web-redesign-design.md",
+      "bytes": 25212,
+      "mtime_utc": "2026-06-12T19:04:34Z",
+      "hash": "sha256:db4da1aa407af1ceed8665b0a84c425ebfb1e25ffe09237dcb7a182f24a9997d"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-worldbench-runtime-artifact-contract.md",
+      "bytes": 7912,
+      "mtime_utc": "2026-06-12T19:00:10Z",
+      "hash": "sha256:7579e11dc4bf5a3db83d5d8dab04ed5cd6eca3aa2c7ae0b06478d73d9c6de9ec"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-06-13-worldbench-3d-unfiltered-world-wind-tunnel-plan.md",
+      "bytes": 34327,
+      "mtime_utc": "2026-06-12T18:43:17Z",
+      "hash": "sha256:7e0c4d563244d1a84dc3065ed5a9a92f355aede13b9f68743677c20ccf59107f"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-agent-desktop-config-governance-design.md",
+      "bytes": 21422,
+      "mtime_utc": "2026-06-12T18:26:02Z",
+      "hash": "sha256:d017a63b585b929ce1fc2410d3f0f4edd6f98436eb1ecbdf93c2e317e1ec6100"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-worldbench-3d-unfiltered-world-wind-tunnel-design.md",
+      "bytes": 34587,
+      "mtime_utc": "2026-06-12T18:20:00Z",
+      "hash": "sha256:ec15d34b8c2bb6dab996d766ecd47f97861b12f0b19f343b328f17241aafc79a"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-06-13-pebble-d1-ble-demo-mode.md",
+      "bytes": 5494,
+      "mtime_utc": "2026-06-12T18:17:37Z",
+      "hash": "sha256:088db4cacd3b747a4f45eeb5805163c5958c266b61c82fce01612a8849b3ab40"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-05-24-memory-curator-v2-flywheel-hardening-design.md",
+      "bytes": 40189,
+      "mtime_utc": "2026-06-12T18:12:57Z",
+      "hash": "sha256:d35ac0e32abb44d5e255afee7a7cb7dad5bb1fcc878b62cf078d469dc25edab9"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-05-21-information-acquisition-fact-stream-design.md",
+      "bytes": 29665,
+      "mtime_utc": "2026-06-12T18:12:57Z",
+      "hash": "sha256:691cd7a187a098e28fde8985e297ecacb91f6be737f8a51d47e228e9b536d786"
+    },
+    {
+      "path": "docs/superpowers/plans/README.md",
+      "bytes": 333,
+      "mtime_utc": "2026-06-12T18:12:57Z",
+      "hash": "sha256:dc385ac4ed0afdd90dfc4b4a5f088b536d92b34544f443a2fdef87e9dbfcb50d"
+    }
+  ],
+  "extra_sources": [],
+  "source_hash": "sha256:7a27b7a18da38e9cda3faeb233dd53f62d094720ca0ef50105a627b9f9fb75c9"
+}

@@ -1,23 +1,41 @@
-pub mod agent_model_router;
-pub mod agent_query_api;
+// src-tauri: Tauri desktop app integration layer.
+// Business modules live in independent workspace crates during migration.
+
+// Re-export independent crates for backward compatibility with old
+// `crate::module::...` paths while the glue layer is being thinned.
+pub use cozmio_consolidation as consolidation;
+pub use cozmio_context as context;
+pub use cozmio_coordinator as coordinator;
+pub use cozmio_core::errors;
+pub use cozmio_core::logging;
+pub use cozmio_core::traces;
+pub use cozmio_curator as curator;
+pub use cozmio_eval as evaluation;
+pub use cozmio_executors as executors;
+pub use cozmio_fact_stream as fact_stream;
+pub use cozmio_foreground as foreground;
+pub use cozmio_hooks as hooks;
+pub use cozmio_judgment as judgment;
+pub use cozmio_mcp as mcp;
+pub use cozmio_memory as memory;
+pub use cozmio_observer as observer;
+pub use cozmio_perception as perception;
+pub use cozmio_query as query;
+pub use cozmio_recall as recall;
+pub use cozmio_skills as skills;
+pub use cozmio_sources as sources;
+pub use cozmio_subagent as subagent;
+pub use cozmio_tools as tools;
+pub use cozmio_world as world;
+
+// Modules still local to src-tauri
+pub mod agent_contract;
+pub mod commands;
 pub mod config;
-pub mod context_budget;
-pub mod context_budget_gate;
-pub mod context_budget_runtime;
-pub mod context_compactor;
-pub mod daily_context_summary;
-pub mod fact_stream;
-pub mod memory_runtime;
-pub mod model_route_registry;
-pub mod memory_curator;
-pub mod model_call_coordinator;
-pub mod model_run_trace;
-pub mod recall_agent;
-pub mod resource_probe;
-pub mod runtime_data_contract;
-pub mod screen_memory;
-pub mod skill_profile_store;
-pub mod stage1_report;
-pub mod subagent;
-pub mod project_memory;
-pub mod world_projector;
+mod hardware_pebble;
+pub mod injective;
+pub mod maintenance;
+pub mod projects;
+pub mod relay;
+pub mod runtime;
+pub mod utils;

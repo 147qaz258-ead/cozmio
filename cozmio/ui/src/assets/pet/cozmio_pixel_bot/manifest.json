@@ -1,0 +1,53 @@
+{
+  "id": "cozmio_pixel_bot",
+  "version": 1,
+  "status": "default_asset_pack_v1",
+  "name": "Cozmio Pixel Bot",
+  "canvas": {
+    "width": 96,
+    "height": 96
+  },
+  "pixel_unit": 4,
+  "hit_area": {
+    "x": 20,
+    "y": 16,
+    "width": 56,
+    "height": 72
+  },
+  "bubble_anchor": {
+    "x": 68,
+    "y": 18
+  },
+  "states": {
+    "idle": {
+      "file": "./idle.png",
+      "loop": true,
+      "duration_ms": 900
+    },
+    "running": {
+      "file": "./running.png",
+      "loop": true,
+      "duration_ms": 120
+    },
+    "attention": {
+      "file": "./attention.png",
+      "loop": true,
+      "duration_ms": 600
+    },
+    "error": {
+      "file": "./error.png",
+      "loop": true,
+      "duration_ms": 500
+    },
+    "offline": {
+      "file": "./offline.png",
+      "loop": false,
+      "duration_ms": 1000
+    }
+  },
+  "runtime_rules": [
+    "Every state image is a transparent PNG with the same canvas size.",
+    "hit_area and bubble_anchor use canvas-local pixel coordinates.",
+    "State images are standalone sprites, not atlas slices."
+  ]
+}

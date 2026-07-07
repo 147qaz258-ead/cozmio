@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { Grid3X3, ListChecks, User, Search, Plus, Menu, X } from "lucide-react";
+import { Grid3X3, ListChecks, User, Search, Plus, Menu, X, Radar } from "lucide-react";
 import { getTasks } from "@/lib/api";
 import { Task } from "@/lib/types";
 import { useUser } from "@/context/UserContext";
@@ -13,7 +13,8 @@ import { useUser } from "@/context/UserContext";
    ────────────────────────────────────────────────────────── */
 
 const navItems = [
-  { href: "/use", label: "浏览 Agents", icon: Grid3X3, matchExact: true },
+  { href: "/use", label: "一句话匹配", icon: Radar, matchExact: true },
+  { href: "/use/agents", label: "Agent 目录", icon: Grid3X3, matchExact: true },
   { href: "/use/tasks", label: "我的任务", icon: ListChecks, matchExact: false },
   { href: "/use/profile", label: "个人中心", icon: User, matchExact: true },
 ];

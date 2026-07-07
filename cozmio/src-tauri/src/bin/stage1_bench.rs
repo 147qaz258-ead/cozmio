@@ -1,8 +1,8 @@
+use serde::Serialize;
 use std::path::Path;
 use std::time::Instant;
-use serde::{Deserialize, Serialize};
 
-use crate::{EvalResult, AskResult, parse_cases_file, run_one};
+use crate::{parse_cases_file, run_one, AskResult, EvalResult};
 
 #[derive(Serialize)]
 pub struct Stage1Report {
@@ -31,40 +31,54 @@ pub struct MechanicalChecks {
     pub response_not_empty: bool,
 }
 
-pub async fn run_stage1_bench(data_dir: &Path, out_dir: Option<&Path>) -> EvalResult<i32> {
-    let mut cases_path = Path::new("../verification/recall_chat_eval/cases.stage1.json").to_path_buf();
+pub async fn run_stage1_bench(
+    data_dir: &Path,
+    config: &cozmio::context::config::Config,
+    out_dir: Option<&Path>,
+) -> EvalResult<i32> {
+    let mut cases_path =
+        Path::new("../verification/recall_chat_eval/cases.stage1.json").to_path_buf();
 
     if !cases_path.exists() {
         // Fallback: check workspace root if running from somewhere else
         cases_path = Path::new("verification/recall_chat_eval/cases.stage1.json").to_path_buf();
     }
     if !cases_path.exists() {
-        cases_path = Path::new("../../verification/recall_chat_eval/cases.stage1.json").to_path_buf();
+        cases_path =
+            Path::new("../../verification/recall_chat_eval/cases.stage1.json").to_path_buf();
     }
 
     if !cases_path.exists() {
-        eprintln!("[STAGE1] cases file not found at any known location (last tried: {})", cases_path.display());
+        eprintln!(
+            "[STAGE1] cases file not found at any known location (last tried: {})",
+            cases_path.display()
+        );
         return Ok(1);
     }
-    
-    run_with_cases(data_dir, out_dir, &cases_path).await
+
+    run_with_cases(data_dir, config, out_dir, &cases_path).await
 }
 
-async fn run_with_cases(data_dir: &Path, out_dir: Option<&Path>, cases_path: &Path) -> EvalResult<i32> {
+async fn run_with_cases(
+    data_dir: &Path,
+    config: &cozmio::context::config::Config,
+    out_dir: Option<&Path>,
+    cases_path: &Path,
+) -> EvalResult<i32> {
     let cases = parse_cases_file(cases_path)?;
     let mut results = Vec::new();
     let started = Instant::now();
 
     for (case_id, question) in cases {
         eprintln!("[STAGE1] Running case {} ...", case_id);
-        let ask_result = run_one(data_dir, &case_id, &question).await;
-        
+        let ask_result = run_one(data_dir, config, &case_id, &question).await;
+
         let checks = verify_mechanical_checks(data_dir, &ask_result).await;
-        let passed = checks.no_model_error 
-            && checks.no_tool_panic 
+        let passed = checks.no_model_error
+            && checks.no_tool_panic
             && checks.response_not_empty
             && ask_result.error.is_none();
-        
+
         eprintln!("[STAGE1] Case {} finished. Passed: {}", case_id, passed);
         results.push(Stage1CaseResult {
             case_id,
@@ -89,9 +103,9 @@ async fn run_with_cases(data_dir: &Path, out_dir: Option<&Path>, cases_path: &Pa
     let json = serde_json::to_string_pretty(&report)?;
     println!("{}", json);
 
-    let final_out_dir = out_dir.map(|p| p.to_path_buf()).unwrap_or_else(|| {
-        Path::new("verification/stage1").to_path_buf()
-    });
+    let final_out_dir = out_dir
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| Path::new("verification/stage1").to_path_buf());
 
     std::fs::create_dir_all(&final_out_dir)?;
     let report_path = final_out_dir.join("report.json");
@@ -105,7 +119,7 @@ async fn verify_mechanical_checks(data_dir: &Path, res: &AskResult) -> Mechanica
     let mut has_tool_call = false;
     let mut has_tool_result = false;
     let mut no_tool_panic = true;
-    
+
     // Check trace file
     if let Ok(content) = std::fs::read_to_string(&res.trace_path) {
         for line in content.lines() {
@@ -121,9 +135,15 @@ async fn verify_mechanical_checks(data_dir: &Path, res: &AskResult) -> Mechanica
         }
     }
 
-    // Check factual stream data (simple check if DB exists and has size)
-    let fact_db = data_dir.join("fact_stream.db");
-    let has_factual_data = fact_db.metadata().map(|m| m.len() > 0).unwrap_or(false);
+    // Check fact_stream data (JSONL snapshots exist under perception/events/fact_stream/)
+    let fact_stream_dir = data_dir
+        .join("perception")
+        .join("events")
+        .join("fact_stream");
+    let has_factual_data = fact_stream_dir.exists()
+        && std::fs::read_dir(&fact_stream_dir)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false);
 
     let no_model_error = !res.answer.contains("[ERROR]") && !res.answer.contains("error");
     let response_not_empty = !res.answer.trim().is_empty();

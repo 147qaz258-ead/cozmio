@@ -1,4 +1,8 @@
 export const cozmioAssets = {
+  agentFinderHeroDesktop: "/images/cozmio/agent-finder-hero-desktop.png",
+  agentFinderHeroMobile: "/images/cozmio/agent-finder-hero-mobile.png",
+  loginMatchScene: "/images/cozmio/login-match-scene-desktop.png",
+  desktopNodeLightScene: "/images/cozmio/desktop-node-light-scene-desktop.png",
   homeHero: "/images/cozmio/home-task-core-hero.png",
   desktopHero: "/images/cozmio/desktop-node-hero.png",
   desktopPanel: "/images/cozmio/desktop-node-panel.png",

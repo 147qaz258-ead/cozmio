@@ -93,7 +93,7 @@ fn no_forbidden_fields_in_fact_stream_schema() {
 fn no_process_context_imports() {
     let files = [
         "src/main_loop.rs",
-        "src/model_client.rs",
+        "src/context/model_client.rs",
         "src/prompt_context/builder.rs",
         "src/prompt_context/formatters.rs",
         "src/prompt_context/tests.rs",
@@ -116,7 +116,7 @@ fn no_process_context_imports() {
 #[test]
 fn no_rapid_switch_or_stay_duration_in_prompt_path() {
     let files = [
-        "src/model_client.rs",
+        "src/context/model_client.rs",
         "src/prompt_context/formatters.rs",
         "src/prompt_context/builder.rs",
     ];

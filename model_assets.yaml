@@ -1,0 +1,86 @@
+text_encoder:
+  name: Qwen/Qwen3-Embedding-0.6B
+  provider: sentence-transformers
+  required: true
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: true
+  load_strategy:
+    local_cache_first: true
+    hf_download_allowed: true
+    device: auto
+
+text_encoder_fallback:
+  name: BAAI/bge-m3
+  provider: sentence-transformers
+  required: false
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: true
+  activation_condition: primary_text_encoder_unavailable
+  fallback_report_required: true
+
+fastembed_text_fallback:
+  name: fastembed_supported_small_text_embedding_model
+  provider: fastembed
+  required: false
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: true
+  activation_condition: transformers_stack_unavailable
+  fallback_report_required: true
+
+local_text_feature_fallback:
+  name: local_text_feature_encoder_v1
+  provider: local_features
+  required: false
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: true
+  activation_condition: external_text_encoder_unavailable
+  method: lexical_numeric_features_plus_projection
+  fallback_report_required: true
+
+visual_encoder:
+  name: google/siglip-base-patch16-224
+  provider: transformers
+  required: false
+  stage1_required: false
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: false
+  activation_condition: visual_dependencies_available
+
+visual_encoder_fallback:
+  name: open_clip_ViT-B-32
+  provider: open_clip
+  required: false
+  stage1_required: false
+  raw_dim: detect_at_runtime
+  project_to_dim: 128
+  allowed_for_real_disturbance: false
+  activation_condition: open_clip_dependencies_available
+
+event_encoder:
+  name: local_event_feature_encoder_v1
+  provider: local_features
+  required: true
+  output_dim: 128
+  method: one_hot_plus_numeric_features_plus_projection
+  allowed_for_real_disturbance: true
+
+time_gap_encoder:
+  name: local_time_gap_encoder_v1
+  provider: local_features
+  required: true
+  output_dim: 128
+  method: log_bucket_sin_cos_numeric_features_plus_projection
+  allowed_for_real_disturbance: true
+
+forbidden_real_disturbance_sources:
+  - torch.randn
+  - numpy.random
+  - hash_only_vector
+  - zero_vector
+  - empty_embedding
+  - placeholder_embedding

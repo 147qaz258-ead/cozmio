@@ -1,0 +1,73 @@
+{
+  "id": "browser-room-states-review-atlas-v1",
+  "kind": "review_atlas",
+  "image": "./browser-room-states-review-atlas-v1.png",
+  "source": "generated_image",
+  "created_for": "living-workspace-workflow-theater",
+  "dimensions": {
+    "width": 1774,
+    "height": 887
+  },
+  "grid": {
+    "columns": 4,
+    "rows": 2,
+    "note": "Review-only atlas. Source dimensions are not integer-safe for direct sprite slicing."
+  },
+  "states": [
+    {
+      "index": 1,
+      "id": "idle_standby",
+      "motion_role": "loop_start",
+      "description": "Browser room is powered on with calm screen content and idle path lights."
+    },
+    {
+      "index": 2,
+      "id": "wake_glow",
+      "motion_role": "transition",
+      "description": "Room glow and path lights intensify before active browsing starts."
+    },
+    {
+      "index": 3,
+      "id": "page_loading",
+      "motion_role": "transition",
+      "description": "Browser screen shifts to loading state with progress indication."
+    },
+    {
+      "index": 4,
+      "id": "page_scrolling",
+      "motion_role": "active_loop",
+      "description": "Browser panel shows vertical scroll movement and active content scan."
+    },
+    {
+      "index": 5,
+      "id": "analyzing_content",
+      "motion_role": "active_loop",
+      "description": "Floating data tokens appear near the room while content is analyzed."
+    },
+    {
+      "index": 6,
+      "id": "extracting_notes",
+      "motion_role": "active_loop",
+      "description": "Document cards and extracted notes move outward from the browser room."
+    },
+    {
+      "index": 7,
+      "id": "handoff_token",
+      "motion_role": "transition_out",
+      "description": "A file token leaves the room along the path for handoff to another station."
+    },
+    {
+      "index": 8,
+      "id": "completed",
+      "motion_role": "loop_end",
+      "description": "Browser work is complete and the room returns to a calm glowing state."
+    }
+  ],
+  "production_notes": [
+    "Regenerate production atlas without frame numbers or visible state labels.",
+    "Use a consistent transparent or removable flat background before slicing.",
+    "Keep room footprint, camera angle, scale, and anchor point identical across frames.",
+    "Split runtime layers into base, screen, props, agent, path_fx, and floating_tokens.",
+    "Use transition frames between tool states so browser-to-code or browser-to-files changes do not pop."
+  ]
+}

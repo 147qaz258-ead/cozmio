@@ -1,4 +1,4 @@
-name: Deploy Web & API
+name: Deploy Web & API to Server
 
 on:
   push:
@@ -21,21 +21,34 @@ jobs:
           username: root
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            set -e
-            
-            # Deploy Web (Next.js SSR)
-            cd /root/cozmio-web
-            git pull origin master || true
+            set -euo pipefail
+
+            WEB_DIR="/root/cozmio-web"
+            API_DIR="/root/cozmio-api"
+            WEB_ROOT="/var/www/cozmio"
+            API_PORT="3001"
+
+            echo "Deploying to the origin server over SSH. Cloudflare Pages is not used."
+
+            # Deploy Web (Next.js static export served by nginx)
+            cd "$WEB_DIR"
+            git pull --ff-only origin master
             npm install -g pnpm 2>/dev/null || true
             pnpm install --frozen-lockfile
             NEXT_PUBLIC_API_BASE_URL=/api pnpm run build
-            pm2 restart cozmio-web || pm2 start node_modules/.bin/next --name cozmio-web -- start -p 3000
-            
-            # Deploy API
-            cd /root/cozmio-api
-            git pull origin master || true
-            npm install
+            test -d out
+            mkdir -p "$WEB_ROOT"
+            if ! command -v rsync >/dev/null 2>&1; then
+              echo "rsync is required on the server to publish the static frontend safely." >&2
+              exit 1
+            fi
+            rsync -a --delete out/ "$WEB_ROOT"/
+
+            # Deploy API (Fastify on PM2; nginx proxies /health and /api/)
+            cd "$API_DIR"
+            git pull --ff-only origin master
+            npm ci
             npm run build
-            pm2 restart cozmio-api
-            
+            PORT="$API_PORT" pm2 restart cozmio-api --update-env || PORT="$API_PORT" pm2 start npm --name cozmio-api -- start
+
             pm2 save

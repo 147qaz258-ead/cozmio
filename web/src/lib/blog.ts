@@ -23,9 +23,15 @@ export interface BlogPostMeta {
   excerpt: string;
 }
 
+export interface Heading {
+  id: string;
+  text: string;
+  level: number;
+}
+
 export interface BlogPost extends BlogPostMeta {
   html: string;
-  headings: { id: string; text: string; level: number }[];
+  headings: Heading[];
 }
 
 /* ──────────────────────────────────────────────────────────────
@@ -77,8 +83,8 @@ function estimateReadingTime(content: string): string {
    Extract headings from markdown for TOC
    ────────────────────────────────────────────────────────────── */
 
-function extractHeadings(content: string): { id: string; text: string; level: number }[] {
-  const headings: { id: string; text: string; level: number }[] = [];
+function extractHeadings(content: string): Heading[] {
+  const headings: Heading[] = [];
   const lines = content.split("\n");
   for (const line of lines) {
     const match = line.match(/^(#{2,3})\s+(.+)$/);
@@ -177,7 +183,7 @@ export async function getPostBySlug(slug: string): Promise<BlogPost | null> {
   const volMeta = VOLUME_META[match.volume] || { label: match.volume, category: "Other" };
 
   // Add heading IDs to markdown before processing
-  let processedContent = content;
+  const processedContent = content;
   const headings = extractHeadings(content);
 
   // Process markdown to HTML

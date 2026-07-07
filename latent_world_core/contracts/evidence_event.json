@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EvidenceEvent",
+  "description": "Data contract for evidence events written by Rust/Tauri and read by Python.",
+  "type": "object",
+  "required": ["schema_version", "id", "kind", "raw_text", "source", "captured_at", "privacy_level"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Schema major version for forward compatibility. Readers must reject unrecognized major versions.",
+      "default": "1"
+    },
+    "id": {
+      "type": "string",
+      "description": "Unique identifier for this evidence event."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["ocr_span", "email_message", "file_change", "window_event", "user_input", "web_page"],
+      "description": "Categorization of the evidence source."
+    },
+    "raw_text": {
+      "type": "string",
+      "description": "Raw text content captured from the source."
+    },
+    "source": {
+      "type": "string",
+      "description": "Origin of the evidence (e.g. observer, file_watcher, email_client)."
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 timestamp when the evidence was captured."
+    },
+    "location": {
+      "type": "object",
+      "description": "Optional spatial or structural context for the evidence.",
+      "properties": {
+        "window_id": {
+          "type": "string",
+          "description": "Identifier of the window where the evidence was captured."
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Bounding box coordinates [x, y, width, height]."
+        },
+        "file_path": {
+          "type": "string",
+          "description": "File path if the evidence originates from a file."
+        }
+      }
+    },
+    "privacy_level": {
+      "type": "string",
+      "enum": ["local_only", "can_embed", "can_send_remote"],
+      "description": "Privacy classification controlling downstream processing."
+    }
+  },
+  "additionalProperties": true
+}

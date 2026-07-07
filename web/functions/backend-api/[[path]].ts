@@ -1,3 +1,10 @@
+type PagesFunctionContext = {
+  request: Request;
+  params: Record<string, string | string[]>;
+};
+
+type PagesFunction = (context: PagesFunctionContext) => Promise<Response>;
+
 export const onRequest: PagesFunction = async (context) => {
   const { request, params } = context;
   const url = new URL(request.url);

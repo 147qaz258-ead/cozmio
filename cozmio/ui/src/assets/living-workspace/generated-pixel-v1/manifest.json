@@ -1,0 +1,77 @@
+{
+  "id": "living-workspace-generated-pixel-v1",
+  "status": "asset_direction_draft",
+  "created_for": "2d pixel living workspace workflow theater",
+  "notes": [
+    "These are generated pixel-art source atlases, not flattened runtime scene backgrounds.",
+    "Use transparent PNG files for slicing and runtime previews.",
+    "Chroma files are preserved as source evidence and should not be referenced by runtime UI.",
+    "Next production pass should manually clean/slice each frame and normalize exact frame bounds."
+  ],
+  "assets": {
+    "workstations": {
+      "file": "./workstation-clusters-atlas-v1.png",
+      "source_chroma": "./workstation-clusters-atlas-v1-chroma.png",
+      "grid": {
+        "rows": 6,
+        "columns": 4
+      },
+      "rows": [
+        "browser",
+        "code",
+        "terminal",
+        "file",
+        "design",
+        "docs"
+      ],
+      "columns": [
+        "idle",
+        "working_a",
+        "working_b",
+        "handoff_or_complete"
+      ],
+      "runtime_rule": "Each workstation must be sliced into independent sprite frames. Do not use the whole atlas as one UI background."
+    },
+    "agent": {
+      "file": "./agent-character-atlas-v1.png",
+      "source_chroma": "./agent-character-atlas-v1-chroma.png",
+      "grid": {
+        "rows": 6,
+        "columns": 6
+      },
+      "rows": [
+        "idle",
+        "working_typing",
+        "walk_right",
+        "walk_left",
+        "handoff_file",
+        "waiting_error"
+      ],
+      "runtime_rule": "Agent animation is a first-class sprite. It must not be replaced by a static avatar or label."
+    },
+    "fx": {
+      "file": "./workflow-fx-atlas-v1.png",
+      "source_chroma": "./workflow-fx-atlas-v1-chroma.png",
+      "grid": {
+        "rows": 6,
+        "columns": 8
+      },
+      "rows": [
+        "path_light_token",
+        "file_handoff_token",
+        "active_status_ring",
+        "screen_scanline_sparkle",
+        "warning_error_pulse",
+        "completed_calm_glow"
+      ],
+      "runtime_rule": "FX must be layered over stations and paths, never baked into workstation base frames."
+    }
+  },
+  "next_steps": [
+    "Review visual direction against the provided Cozmio references.",
+    "Regenerate any weak atlas row before slicing.",
+    "Slice approved atlases into per-frame PNGs or define CSS background-position frame maps.",
+    "Create production anim.json files with frame duration, anchor, z-index, and loop behavior.",
+    "Only after asset approval, wire the runtime renderer to these sprite sheets."
+  ]
+}

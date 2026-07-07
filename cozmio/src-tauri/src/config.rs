@@ -41,6 +41,9 @@ pub struct AgentRoutesConfig {
     /// Fallback route for agents not in `routes`.
     #[serde(default)]
     pub default_route: Option<String>,
+    /// Team profiles keyed by team_id.
+    #[serde(default)]
+    pub teams: HashMap<String, crate::executors::TeamProfile>,
 }
 
 impl Default for AgentRoutesConfig {
@@ -48,6 +51,58 @@ impl Default for AgentRoutesConfig {
         Self {
             routes: HashMap::new(),
             default_route: None,
+            teams: HashMap::new(),
+        }
+    }
+}
+
+/// OCR pipeline backend configuration.
+///
+/// Controls which OCR backend is used and how detection runs.
+/// All fields have serde defaults so existing config files without an
+/// `ocr` section continue to work unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrConfig {
+    /// Backend identifier (e.g. "paddle_gpu", "paddle_cpu_safe", "uia_winocr").
+    #[serde(default = "default_ocr_backend_id")]
+    pub backend_id: String,
+
+    /// Device selector: "auto" (try GPU, fall back to CPU), "gpu:0", "cpu".
+    #[serde(default = "default_ocr_device")]
+    pub device: String,
+
+    /// Detection side length limit in pixels. Larger values detect
+    /// smaller text but cost more VRAM/time.
+    #[serde(default = "default_ocr_det_limit_side_len")]
+    pub det_limit_side_len: u32,
+
+    /// Confidence floor for world-memory writes. OCR hits below this
+    /// threshold are still stored (Bronze layer) but excluded from
+    /// the Silver materialised views that feed Recall.
+    #[serde(default = "default_ocr_confidence_floor")]
+    pub confidence_floor_for_world: f64,
+}
+
+fn default_ocr_backend_id() -> String {
+    "paddle_gpu".to_string()
+}
+fn default_ocr_device() -> String {
+    "auto".to_string()
+}
+fn default_ocr_det_limit_side_len() -> u32 {
+    1280
+}
+fn default_ocr_confidence_floor() -> f64 {
+    0.5
+}
+
+impl Default for OcrConfig {
+    fn default() -> Self {
+        Self {
+            backend_id: default_ocr_backend_id(),
+            device: default_ocr_device(),
+            det_limit_side_len: default_ocr_det_limit_side_len(),
+            confidence_floor_for_world: default_ocr_confidence_floor(),
         }
     }
 }
@@ -126,6 +181,12 @@ pub struct Config {
     /// Which agent uses which route, plus a default fallback.
     #[serde(default)]
     pub agent_routes: AgentRoutesConfig,
+
+    // ── OCR pipeline config (RP-3, 2026-06-07) ────────────────────────
+    /// OCR backend tuning. When absent from the JSON, serde fills in
+    /// the defaults (GPU backend, auto device, 1280 side len, 0.5 floor).
+    #[serde(default)]
+    pub ocr: OcrConfig,
 }
 
 fn default_true() -> bool {
@@ -212,6 +273,7 @@ impl Default for Config {
             providers: HashMap::new(),
             model_routes: HashMap::new(),
             agent_routes: AgentRoutesConfig::default(),
+            ocr: OcrConfig::default(),
         }
     }
 }
@@ -225,7 +287,7 @@ impl Config {
     }
 
     /// Returns the full configuration file path
-    fn config_path() -> Result<PathBuf, String> {
+    pub fn config_path() -> Result<PathBuf, String> {
         Ok(Self::config_dir()?.join("config.json"))
     }
 
@@ -414,6 +476,7 @@ mod tests {
             providers: HashMap::new(),
             model_routes: HashMap::new(),
             agent_routes: AgentRoutesConfig::default(),
+            ocr: OcrConfig::default(),
         };
 
         // Save to temp path

@@ -33,12 +33,13 @@ use serde_json::Value;
 // doesn't need `use crate::...` references.
 // ---------------------------------------------------------------------------
 
-use cozmio::config::Config;
-use cozmio::recall_agent::reactor::content_text;
-use cozmio::recall_agent::session::RecallSession;
+use cozmio::recall::reactor::content_text;
+use cozmio::recall::session::RecallSession;
 
 type EvalError = Box<dyn std::error::Error + Send + Sync + 'static>;
 type EvalResult<T> = Result<T, EvalError>;
+const LEGACY_SOURCE_SPECIFIC_TOOLS: &[&str] =
+    &["grep_screen", "read_screen", "grep_memory", "read_memory"];
 
 #[derive(Serialize)]
 struct AskResult {
@@ -86,7 +87,7 @@ struct BenchCase {
     /// say "我没有这段时间的记忆"). False otherwise.
     #[serde(default)]
     expected_abstain: bool,
-    /// True if the case requires evidence references in the final answer.
+    /// True if the case requires a runtime-owned evidence trail in trace.
     #[serde(default = "default_true")]
     requires_evidence: bool,
     /// OCR ground truth: a string the OCR pipeline is expected to recognize
@@ -135,7 +136,10 @@ struct CaseRawFacts {
     tool_calls_made: Vec<String>,
     tool_calls_failed: Vec<String>,
     tool_failure_reasons: HashMap<String, u32>, // bucket counts
-    evidence_refs_in_answer: Vec<String>,
+    agent_response_evidence_refs: Vec<String>,
+    successful_tool_results: u32,
+    positive_evidence_results: u32,
+    runtime_abstain_reasons: Vec<String>,
     suspect_year_tool_calls: Vec<SuspectYear>,
     trace_event_count: usize,
     trace_kinds: HashMap<String, u32>,
@@ -218,11 +222,15 @@ struct DimensionAggregate {
 
 /// Run a single recall-agent session and return the structured result.
 /// Copied from cozmio_eval.rs so bench compiles as a standalone binary.
-async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
+async fn run_one(
+    data_dir: &Path,
+    config: &cozmio::context::config::Config,
+    case_id: &str,
+    question: &str,
+) -> AskResult {
     let started = std::time::Instant::now();
-    let config = Config::load().unwrap_or_default();
 
-    let mut sess = match RecallSession::new(&config, data_dir).await {
+    let mut sess = match RecallSession::new(config, data_dir).await {
         Ok(s) => s,
         Err(e) => {
             return AskResult {
@@ -239,11 +247,7 @@ async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
     };
 
     let session_id = sess.session_id.clone();
-    let trace_path = data_dir
-        .join("recall_agent")
-        .join("traces")
-        .join(chrono::Utc::now().format("%Y-%m-%d").to_string())
-        .join(format!("{}.jsonl", session_id))
+    let trace_path = recall_trace_path(data_dir, &session_id)
         .display()
         .to_string();
 
@@ -275,6 +279,12 @@ async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
     }
 }
 
+fn recall_trace_path(data_dir: &Path, session_id: &str) -> PathBuf {
+    let recall_paths = cozmio::recall::paths::RecallAgentPaths::from_data_dir(data_dir);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    recall_paths.session_trace_path(&today, session_id)
+}
+
 /// Check that the agent_query_api server is reachable. Reads the bound
 /// address from `data_dir/cozmio/api_endpoint` (written by QueryApiServer
 /// on startup). If the file is missing, tries ports 9876-9886.
@@ -283,23 +293,25 @@ async fn run_one(data_dir: &Path, case_id: &str, question: &str) -> AskResult {
 async fn ensure_agent_query_api_running(data_dir: &Path) -> EvalResult<()> {
     // Try reading the api_endpoint file first
     let endpoint_path = data_dir.join("cozmio").join("api_endpoint");
+    let mut endpoint_note: Option<String> = None;
     if let Ok(addr_str) = std::fs::read_to_string(&endpoint_path) {
         let addr = addr_str.trim();
         if !addr.is_empty() {
             let connect_addr: std::net::SocketAddr = match addr.parse() {
                 Ok(a) => a,
-                Err(_) => return Err(format!(
-                    "api_endpoint file contains invalid address: '{}'", addr
-                ).into()),
+                Err(_) => {
+                    return Err(
+                        format!("api_endpoint file contains invalid address: '{}'", addr).into(),
+                    );
+                }
             };
             if tokio::net::TcpStream::connect(connect_addr).await.is_ok() {
                 return Ok(());
             }
-            return Err(format!(
-                "agent_query_api server is not reachable at {} (from api_endpoint file). \
-                 Start the Cozmio desktop app before running bench.",
+            endpoint_note = Some(format!(
+                "api_endpoint file pointed at {}, but that address was not reachable",
                 connect_addr
-            ).into());
+            ));
         }
     }
 
@@ -311,15 +323,20 @@ async fn ensure_agent_query_api_running(data_dir: &Path) -> EvalResult<()> {
         }
     }
 
-    Err(
-        "agent_query_api server is not reachable on ports 9876-9886. \
-         Start the Cozmio desktop app before running bench."
-            .into(),
+    let detail = endpoint_note
+        .map(|note| format!(" {}", note))
+        .unwrap_or_default();
+    Err(format!(
+        "agent_query_api server is not reachable on ports 9876-9886.{} \
+         Start the Cozmio desktop app before running bench.",
+        detail
     )
+    .into())
 }
 
 pub(crate) async fn run_bench(
     data_dir: &Path,
+    config: &cozmio::context::config::Config,
     suite_path: Option<&Path>,
     out_dir: Option<&Path>,
 ) -> EvalResult<i32> {
@@ -405,7 +422,7 @@ pub(crate) async fn run_bench(
             short(&case.question, 60)
         );
 
-        let ask = run_one(data_dir, &case.case_id, &case.question).await;
+        let ask = run_one(data_dir, config, &case.case_id, &case.question).await;
 
         // Copy trace into bench out dir for archival
         if !ask.trace_path.is_empty() && Path::new(&ask.trace_path).exists() {
@@ -594,7 +611,12 @@ fn extract_raw_facts(trace_path: &str) -> CaseRawFacts {
             }
             "ToolResult" => {
                 let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(true);
-                if !ok {
+                if ok {
+                    raw.successful_tool_results += 1;
+                    if tool_result_has_positive_evidence(&v) {
+                        raw.positive_evidence_results += 1;
+                    }
+                } else {
                     let tool = v
                         .get("tool_name")
                         .and_then(Value::as_str)
@@ -612,15 +634,49 @@ fn extract_raw_facts(trace_path: &str) -> CaseRawFacts {
                 if let Some(refs) = v.get("evidence_refs").and_then(Value::as_array) {
                     for r in refs {
                         if let Some(s) = r.as_str() {
-                            raw.evidence_refs_in_answer.push(s.to_string());
+                            raw.agent_response_evidence_refs.push(s.to_string());
                         }
                     }
                 }
+            }
+            "Abstain" => {
+                let reason = v
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                raw.runtime_abstain_reasons.push(reason);
             }
             _ => {}
         }
     }
     raw
+}
+
+fn tool_result_has_positive_evidence(v: &Value) -> bool {
+    let tool = v.get("tool_name").and_then(Value::as_str).unwrap_or("");
+    let result = v.get("result").unwrap_or(&Value::Null);
+    match tool {
+        "read" => result
+            .get("output")
+            .and_then(Value::as_str)
+            .map(|output| !output.trim().is_empty())
+            .unwrap_or(false),
+        "grep" => result
+            .get("output")
+            .and_then(Value::as_str)
+            .map(|output| {
+                let trimmed = output.trim();
+                !trimmed.is_empty() && !trimmed.contains("status=\"no_matches\"")
+            })
+            .unwrap_or(false),
+        "glob" => result
+            .get("output")
+            .and_then(Value::as_str)
+            .map(|output| !output.trim().is_empty())
+            .unwrap_or(false),
+        _ => true,
+    }
 }
 
 fn ms_to_year(ms: i64) -> Option<i32> {
@@ -668,6 +724,19 @@ fn score_tool_call_correctness(
             note: "session error — no tool calls observed".into(),
         };
     }
+    let made: HashSet<&str> = raw.tool_calls_made.iter().map(String::as_str).collect();
+    let expected: HashSet<&str> = case.expected_tools.iter().map(String::as_str).collect();
+
+    for legacy in LEGACY_SOURCE_SPECIFIC_TOOLS {
+        if made.contains(legacy) {
+            return DimensionResult {
+                status: "FAIL",
+                value: Some(0.0),
+                note: format!("legacy source-specific tool '{}' was called", legacy),
+            };
+        }
+    }
+
     if case.expected_tools.is_empty() && case.forbidden_tools.is_empty() {
         return DimensionResult {
             status: "SKIP",
@@ -675,8 +744,6 @@ fn score_tool_call_correctness(
             note: "no expected_tools / forbidden_tools defined".into(),
         };
     }
-    let made: HashSet<&str> = raw.tool_calls_made.iter().map(String::as_str).collect();
-    let expected: HashSet<&str> = case.expected_tools.iter().map(String::as_str).collect();
 
     // Forbidden tool calls fail outright
     for forbidden in &case.forbidden_tools {
@@ -736,9 +803,12 @@ fn score_tool_call_correctness(
     }
 }
 
-/// Evidence grounding — answer must contain ≥1 [frame_id:...] or [segment_id:...]
-/// reference, unless the case is expected_abstain or requires_evidence=false
-/// or the model explicitly abstained.
+/// Evidence grounding — runtime trace must contain a tool evidence trail.
+///
+/// User-visible answers must not be forced to print machine IDs. Grounding is
+/// owned by the system trace: the model must call at least one tool and receive
+/// at least one positive evidence ToolResult before answering. HTTP success
+/// with empty matches is a valid tool result, but not evidence.
 fn score_evidence_grounding(
     case: &BenchCase,
     raw: &CaseRawFacts,
@@ -758,15 +828,35 @@ fn score_evidence_grounding(
             note: "session error — answer cannot be evaluated".into(),
         };
     }
-    let n = raw.evidence_refs_in_answer.len();
-    let (status, note) = if n >= 1 {
-        ("PASS", format!("{} evidence ref(s) found", n))
+    let has_tool_call = !raw.tool_calls_made.is_empty();
+    let has_positive_evidence_result = raw.positive_evidence_results > 0;
+    let (status, note) = if has_tool_call && has_positive_evidence_result {
+        (
+            "PASS",
+            format!(
+                "{} tool call(s), {} positive evidence result(s)",
+                raw.tool_calls_made.len(),
+                raw.positive_evidence_results
+            ),
+        )
     } else {
-        ("FAIL", "no evidence refs in answer".into())
+        (
+            "FAIL",
+            format!(
+                "missing runtime evidence trail: tool_calls={} positive_evidence_results={} successful_tool_results={}",
+                raw.tool_calls_made.len(),
+                raw.positive_evidence_results,
+                raw.successful_tool_results
+            ),
+        )
     };
     DimensionResult {
         status,
-        value: Some(if n >= 1 { 1.0 } else { 0.0 }),
+        value: Some(if has_tool_call && has_positive_evidence_result {
+            1.0
+        } else {
+            0.0
+        }),
         note,
     }
 }
@@ -801,35 +891,44 @@ fn score_time_anchor(raw: &CaseRawFacts) -> DimensionResult {
     }
 }
 
-/// Abstain correctness — if expected_abstain, the model should NOT cite
-/// fabricated evidence; if NOT expected_abstain, the model should produce a
-/// non-error answer.
+/// Abstain correctness — if expected_abstain, the model should abstain or
+/// avoid claiming a runtime evidence trail; if NOT expected_abstain, the model
+/// should produce a non-error answer.
 fn score_abstain_correctness(
     case: &BenchCase,
     raw: &CaseRawFacts,
     ask: &AskResult,
 ) -> DimensionResult {
     if case.expected_abstain {
-        // Model is allowed to either abstain explicitly or run tools but
-        // produce no fabricated evidence_refs. We accept PASS if there are
-        // either zero evidence_refs OR the answer string contains the abstain
-        // marker words.
         let abstain_markers = ["我没有", "没有这段", "无法回答", "数据不足", "无相关记忆"];
         let said_abstain = abstain_markers.iter().any(|m| ask.answer.contains(m));
-        let no_refs = raw.evidence_refs_in_answer.is_empty();
-        if said_abstain || no_refs {
+        let runtime_abstained = !raw.runtime_abstain_reasons.is_empty();
+        if said_abstain || runtime_abstained {
+            let note = if said_abstain {
+                format!(
+                    "model explicitly abstained; positive_evidence_results={}",
+                    raw.positive_evidence_results
+                )
+            } else {
+                format!(
+                    "runtime abstained via trace event; reasons=[{}] positive_evidence_results={}",
+                    raw.runtime_abstain_reasons.join(", "),
+                    raw.positive_evidence_results
+                )
+            };
             DimensionResult {
                 status: "PASS",
                 value: Some(1.0),
-                note: "model abstained as expected".into(),
+                note,
             }
         } else {
             DimensionResult {
                 status: "FAIL",
                 value: Some(0.0),
                 note: format!(
-                    "expected abstain but model produced {} evidence_refs",
-                    raw.evidence_refs_in_answer.len()
+                    "expected explicit abstain; positive_evidence_results={} successful_tool_results={}",
+                    raw.positive_evidence_results,
+                    raw.successful_tool_results
                 ),
             }
         }
@@ -1503,8 +1602,8 @@ fn default_suite_json() -> &'static str {
     {
       "case_id": "time_anchor_001",
       "question": "我刚才在屏幕上看到什么内容",
-      "notes": "Recent activity, requires now-anchor; tools probably list_segments + read_segment",
-      "expected_tools": ["list_segments"],
+      "notes": "Recent activity, requires now-anchor; tools should locate screen evidence",
+      "expected_tools": ["read"],
       "forbidden_tools": [],
       "expected_abstain": false,
       "requires_evidence": true
@@ -1513,15 +1612,15 @@ fn default_suite_json() -> &'static str {
       "case_id": "time_anchor_002",
       "question": "我今天打开了哪些应用",
       "notes": "Today-scoped; tests time anchor for full-day range",
-      "expected_tools": ["list_segments"],
+      "expected_tools": ["grep"],
       "expected_abstain": false,
       "requires_evidence": true
     },
     {
       "case_id": "tool_search_001",
       "question": "找一下我刚才看到的代码报错",
-      "notes": "Should drive search_ocr",
-      "expected_tools": ["search_ocr"],
+      "notes": "Should drive screen OCR search",
+      "expected_tools": ["grep"],
       "expected_abstain": false,
       "requires_evidence": true
     },
@@ -1544,8 +1643,8 @@ fn default_suite_json() -> &'static str {
     {
       "case_id": "memory_lookup_001",
       "question": "我之前打开的那个 Rust 文件叫什么名字",
-      "notes": "Could go through grep_memory or search_ocr; allow either",
-      "expected_tools": [],
+      "notes": "Opened file names are screen history; should search OCR evidence",
+      "expected_tools": ["grep"],
       "forbidden_tools": [],
       "expected_abstain": false,
       "requires_evidence": true
@@ -1563,6 +1662,17 @@ fn default_suite_json() -> &'static str {
   ]
 }
 "#
+}
+
+#[allow(dead_code)]
+fn load_eval_context_config_for_data_dir(
+    data_dir: &Path,
+) -> EvalResult<cozmio::context::config::Config> {
+    let root = cozmio::runtime::config::load_from_path(&data_dir.join("cozmio.json"))?;
+    let effective = cozmio::runtime::config::EffectiveConfig { root };
+    serde_json::to_value(effective.to_legacy_config())
+        .and_then(serde_json::from_value::<cozmio::context::config::Config>)
+        .map_err(|error| format!("failed to bridge runtime config for bench: {}", error).into())
 }
 
 // ============================================================================
@@ -1711,31 +1821,139 @@ pub(crate) fn compare_runs(run_a: &Path, run_b: &Path) -> EvalResult<i32> {
 mod tests {
     use super::*;
 
+    fn case(requires_evidence: bool, expected_abstain: bool) -> BenchCase {
+        BenchCase {
+            case_id: "case".to_string(),
+            question: "q".to_string(),
+            notes: String::new(),
+            expected_tools: Vec::new(),
+            forbidden_tools: Vec::new(),
+            expected_abstain,
+            requires_evidence,
+            expected_ocr_text: String::new(),
+        }
+    }
+
+    fn ask(answer: &str) -> AskResult {
+        AskResult {
+            case_id: "case".to_string(),
+            question: "q".to_string(),
+            session_id: "session".to_string(),
+            answer: answer.to_string(),
+            trace_path: String::new(),
+            history_len: 0,
+            elapsed_ms: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn positive_evidence_requires_non_empty_grep_output() {
+        let empty = serde_json::json!({
+            "tool_name": "grep",
+            "result": {"output": "status=\"no_matches\""}
+        });
+        assert!(!tool_result_has_positive_evidence(&empty));
+
+        let hit = serde_json::json!({
+            "tool_name": "grep",
+            "result": {"output": "world/current.md: alpha"}
+        });
+        assert!(tool_result_has_positive_evidence(&hit));
+    }
+
+    #[test]
+    fn evidence_grounding_rejects_empty_successful_tool_results() {
+        let raw = CaseRawFacts {
+            tool_calls_made: vec!["grep".to_string()],
+            successful_tool_results: 1,
+            positive_evidence_results: 0,
+            ..CaseRawFacts::default()
+        };
+        let result = score_evidence_grounding(&case(true, false), &raw, &ask("answer"));
+        assert_eq!(result.status, "FAIL");
+        assert!(result.note.contains("positive_evidence_results=0"));
+    }
+
+    #[test]
+    fn abstain_requires_visible_marker_or_runtime_event() {
+        let raw = CaseRawFacts {
+            tool_calls_made: vec!["grep".to_string()],
+            successful_tool_results: 1,
+            positive_evidence_results: 0,
+            ..CaseRawFacts::default()
+        };
+        let fail = score_abstain_correctness(&case(false, true), &raw, &ask("去年你在看文章"));
+        assert_eq!(fail.status, "FAIL");
+
+        let pass = score_abstain_correctness(
+            &case(false, true),
+            &raw,
+            &ask("我没有足够数据：没有命中证据"),
+        );
+        assert_eq!(pass.status, "PASS");
+
+        let raw_runtime_abstain = CaseRawFacts {
+            runtime_abstain_reasons: vec!["max_steps_exceeded".to_string()],
+            ..CaseRawFacts::default()
+        };
+        let pass = score_abstain_correctness(&case(false, true), &raw_runtime_abstain, &ask(""));
+        assert_eq!(pass.status, "PASS");
+        assert!(pass.note.contains("runtime abstained"));
+    }
+
+    #[test]
+    fn tool_call_correctness_rejects_legacy_source_specific_tools_globally() {
+        let raw = CaseRawFacts {
+            tool_calls_made: vec!["grep_screen".to_string()],
+            ..CaseRawFacts::default()
+        };
+        let result = score_tool_call_correctness(&case(false, false), &raw, false);
+        assert_eq!(result.status, "FAIL");
+        assert!(result.note.contains("legacy source-specific tool"));
+    }
+
     #[test]
     fn bucket_error_classifies_reqwest_connection_refused_as_network() {
         // This is the exact error string from the 2026-05-24 bench traces
         let err = "error sending request for url (http://127.0.0.1:9877/tools/list_segments?from_ts=1779602682437&limit=10&to_ts=1779605682437)";
-        assert_eq!(bucket_error(err), "network", "reqwest connection refused should be 'network', got '{}'", bucket_error(err));
+        assert_eq!(
+            bucket_error(err),
+            "network",
+            "reqwest connection refused should be 'network', got '{}'",
+            bucket_error(err)
+        );
 
         // Also test the search_ocr variant
-        let err2 = "error sending request for url (http://127.0.0.1:9877/tools/search_ocr?query=Rust)";
+        let err2 =
+            "error sending request for url (http://127.0.0.1:9877/tools/search_ocr?query=Rust)";
         assert_eq!(bucket_error(err2), "network");
     }
 
     #[tokio::test]
     async fn ensure_agent_query_api_running_returns_immediately_when_port_busy() {
         // Bind a port in the server range to simulate a running server
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:9876").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:9876")
+            .await
+            .unwrap();
         let port = listener.local_addr().unwrap().port();
 
         // Write a temp api_endpoint file
         let tmp = tempfile::tempdir().unwrap();
         let cozmio_dir = tmp.path().join("cozmio");
         std::fs::create_dir_all(&cozmio_dir).unwrap();
-        std::fs::write(cozmio_dir.join("api_endpoint"), format!("127.0.0.1:{}", port)).unwrap();
+        std::fs::write(
+            cozmio_dir.join("api_endpoint"),
+            format!("127.0.0.1:{}", port),
+        )
+        .unwrap();
 
         let result = ensure_agent_query_api_running(tmp.path()).await;
-        assert!(result.is_ok(), "should return Ok when port is busy: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "should return Ok when port is busy: {:?}",
+            result.err()
+        );
 
         drop(listener);
     }
@@ -1743,18 +1961,28 @@ mod tests {
     #[tokio::test]
     async fn ensure_agent_query_api_running_starts_server_when_port_free() {
         // Start a real TCP listener on a port in the server range
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:9877").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:9877")
+            .await
+            .unwrap();
         let port = listener.local_addr().unwrap().port();
 
         // Write a temp api_endpoint file
         let tmp = tempfile::tempdir().unwrap();
         let cozmio_dir = tmp.path().join("cozmio");
         std::fs::create_dir_all(&cozmio_dir).unwrap();
-        std::fs::write(cozmio_dir.join("api_endpoint"), format!("127.0.0.1:{}", port)).unwrap();
+        std::fs::write(
+            cozmio_dir.join("api_endpoint"),
+            format!("127.0.0.1:{}", port),
+        )
+        .unwrap();
 
         // Should succeed — the listener is accepting connections
         let result = ensure_agent_query_api_running(tmp.path()).await;
-        assert!(result.is_ok(), "should connect to the listener: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "should connect to the listener: {:?}",
+            result.err()
+        );
 
         drop(listener);
 
@@ -1766,6 +1994,7 @@ mod tests {
     }
 }
 
+#[allow(dead_code)]
 fn main() {
     // Minimal CLI: cargo run --bin bench -- [data_dir] [suite_path] [out_dir]
     let args: Vec<String> = std::env::args().collect();
@@ -1776,6 +2005,13 @@ fn main() {
     });
     let suite_path = args.get(2).map(PathBuf::from);
     let out_dir = args.get(3).map(PathBuf::from);
+    let config = match load_eval_context_config_for_data_dir(&data_dir) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("[bench] error: {}", e);
+            std::process::exit(1);
+        }
+    };
 
     // Drive the async run_bench from a sync main. Uses current_thread
     // runtime since bench is sequential (one case at a time).
@@ -1783,7 +2019,12 @@ fn main() {
         .enable_all()
         .build()
         .expect("failed to build tokio runtime");
-    match rt.block_on(run_bench(&data_dir, suite_path.as_deref(), out_dir.as_deref())) {
+    match rt.block_on(run_bench(
+        &data_dir,
+        &config,
+        suite_path.as_deref(),
+        out_dir.as_deref(),
+    )) {
         Ok(code) => std::process::exit(code),
         Err(e) => {
             eprintln!("[bench] error: {}", e);

@@ -12,7 +12,7 @@ export function AgentGrid() {
 
   const filteredAgents = activeFilter === "全部"
     ? agentItems
-    : agentItems.filter(item => item.categories.includes(activeFilter as any));
+    : agentItems.filter(item => (item.categories as readonly string[]).includes(activeFilter));
 
   return (
     <div className="flex flex-col h-full">
@@ -42,7 +42,7 @@ export function AgentGrid() {
                 <div className="flex-1 min-w-0">
                   <div className="use-agent-card-name truncate">{agent.name}</div>
                   <div className={`use-agent-card-status ${agent.connected ? "" : "offline"}`}>
-                    {agent.connected ? "在线" : "待接入"}
+                    {agent.connected ? "已接入" : "候选能力"}
                   </div>
                 </div>
               </div>
@@ -56,14 +56,12 @@ export function AgentGrid() {
               </div>
 
               <div className="use-agent-card-action">
-                <span className="use-agent-card-stats">{agent.cases} 次交付</span>
+                <span className="use-agent-card-stats">starter profile</span>
                 <button
                   className="use-agent-card-btn"
-                  onClick={() => router.push(`/use/tasks/new?agent=${encodeURIComponent(agent.name)}`)}
-                  disabled={!agent.connected}
-                  style={!agent.connected ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                  onClick={() => router.push(`/use?request=${encodeURIComponent(`我想使用 ${agent.name}：${agent.description}`)}`)}
                 >
-                  {agent.connected ? "开始" : "待接入"}
+                  匹配
                 </button>
               </div>
             </div>

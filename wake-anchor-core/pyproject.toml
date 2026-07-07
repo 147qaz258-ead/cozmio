@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wake-anchor-core"
+version = "0.1.0"
+description = "Offline Wake Anchor Ranking core for Evidence, Anchor, and WakeDecision experiments."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+ml = [
+  "dataclasses-json>=0.6",
+  "sentence-transformers>=3",
+  "bm25s>=0.2",
+  "faiss-cpu>=1.8; platform_system != 'Windows'",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

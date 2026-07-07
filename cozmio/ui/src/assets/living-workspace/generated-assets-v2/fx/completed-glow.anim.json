@@ -1,0 +1,18 @@
+{
+  "unit": "pixel",
+  "sprite": "./completed-glow.sprite.png",
+  "frameSize": [128, 128],
+  "grid": {
+    "columns": 8,
+    "rows": 1
+  },
+  "anchor": [64, 64],
+  "states": {
+    "glow": {
+      "row": 0,
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+      "durationMs": 150,
+      "loop": true
+    }
+  }
+}

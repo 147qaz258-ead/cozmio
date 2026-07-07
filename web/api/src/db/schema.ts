@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, boolean, jsonb, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, boolean, jsonb, pgEnum, integer } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
@@ -11,6 +11,17 @@ export const taskEventTypeEnum = pgEnum("task_event_type", ["created", "status_c
 export const platformEnum = pgEnum("platform", ["windows", "macos", "linux"]);
 export const accessLevelEnum = pgEnum("access_level", ["public", "beta", "desktop", "hardware"]);
 export const publishStatusEnum = pgEnum("publish_status", ["draft", "published"]);
+export const agentProfileStatusEnum = pgEnum("agent_profile_status", ["draft", "active", "hidden", "disabled"]);
+export const agentConnectionStatusEnum = pgEnum("agent_connection_status", ["online", "offline", "manual", "unknown"]);
+export const agentEndpointKindEnum = pgEnum("agent_endpoint_kind", ["internal", "manual", "openrouter", "a2a", "external_url"]);
+export const agentMatchRunStatusEnum = pgEnum("agent_match_run_status", ["preview", "completed", "claimed", "failed", "expired"]);
+export const agentMatchProviderStatusEnum = pgEnum("agent_match_provider_status", [
+  "not_run",
+  "provider_success",
+  "provider_error",
+  "local_fallback",
+]);
+export const aiProviderRunStatusEnum = pgEnum("ai_provider_run_status", ["success", "error", "fallback"]);
 
 // Tables
 export const users = pgTable("users", {
@@ -142,4 +153,72 @@ export const posts = pgTable("posts", {
   publishedAt: timestamp("published_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const agentProfiles = pgTable("agent_profiles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  slug: text("slug").unique().notNull(),
+  name: text("name").notNull(),
+  summary: text("summary").notNull(),
+  category: text("category").default("general").notNull(),
+  tags: jsonb("tags").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  capabilities: jsonb("capabilities").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  limitations: jsonb("limitations").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  exampleTasks: jsonb("example_tasks").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  status: agentProfileStatusEnum("status").default("active").notNull(),
+  connectionStatus: agentConnectionStatusEnum("connection_status").default("unknown").notNull(),
+  endpointKind: agentEndpointKindEnum("endpoint_kind").default("manual").notNull(),
+  endpointUrl: text("endpoint_url"),
+  a2aCardJson: jsonb("a2a_card_json").$type<Record<string, unknown>>(),
+  source: text("source").default("starter").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const agentMatchRuns = pgTable("agent_match_runs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  anonymousClaimTokenHash: text("anonymous_claim_token_hash").unique(),
+  requestText: text("request_text").notNull(),
+  source: text("source").default("unknown").notNull(),
+  status: agentMatchRunStatusEnum("status").default("preview").notNull(),
+  providerStatus: agentMatchProviderStatusEnum("provider_status").default("not_run").notNull(),
+  localFallback: boolean("local_fallback").default(false).notNull(),
+  provider: text("provider"),
+  model: text("model"),
+  previewPayloadJson: jsonb("preview_payload_json").$type<Record<string, unknown>>(),
+  fullPayloadJson: jsonb("full_payload_json").$type<Record<string, unknown>>(),
+  claimedAt: timestamp("claimed_at"),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const agentMatchCandidates = pgTable("agent_match_candidates", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  matchRunId: uuid("match_run_id").references(() => agentMatchRuns.id, { onDelete: "cascade" }).notNull(),
+  agentProfileId: uuid("agent_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
+  rank: integer("rank").notNull(),
+  score: integer("score").notNull(),
+  confidence: text("confidence").default("medium").notNull(),
+  reasons: jsonb("reasons").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  limits: jsonb("limits").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+  nextAction: text("next_action").default("create_task").notNull(),
+  profileSnapshot: jsonb("profile_snapshot").$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const aiProviderRuns = pgTable("ai_provider_runs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  matchRunId: uuid("match_run_id").references(() => agentMatchRuns.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  status: aiProviderRunStatusEnum("status").notNull(),
+  latencyMs: integer("latency_ms"),
+  inputHash: text("input_hash").notNull(),
+  rawOutput: text("raw_output"),
+  parsedOutputJson: jsonb("parsed_output_json").$type<Record<string, unknown>>(),
+  errorMessage: text("error_message"),
+  auditMetadata: jsonb("audit_metadata").$type<Record<string, unknown>>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });

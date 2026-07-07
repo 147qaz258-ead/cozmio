@@ -1,0 +1,12 @@
+{
+  "switch_count_threshold": 8,
+  "switch_count_threshold_derived_from": "锚点场景：5 分钟内 3 窗口切换 ≥ 8 次",
+  "dwell_seconds_threshold": 120,
+  "dwell_seconds_threshold_derived_from": "锚点场景：窗口停留 > 2 分钟",
+  "text_delta_low_threshold": 50,
+  "text_delta_low_threshold_derived_from": "文本变化低于 50 字节 = 无产出",
+  "scroll_stall_threshold": 30,
+  "scroll_stall_threshold_derived_from": "滚动停滞超过 30 秒 = 可能卡住",
+  "idle_after_burst_threshold": 10,
+  "idle_after_burst_threshold_derived_from": "密集操作后静止超过 10 秒 = 可能完成了一段工作"
+}

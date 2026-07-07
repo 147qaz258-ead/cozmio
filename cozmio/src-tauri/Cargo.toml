@@ -1,6 +1,6 @@
 [package]
 name = "cozmio"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 default-run = "cozmio"
 autobins = false
@@ -18,8 +18,30 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
-cozmio_core = { path = "../cozmio_core" }
-cozmio_memory = { path = "../cozmio_memory", default-features = false, features = ["fastembed"] }
+cozmio_core = { path = "../core" }
+cozmio_memory = { path = "../memory", default-features = false, features = ["fastembed"] }
+cozmio_consolidation = { path = "../consolidation" }
+cozmio_context = { path = "../context" }
+cozmio_coordinator = { path = "../coordinator" }
+cozmio_curator = { path = "../curator" }
+cozmio_eval = { path = "../eval", features = ["tauri"] }
+cozmio_executors = { path = "../executors" }
+cozmio_fact_stream = { path = "../fact_stream" }
+cozmio_hooks = { path = "../hooks" }
+cozmio_mcp = { path = "../mcp" }
+cozmio_observer = { path = "../observer" }
+cozmio_perception = { path = "../perception" }
+cozmio_query = { path = "../query" }
+cozmio_recall = { path = "../recall" }
+cozmio_skills = { path = "../skills" }
+cozmio_sources = { path = "../sources" }
+cozmio_subagent = { path = "../subagent" }
+cozmio_tools = { path = "../tools" }
+cozmio_world = { path = "../world" }
+cozmio_injective = { path = "../injective" }
+cozmio_judgment = { path = "../judgment" }
+cozmio_foreground = { path = "../foreground" }
+relay-client = { path = "../executors/relay-client" }
 reqwest = { version = "0.12", features = ["json", "blocking"] }
 tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -27,10 +49,20 @@ log = "0.4"
 env_logger = "0.11"
 dirs = "5"
 regex = "1"
-relay-client = { path = "../relay-client" }
 windows = { version = "0.58", features = [
     "Data_Xml_Dom",
     "UI_Notifications",
+    "Media_Ocr",
+    "Globalization",
+    "Storage",
+    "Storage_Streams",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Win32_UI_Accessibility",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
 ] }
 winrt-notification = "0.5"
 sha256 = "1.5"
@@ -49,24 +81,21 @@ git2 = { version = "0.19", default-features = false }
 clap = { version = "4", features = ["derive"] }
 async-trait = "0.1"
 once_cell = "1"
+thiserror = "2"
+tracing = "0.1"
+url = "2"
+rand = "0.8"
+urlencoding = "2"
 
 [dev-dependencies]
 serial_test = "3"
 tempfile = "3"
-cozmio_model = { path = "../cozmio_model" }
+filetime = "0.2"
+cozmio_storage = { path = "../storage" }
 
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-
-# Legacy v0 popup loop (main_loop -> model_client /api/generate ->
-# autonomy budget gate -> popup_tool -> decision_queue). Off by default.
-# This loop competes with the recall_agent /api/chat path for the single
-# local ollama instance, causing GGML_ASSERT OOM crashes on a single 6GB
-# GPU. Keep code in tree (per b-class-disposition-final-report Step 2
-# pending) but do not spawn the loop unless this feature is on.
-# To re-enable: cargo run --features legacy_popup_loop
-legacy_popup_loop = []
 
 # Single-GPU policy: OCR runs on CPU by default so ollama owns the GPU.
 # Enable this on machines with >=8 GiB VRAM where OCR + LLM can coexist on
@@ -74,6 +103,10 @@ legacy_popup_loop = []
 # this flag only flips which backend the production candidate selectors
 # request. To re-enable GPU OCR: cargo build --features ocr_gpu
 ocr_gpu = []
+
+# Memory-shape telemetry: logs recall selection rates and age distributions.
+# Enable with: cargo build --features memory_shape_telemetry
+memory_shape_telemetry = []
 
 # Headless eval CLI — runs the recall agent without the Tauri desktop app.
 # Build with: cargo build --bin cozmio-eval
@@ -93,3 +126,13 @@ path = "src/bin/cozmio_eval.rs"
 [[bin]]
 name = "resource-status"
 path = "src/bin/resource_status.rs"
+
+[[bin]]
+name = "curator-spool-fixture"
+path = "src/bin/curator_spool_fixture.rs"
+
+
+
+[[bin]]
+name = "latent-world-fixture"
+path = "src/bin/latent_world_fixture.rs"

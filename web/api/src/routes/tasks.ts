@@ -1,7 +1,7 @@
 import { FastifyInstance } from "fastify";
 import { eq, desc, and, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { tasks, taskEvents, sessions, users } from "../db/schema.js";
+import { agentMatchCandidates, agentMatchRuns, agentProfiles, tasks, taskEvents, sessions, users } from "../db/schema.js";
 import { validateSession } from "../services/session.js";
 import { runCloudTask } from "../services/executor.js";
 import { ok, error, paginated } from "../lib/response.js";
@@ -84,6 +84,97 @@ export async function tasksRoutes(app: FastifyInstance) {
     runCloudTask(task.id).catch(console.error);
 
     return ok({ id: task.id, status: task.status });
+  });
+
+  // POST /api/tasks/from-agent-match — create a task from an owned match result.
+  app.post("/from-agent-match", { preHandler: [authMiddleware] }, async (request: any, reply) => {
+    const { matchRunId, agentProfileId, candidateId, title } = request.body as {
+      matchRunId?: string;
+      agentProfileId?: string;
+      candidateId?: string;
+      title?: string;
+    };
+
+    if (!matchRunId || (!agentProfileId && !candidateId)) {
+      return reply.status(400).send({
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "matchRunId and agentProfileId or candidateId are required" },
+      });
+    }
+
+    const [run] = await db
+      .select()
+      .from(agentMatchRuns)
+      .where(and(eq(agentMatchRuns.id, matchRunId), eq(agentMatchRuns.userId, request.user.id)))
+      .limit(1);
+
+    if (!run) {
+      return reply.status(403).send({ ok: false, error: { code: "FORBIDDEN", message: "Match run is not available" } });
+    }
+
+    const candidateConditions = [eq(agentMatchCandidates.matchRunId, matchRunId)];
+    if (candidateId) candidateConditions.push(eq(agentMatchCandidates.id, candidateId));
+    if (agentProfileId) candidateConditions.push(eq(agentMatchCandidates.agentProfileId, agentProfileId));
+
+    const [candidate] = await db
+      .select()
+      .from(agentMatchCandidates)
+      .where(and(...candidateConditions))
+      .limit(1);
+
+    if (!candidate || !candidate.agentProfileId) {
+      return reply.status(400).send({
+        ok: false,
+        error: { code: "VALIDATION_ERROR", message: "Selected profile is not part of this match run" },
+      });
+    }
+
+    const [profile] = await db.select().from(agentProfiles).where(eq(agentProfiles.id, candidate.agentProfileId)).limit(1);
+    const shareToken = nanoid(16);
+    const safeTitle = title?.trim() || `Agent match: ${profile?.name ?? candidate.agentProfileId}`;
+
+    const [task] = await db
+      .insert(tasks)
+      .values({
+        userId: request.user.id,
+        email: request.user.email,
+        title: safeTitle,
+        prompt: run.requestText,
+        sourceType: "agent_match",
+        status: "submitted",
+        shareToken,
+        resultPayload: {
+          sourceType: "agent_match",
+          matchRunId: run.id,
+          agentProfileId: candidate.agentProfileId,
+          candidateId: candidate.id,
+          providerStatus: run.providerStatus,
+          localFallback: run.localFallback,
+          candidate: {
+            rank: candidate.rank,
+            score: candidate.score,
+            confidence: candidate.confidence,
+            reasons: candidate.reasons,
+            limits: candidate.limits,
+            nextAction: candidate.nextAction,
+            profileSnapshot: candidate.profileSnapshot,
+          },
+        },
+      })
+      .returning();
+
+    await db.insert(taskEvents).values({
+      taskId: task.id,
+      eventType: "created",
+      message: "Task created from an Agent match. No external Agent execution has been started.",
+      metadata: {
+        matchRunId: run.id,
+        agentProfileId: candidate.agentProfileId,
+        candidateId: candidate.id,
+      },
+    });
+
+    return ok({ id: task.id, status: task.status, matchRunId: run.id, agentProfileId: candidate.agentProfileId });
   });
 
   // GET /api/tasks/:id — 任务详情

@@ -1,0 +1,117 @@
+{
+  "id": "living-workspace-generated-assets-v2",
+  "version": 2,
+  "status": "runtime_asset_pack",
+  "unit": "pixel",
+  "purpose": "Layered 2.5D Living Workspace runtime pack: scene base, transparent rails, slot shells, dynamic workstation forms, agent sprites, and workflow effects.",
+  "layout": "./scene/scene.layout.json",
+  "runtimeRules": [
+    "Do not use a whole-office preview image as the runtime scene background.",
+    "Render floor-base.png and path-rails.png as separate scene layers.",
+    "Render each workstation as slot shell plus current form layer plus optional agent and fx layers.",
+    "A slot id is a spatial anchor only; the active form is runtime state, not a slot default.",
+    "Keep validation previews as review artifacts, not runtime backgrounds."
+  ],
+  "assets": {
+    "scene": {
+      "floorBase": {
+        "file": "./scene/floor-base.png",
+        "size": [1536, 1024],
+        "alpha": false
+      },
+      "pathRails": {
+        "file": "./scene/path-rails.png",
+        "size": [1536, 1024],
+        "alpha": true
+      }
+    },
+    "workstations": {
+      "slots": {
+        "slot-a": "./workstations/slots/slot-a.shell.png",
+        "slot-b": "./workstations/slots/slot-b.shell.png",
+        "slot-c": "./workstations/slots/slot-c.shell.png",
+        "slot-d": "./workstations/slots/slot-d.shell.png",
+        "slot-e": "./workstations/slots/slot-e.shell.png",
+        "slot-f": "./workstations/slots/slot-f.shell.png"
+      },
+      "forms": {
+        "browser": {
+          "layers": "./workstations/forms/browser.layers.png",
+          "anim": "./workstations/forms/browser.anim.json"
+        },
+        "code": {
+          "layers": "./workstations/forms/code.layers.png",
+          "anim": "./workstations/forms/code.anim.json"
+        },
+        "design": {
+          "layers": "./workstations/forms/design.layers.png",
+          "anim": "./workstations/forms/design.anim.json"
+        },
+        "file": {
+          "layers": "./workstations/forms/file.layers.png",
+          "anim": "./workstations/forms/file.anim.json"
+        },
+        "terminal": {
+          "layers": "./workstations/forms/terminal.layers.png",
+          "anim": "./workstations/forms/terminal.anim.json"
+        },
+        "docs": {
+          "layers": "./workstations/forms/docs.layers.png",
+          "anim": "./workstations/forms/docs.anim.json"
+        }
+      }
+    },
+    "agents": {
+      "worker": {
+        "sprite": "./agents/worker.sprite.png",
+        "anim": "./agents/worker.anim.json"
+      },
+      "marvis": {
+        "sprite": "./agents/marvis.sprite.png",
+        "anim": "./agents/marvis.anim.json"
+      }
+    },
+    "fx": {
+      "anchorPulse": {
+        "sprite": "./fx/anchor-pulse.sprite.png",
+        "anim": "./fx/anchor-pulse.anim.json"
+      },
+      "completedGlow": {
+        "sprite": "./fx/completed-glow.sprite.png",
+        "anim": "./fx/completed-glow.anim.json"
+      },
+      "floatingTaskParticles": {
+        "sprite": "./fx/floating-task-particles.sprite.png",
+        "anim": "./fx/floating-task-particles.anim.json"
+      },
+      "handoffToken": {
+        "sprite": "./fx/handoff-token.sprite.png",
+        "anim": "./fx/handoff-token.anim.json"
+      },
+      "pathToken": {
+        "sprite": "./fx/path-token.sprite.png",
+        "anim": "./fx/path-token.anim.json"
+      },
+      "screenScanline": {
+        "sprite": "./fx/screen-scanline.sprite.png",
+        "anim": "./fx/screen-scanline.anim.json"
+      },
+      "statusRing": {
+        "sprite": "./fx/status-ring.sprite.png",
+        "anim": "./fx/status-ring.anim.json"
+      },
+      "warningErrorPulse": {
+        "sprite": "./fx/warning-error-pulse.sprite.png",
+        "anim": "./fx/warning-error-pulse.anim.json"
+      },
+      "workflowFx": {
+        "sprite": "./fx/workflow-fx.sprite.png",
+        "anim": "./fx/workflow-fx.anim.json"
+      }
+    },
+    "validation": {
+      "alignmentPreview": "./validation/alignment-preview.png",
+      "contactSheet": "./validation/asset-contact-sheet.png"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "living-workspace-directional-pixel-v1",
+  "status": "visual_direction_preview",
+  "purpose": "Fix workstation orientation mismatch from the earlier same-facing atlas and replace the abstract code-generated scene direction.",
+  "preview": "./workspace-directional-preview-v1.png",
+  "assets": {
+    "directional_workstations": {
+      "file": "./workstation-directional-atlas-v1.png",
+      "source_chroma": "./workstation-directional-atlas-v1-chroma.png",
+      "grid": { "rows": 6, "columns": 4 },
+      "rows": [
+        { "form": "browser", "orientation": "down-right" },
+        { "form": "code", "orientation": "down-left" },
+        { "form": "design", "orientation": "right-down-right" },
+        { "form": "file", "orientation": "left-down-left" },
+        { "form": "terminal", "orientation": "up-right" },
+        { "form": "docs", "orientation": "up-left" }
+      ],
+      "columns": ["idle", "working_a", "working_b", "handoff_or_complete"]
+    }
+  },
+  "runtime_rules": [
+    "Use this as a cuttable directional sprite atlas, not as one flat scene image.",
+    "The current code-generated SVG/CSS workstation visuals should be removed after the approved pixel assets are wired.",
+    "Each room orientation must match its position around the Marvis hub instead of mirroring one source sprite everywhere."
+  ]
+}

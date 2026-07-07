@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cozmio UI Demo v2</title>
+<style>
+/* === Reset & Base === */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  background: #faf8f3;
+  color: #1f1f1f;
+  height: 100vh;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.app { display: flex; height: 100vh; }
+
+/* ======================= SIDEBAR ======================= */
+.sidebar {
+  width: 220px; min-width: 220px;
+  background: #f3f1ec;
+  border-right: 1px solid #ded8ce;
+  display: flex; flex-direction: column;
+  user-select: none;
+}
+
+.sidebar-brand {
+  padding: 14px 16px 10px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid #e8e0d0;
+}
+.sidebar-brand-mark {
+  width: 28px; height: 28px;
+  background: #1f1f1f; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  color: #faf8f3; font-weight: 700; font-size: 14px;
+}
+.sidebar-brand-text { font-weight: 600; font-size: 15px; letter-spacing: -0.3px; }
+
+/* Sidebar groups */
+.sidebar-group { padding: 10px 8px 4px; flex-shrink: 0; }
+.sidebar-group-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+  color: #a1a1a6; padding: 0 8px 5px; font-weight: 500;
+}
+
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; border-radius: 8px; cursor: pointer;
+  transition: background 0.15s;
+  font-size: 13.5px; color: #48484a; margin-bottom: 2px;
+}
+.nav-item:hover { background: #e8e0d0; color: #1f1f1f; }
+.nav-item.active { background: #1f1f1f; color: #faf8f3; }
+.nav-item.active .nav-icon svg { stroke: #faf8f3; }
+
+.nav-icon {
+  width: 18px; height: 18px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.nav-icon svg {
+  width: 18px; height: 18px;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.new-chat-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 9px 12px; border-radius: 10px;
+  background: #1f1f1f; color: #faf8f3;
+  font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: background 0.15s; margin-bottom: 6px;
+  border: none; width: 100%;
+}
+.new-chat-btn:hover { background: #3a3a3c; }
+.new-chat-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+/* Divider between groups */
+.sidebar-divider { height: 1px; background: #ded8ce; margin: 2px 16px 6px; }
+
+/* Dynamic content (history) */
+.sidebar-content {
+  flex: 1; overflow-y: auto; padding: 2px 8px;
+}
+.sidebar-content-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+  color: #a1a1a6; padding: 4px 8px 5px; font-weight: 500;
+}
+.history-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border-radius: 8px; cursor: pointer;
+  transition: background 0.15s;
+  font-size: 13px; color: #636366; margin-bottom: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.history-item:hover { background: #e8e0d0; color: #1f1f1f; }
+.history-item.active { background: #e8e0d0; color: #1f1f1f; font-weight: 500; }
+.history-dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: #c7c7cc; flex-shrink: 0;
+}
+.history-dot.recent { background: #0a84ff; }
+.history-dot.yesterday { background: #ff9f0a; }
+
+/* Pinned bottom */
+.sidebar-bottom {
+  padding: 6px 8px; border-top: 1px solid #ded8ce; flex-shrink: 0;
+}
+
+/* ======================= MAIN CONTENT ======================= */
+.main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.page { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+.page.active { display: flex; }
+
+/* ======================= PAGE: CHAT ======================= */
+.status-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 24px; border-bottom: 1px solid #e8e0d0;
+  background: #faf8f3; flex-shrink: 0;
+}
+.agent-avatar {
+  width: 36px; height: 36px; border-radius: 50%;
+  background: #e8e0d0; display: flex; align-items: center; justify-content: center;
+  position: relative; flex-shrink: 0;
+}
+.agent-avatar-emoji { font-size: 20px; }
+.agent-status-dot {
+  position: absolute; bottom: 0; right: 0;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #34c759; border: 2px solid #faf8f3;
+}
+.agent-status-dot.thinking { background: #0a84ff; animation: pulse 1.5s infinite; }
+.agent-status-dot.idle { background: #8e8e93; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+.status-info { display: flex; flex-direction: column; gap: 2px; }
+.status-label { font-size: 13px; font-weight: 500; color: #1f1f1f; }
+.status-detail { font-size: 11.5px; color: #8e8e93; }
+
+/* Progressive disclosure icons */
+.status-icons { display: flex; gap: 4px; margin-left: auto; }
+.status-icon-btn {
+  width: 32px; height: 32px; border-radius: 8px;
+  border: 1px solid #e8e0d0; background: #faf8f3;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: all 0.15s; position: relative;
+}
+.status-icon-btn:hover { background: #e8e0d0; border-color: #d1c9b8; }
+.status-icon-btn svg {
+  width: 16px; height: 16px; fill: none; stroke: #636366;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.status-icon-btn:hover svg { stroke: #1f1f1f; }
+.status-icon-btn .badge {
+  position: absolute; top: -3px; right: -3px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #ff3b30; color: white; font-size: 9px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px solid #faf8f3;
+}
+
+/* Notification banner */
+.notification-banner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 24px; background: #fff8e1;
+  border-bottom: 1px solid #ffe082; font-size: 13px; flex-shrink: 0;
+}
+.notification-banner-icon { font-size: 16px; }
+.notification-banner-text { flex: 1; color: #5d4037; }
+.notification-banner-btn {
+  padding: 4px 12px; border-radius: 6px;
+  font-size: 12px; font-weight: 500; cursor: pointer;
+  border: none; transition: background 0.15s;
+}
+.notification-banner-btn.primary { background: #1f1f1f; color: #faf8f3; }
+.notification-banner-btn.primary:hover { background: #3a3a3c; }
+.notification-banner-btn.secondary { background: transparent; color: #636366; }
+.notification-banner-btn.secondary:hover { background: #e8e0d0; }
+
+/* Task proposal inline */
+.task-proposal {
+  margin: 12px 24px; background: #f0f7ff;
+  border: 1px solid #b8d4f0; border-radius: 10px;
+  padding: 14px 16px; flex-shrink: 0;
+}
+.task-proposal-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.task-proposal-icon { font-size: 16px; }
+.task-proposal-title { font-size: 13px; font-weight: 500; color: #1a56a0; }
+.task-proposal-body { font-size: 13px; color: #3a6fa8; margin-bottom: 10px; }
+.task-proposal-actions { display: flex; gap: 6px; }
+.task-proposal-btn {
+  padding: 5px 14px; border-radius: 6px;
+  font-size: 12px; font-weight: 500; cursor: pointer;
+  border: none; transition: background 0.15s;
+}
+.task-proposal-btn.accept { background: #0a84ff; color: white; }
+.task-proposal-btn.accept:hover { background: #0070e0; }
+.task-proposal-btn.edit { background: #e8e0d0; color: #1f1f1f; }
+.task-proposal-btn.edit:hover { background: #d1c9b8; }
+.task-proposal-btn.decline { background: transparent; color: #8e8e93; }
+.task-proposal-btn.decline:hover { background: #e8e0d0; }
+
+/* Chat area */
+.chat-area {
+  flex: 1; overflow-y: auto; padding: 20px 24px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.message { max-width: 680px; }
+.message.user { align-self: flex-end; }
+.message.assistant { align-self: flex-start; }
+.message-bubble {
+  padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.6;
+}
+.message.user .message-bubble { background: #1f1f1f; color: #faf8f3; border-bottom-right-radius: 4px; }
+.message.assistant .message-bubble { background: #f0ece4; color: #1f1f1f; border-bottom-left-radius: 4px; }
+.message-label { font-size: 11px; color: #8e8e93; margin-bottom: 4px; font-weight: 500; }
+.message.user .message-label { text-align: right; }
+
+.step-indicator { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 12.5px; color: #8e8e93; }
+.step-indicator svg { width: 14px; height: 14px; fill: none; stroke: #8e8e93; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.step-indicator.done svg { stroke: #34c759; }
+.step-indicator.done { color: #34c759; }
+.step-indicator.running svg { stroke: #0a84ff; animation: spin 1s linear infinite; }
+.step-indicator.running { color: #0a84ff; }
+@keyframes spin { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+
+/* Input */
+.input-area { padding: 12px 24px 16px; border-top: 1px solid #e8e0d0; background: #faf8f3; flex-shrink: 0; }
+.input-box {
+  display: flex; align-items: flex-end; gap: 8px;
+  background: white; border: 1px solid #ded8ce;
+  border-radius: 12px; padding: 10px 14px; transition: border-color 0.15s;
+}
+.input-box:focus-within { border-color: #0a84ff; }
+.input-box textarea {
+  flex: 1; border: none; outline: none; font-family: inherit;
+  font-size: 14px; line-height: 1.5; resize: none;
+  min-height: 20px; max-height: 120px; background: transparent; color: #1f1f1f;
+}
+.input-box textarea::placeholder { color: #c7c7cc; }
+.input-send {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: #1f1f1f; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; transition: background 0.15s;
+}
+.input-send:hover { background: #3a3a3c; }
+.input-send svg { width: 16px; height: 16px; fill: none; stroke: #faf8f3; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ======================= PAGE: OFFICE ======================= */
+.office-page { background: #faf8f3; }
+.office-header {
+  padding: 20px 28px 16px; border-bottom: 1px solid #e8e0d0; flex-shrink: 0;
+}
+.office-title { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+.office-subtitle { font-size: 13px; color: #8e8e93; }
+.office-strip {
+  display: flex; gap: 16px; padding: 14px 28px;
+  border-bottom: 1px solid #f0ece4; flex-shrink: 0;
+}
+.office-strip-item { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #636366; }
+.office-strip-dot { width: 8px; height: 8px; border-radius: 50%; }
+.office-strip-dot.green { background: #34c759; }
+.office-strip-dot.blue { background: #0a84ff; }
+.office-strip-dot.gray { background: #8e8e93; }
+.office-strip-count { font-weight: 600; color: #1f1f1f; }
+
+.office-body { flex: 1; overflow-y: auto; padding: 20px 28px; display: flex; gap: 20px; }
+
+/* Agent stations grid */
+.office-stations { flex: 1; }
+.office-stations-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
+}
+.station-card {
+  background: white; border: 1px solid #e8e0d0; border-radius: 12px;
+  padding: 16px; cursor: pointer; transition: all 0.15s;
+}
+.station-card:hover { border-color: #c7bfb0; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+.station-card.selected { border-color: #0a84ff; box-shadow: 0 0 0 1px #0a84ff; }
+.station-card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.station-card-icon {
+  width: 36px; height: 36px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center; font-size: 18px;
+}
+.station-card-icon.blue { background: #e8f0fe; }
+.station-card-icon.green { background: #e6f4ea; }
+.station-card-icon.gray { background: #f0ece4; }
+.station-card-name { font-weight: 500; font-size: 14px; }
+.station-card-role { font-size: 11.5px; color: #8e8e93; }
+.station-card-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 500;
+}
+.station-card-status.online { background: #e6f4ea; color: #1e7e34; }
+.station-card-status.running { background: #e8f0fe; color: #1557b0; }
+.station-card-status.offline { background: #f0ece4; color: #636366; }
+.station-card-status-dot { width: 6px; height: 6px; border-radius: 50%; }
+.station-card-status.online .station-card-status-dot { background: #34c759; }
+.station-card-status.running .station-card-status-dot { background: #0a84ff; }
+.station-card-status.offline .station-card-status-dot { background: #8e8e93; }
+
+/* Side drawer */
+.office-drawer {
+  width: 0; overflow: hidden;
+  background: white; border-left: 1px solid #e8e0d0;
+  transition: width 0.25s ease; flex-shrink: 0;
+}
+.office-drawer.open { width: 320px; }
+.drawer-content { width: 320px; padding: 20px; }
+.drawer-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.drawer-title { font-size: 15px; font-weight: 600; }
+.drawer-close {
+  width: 28px; height: 28px; border-radius: 50%; border: none;
+  background: #f0ece4; cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.drawer-close:hover { background: #e8e0d0; }
+.drawer-close svg { width: 14px; height: 14px; fill: none; stroke: #636366; stroke-width: 2; stroke-linecap: round; }
+
+.drawer-section { margin-bottom: 16px; }
+.drawer-section-title { font-size: 11px; font-weight: 600; color: #8e8e93; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+.drawer-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; border-bottom: 1px solid #f0ece4; }
+.drawer-row:last-child { border-bottom: none; }
+.drawer-row-label { color: #636366; }
+.drawer-row-value { font-weight: 500; }
+
+.drawer-session-item {
+  padding: 8px 0; border-bottom: 1px solid #f0ece4; cursor: pointer;
+}
+.drawer-session-item:hover { background: #faf8f3; margin: 0 -8px; padding: 8px; border-radius: 6px; }
+.drawer-session-item:last-child { border-bottom: none; }
+.drawer-session-title { font-size: 13px; font-weight: 500; }
+.drawer-session-meta { font-size: 11.5px; color: #8e8e93; }
+
+/* ======================= PAGE: SKILLS ======================= */
+.skills-page { background: #faf8f3; }
+.skills-header {
+  padding: 20px 28px 16px; border-bottom: 1px solid #e8e0d0; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.skills-title { font-size: 20px; font-weight: 600; }
+.skills-search {
+  padding: 8px 14px; border-radius: 8px; border: 1px solid #ded8ce;
+  font-size: 13px; width: 220px; outline: none; background: white;
+  transition: border-color 0.15s;
+}
+.skills-search:focus { border-color: #0a84ff; }
+.skills-search::placeholder { color: #c7c7cc; }
+
+.skills-body { flex: 1; overflow-y: auto; padding: 24px 28px; }
+
+.skills-section { margin-bottom: 28px; }
+.skills-section-title { font-size: 13px; font-weight: 600; color: #8e8e93; margin-bottom: 14px; }
+
+.skills-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.skill-card {
+  background: white; border: 1px solid #e8e0d0; border-radius: 14px;
+  padding: 20px; transition: all 0.15s;
+}
+.skill-card:hover { border-color: #c7bfb0; box-shadow: 0 4px 16px rgba(0,0,0,0.06); transform: translateY(-1px); }
+.skill-card-header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.skill-card-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+}
+.skill-card-icon.blue { background: #e8f0fe; }
+.skill-card-icon.purple { background: #f3e8fd; }
+.skill-card-icon.green { background: #e6f4ea; }
+.skill-card-icon.orange { background: #fef3e2; }
+.skill-card-icon.gray { background: #f0ece4; }
+.skill-card-info { flex: 1; }
+.skill-card-name { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.skill-card-provider { font-size: 11.5px; color: #8e8e93; }
+.skill-card-desc { font-size: 13px; color: #636366; line-height: 1.5; margin-bottom: 14px; }
+.skill-card-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+.skill-tag {
+  padding: 2px 8px; border-radius: 4px; font-size: 11px;
+  background: #f0ece4; color: #636366;
+}
+.skill-card-action {
+  width: 100%; padding: 8px; border-radius: 8px;
+  font-size: 13px; font-weight: 500; cursor: pointer;
+  border: none; transition: all 0.15s;
+}
+.skill-card-action.install { background: #1f1f1f; color: #faf8f3; }
+.skill-card-action.install:hover { background: #3a3a3c; }
+.skill-card-action.installed { background: #34c759; color: white; }
+.skill-card-action.installing { background: #0a84ff; color: white; }
+
+/* ======================= PAGE: DEVICE ======================= */
+.device-page { background: #faf8f3; }
+.device-header {
+  padding: 20px 28px 16px; border-bottom: 1px solid #e8e0d0;
+  display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+}
+.device-header-visual {
+  width: 56px; height: 56px; border-radius: 14px;
+  background: #e8e0d0; display: flex; align-items: center; justify-content: center;
+  font-size: 28px;
+}
+.device-header-info { flex: 1; }
+.device-header-name { font-size: 20px; font-weight: 600; }
+.device-header-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: #8e8e93; margin-top: 2px;
+}
+.device-header-dot { width: 8px; height: 8px; border-radius: 50%; }
+.device-header-dot.online { background: #34c759; }
+.device-header-dot.offline { background: #8e8e93; }
+.device-header-actions { display: flex; gap: 8px; }
+.device-btn {
+  padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 500;
+  cursor: pointer; border: none; transition: all 0.15s;
+}
+.device-btn.primary { background: #1f1f1f; color: #faf8f3; }
+.device-btn.primary:hover { background: #3a3a3c; }
+.device-btn.secondary { background: white; color: #1f1f1f; border: 1px solid #ded8ce; }
+.device-btn.secondary:hover { background: #f0ece4; }
+
+.device-body { flex: 1; overflow-y: auto; padding: 20px 28px; }
+.device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.device-stat-card {
+  background: white; border: 1px solid #e8e0d0; border-radius: 10px;
+  padding: 14px;
+}
+.device-stat-label { font-size: 11.5px; color: #8e8e93; margin-bottom: 6px; }
+.device-stat-value { font-size: 22px; font-weight: 600; }
+.device-stat-value.good { color: #34c759; }
+.device-stat-value.warn { color: #ff9f0a; }
+.device-stat-value.off { color: #8e8e93; }
+.device-stat-unit { font-size: 13px; font-weight: 400; color: #8e8e93; }
+
+.device-section { margin-bottom: 20px; }
+.device-section-title { font-size: 13px; font-weight: 600; color: #8e8e93; margin-bottom: 10px; }
+.device-session-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px; background: white; border: 1px solid #e8e0d0;
+  border-radius: 8px; margin-bottom: 8px; cursor: pointer;
+  transition: all 0.15s;
+}
+.device-session-item:hover { border-color: #c7bfb0; }
+.device-session-icon { font-size: 18px; }
+.device-session-info { flex: 1; }
+.device-session-name { font-size: 13px; font-weight: 500; }
+.device-session-meta { font-size: 11.5px; color: #8e8e93; }
+.device-session-action { font-size: 12px; color: #0a84ff; font-weight: 500; }
+
+/* ======================= POPOVERS ======================= */
+.popover-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 100; display: none; }
+.popover-overlay.show { display: block; }
+.popover {
+  position: absolute; background: white;
+  border: 1px solid #ded8ce; border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.12); padding: 16px;
+  min-width: 260px; max-width: 340px; z-index: 101; display: none;
+}
+.popover.show { display: block; }
+.popover-title { font-size: 12px; font-weight: 600; color: #8e8e93; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
+.popover-item { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #f0ece4; font-size: 13px; }
+.popover-item:last-child { border-bottom: none; }
+.popover-item-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.popover-item-dot.green { background: #34c759; }
+.popover-item-dot.blue { background: #0a84ff; }
+.popover-item-dot.gray { background: #8e8e93; }
+.popover-item-dot.orange { background: #ff9f0a; }
+.popover-item-label { flex: 1; color: #1f1f1f; }
+.popover-item-status { font-size: 11.5px; color: #8e8e93; }
+
+/* ======================= SETTINGS OVERLAY ======================= */
+.settings-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.3); z-index: 200;
+  display: none; align-items: center; justify-content: center;
+}
+.settings-overlay.show { display: flex; }
+.settings-panel {
+  background: white; border-radius: 16px;
+  width: 500px; max-height: 80vh; overflow-y: auto;
+  box-shadow: 0 16px 64px rgba(0,0,0,0.2);
+}
+.settings-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 20px 24px 16px; border-bottom: 1px solid #e8e0d0;
+}
+.settings-title { font-size: 17px; font-weight: 600; }
+.settings-close {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: none; background: #f0ece4; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.settings-close:hover { background: #e8e0d0; }
+.settings-close svg { width: 14px; height: 14px; fill: none; stroke: #636366; stroke-width: 2; stroke-linecap: round; }
+.settings-tabs { display: flex; gap: 0; border-bottom: 1px solid #e8e0d0; padding: 0 24px; }
+.settings-tab {
+  padding: 10px 14px; font-size: 13px; color: #8e8e93;
+  cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.15s;
+}
+.settings-tab:hover { color: #1f1f1f; }
+.settings-tab.active { color: #1f1f1f; border-bottom-color: #1f1f1f; font-weight: 500; }
+.settings-body { padding: 20px 24px; }
+.settings-section { margin-bottom: 20px; }
+.settings-section-title { font-size: 12px; font-weight: 600; color: #8e8e93; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 0; border-bottom: 1px solid #f0ece4; font-size: 13.5px;
+}
+.settings-row:last-child { border-bottom: none; }
+.settings-row-label { color: #1f1f1f; }
+.settings-row-value { color: #8e8e93; font-size: 12.5px; }
+.settings-select, .settings-input {
+  padding: 6px 10px; border-radius: 6px; border: 1px solid #ded8ce;
+  font-size: 13px; font-family: inherit; background: white; outline: none;
+}
+.settings-select:focus, .settings-input:focus { border-color: #0a84ff; }
+.settings-toggle {
+  width: 40px; height: 22px; border-radius: 11px;
+  background: #c7c7cc; position: relative; cursor: pointer; transition: background 0.2s;
+}
+.settings-toggle.on { background: #34c759; }
+.settings-toggle-knob {
+  width: 18px; height: 18px; border-radius: 50%; background: white;
+  position: absolute; top: 2px; left: 2px; transition: left 0.2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+}
+.settings-toggle.on .settings-toggle-knob { left: 20px; }
+
+/* === Scrollbar === */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #c7c7cc; border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: #8e8e93; }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ===== SIDEBAR ===== -->
+  <nav class="sidebar">
+    <div class="sidebar-brand">
+      <div class="sidebar-brand-mark">C</div>
+      <span class="sidebar-brand-text">Cozmio</span>
+    </div>
+
+    <!-- Group 1: 日常工作区 -->
+    <div class="sidebar-group">
+      <div class="sidebar-group-label">日常工作区</div>
+      <button class="new-chat-btn" onclick="newChat()">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        新对话
+      </button>
+      <div class="nav-item active" data-panel="chat" onclick="switchPage('chat')">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+        <span class="nav-text">对话</span>
+      </div>
+      <div class="nav-item" data-panel="office" onclick="switchPage('office')">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg></span>
+        <span class="nav-text">办公室</span>
+      </div>
+    </div>
+
+    <div class="sidebar-divider"></div>
+
+    <!-- Group 2: 能力与资产 -->
+    <div class="sidebar-group">
+      <div class="sidebar-group-label">能力与资产</div>
+      <div class="nav-item" data-panel="skills" onclick="switchPage('skills')">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></span>
+        <span class="nav-text">技能中心</span>
+      </div>
+      <div class="nav-item" data-panel="device" onclick="switchPage('device')">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M8 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M10 8h4"/><path d="M12 16h.01"/></svg></span>
+        <span class="nav-text">外接设备</span>
+      </div>
+    </div>
+
+    <div class="sidebar-divider"></div>
+
+    <!-- History -->
+    <div class="sidebar-content">
+      <div class="sidebar-content-label">最近对话</div>
+      <div class="history-item active" onclick="selectHistory(this)"><span class="history-dot recent"></span>前端 UI 重构讨论</div>
+      <div class="history-item" onclick="selectHistory(this)"><span class="history-dot recent"></span>记忆系统设计方案</div>
+      <div class="history-item" onclick="selectHistory(this)"><span class="history-dot yesterday"></span>OCR 识别率优化</div>
+      <div class="history-item" onclick="selectHistory(this)"><span class="history-dot"></span>世界模型预测实验</div>
+      <div class="history-item" onclick="selectHistory(this)"><span class="history-dot"></span>Pebble D1 固件调试</div>
+      <div class="history-item" onclick="selectHistory(this)"><span class="history-dot"></span>部署流程踩坑记录</div>
+    </div>
+
+    <!-- Settings (pinned bottom) -->
+    <div class="sidebar-bottom">
+      <div class="nav-item" onclick="openSettings()">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/><path d="M19 12h2"/><path d="M3 12h2"/><path d="M12 3v2"/><path d="M12 19v2"/></svg></span>
+        <span class="nav-text">设置</span>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <div class="main">
+
+    <!-- ===== PAGE: CHAT ===== -->
+    <div class="page active" id="page-chat">
+      <div class="status-bar">
+        <div class="agent-avatar">
+          <span class="agent-avatar-emoji">🤖</span>
+          <div class="agent-status-dot thinking" id="agentDot"></div>
+        </div>
+        <div class="status-info">
+          <div class="status-label" id="agentLabel">正在思考...</div>
+          <div class="status-detail" id="agentDetail">Claude Code · 已连接</div>
+        </div>
+        <div class="status-icons">
+          <div class="status-icon-btn" onclick="togglePopover('agents', this)" title="在线帮手">
+            <svg viewBox="0 0 24 24"><path d="M8 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M16 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/><path d="M3.5 20a4.5 4.5 0 0 1 9 0"/><path d="M13.5 19a3.5 3.5 0 0 1 7 0"/></svg>
+            <span class="badge">2</span>
+          </div>
+          <div class="status-icon-btn" onclick="togglePopover('tasks', this)" title="待办">
+            <svg viewBox="0 0 24 24"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="m4 6 1 1 2-2"/><path d="m4 12 1 1 2-2"/><path d="m4 18 1 1 2-2"/></svg>
+            <span class="badge">1</span>
+          </div>
+          <div class="status-icon-btn" onclick="togglePopover('memory', this)" title="记忆">
+            <svg viewBox="0 0 24 24"><path d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M9 9h6"/><path d="M9 12h6"/><path d="M9 15h4"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="notification-banner" id="updateBanner">
+        <span class="notification-banner-icon">🔄</span>
+        <span class="notification-banner-text">有可用更新：v0.8.2</span>
+        <button class="notification-banner-btn primary" onclick="dismissBanner()">重启安装</button>
+        <button class="notification-banner-btn secondary" onclick="dismissBanner()">稍后</button>
+      </div>
+
+      <div class="chat-area">
+        <div class="task-proposal" id="taskProposal">
+          <div class="task-proposal-header">
+            <span class="task-proposal-icon">💡</span>
+            <span class="task-proposal-title">建议下一步</span>
+          </div>
+          <div class="task-proposal-body">整理记忆文件 — 你刚才讨论了 UI 重构和记忆系统，建议把关键结论写入长期记忆。</div>
+          <div class="task-proposal-actions">
+            <button class="task-proposal-btn accept" onclick="acceptProposal()">接受</button>
+            <button class="task-proposal-btn edit" onclick="editProposal()">修改后接受</button>
+            <button class="task-proposal-btn decline" onclick="declineProposal()">拒绝</button>
+          </div>
+        </div>
+
+        <div class="message user">
+          <div class="message-label">你</div>
+          <div class="message-bubble">我刚才在处理什么？</div>
+        </div>
+
+        <div class="message assistant">
+          <div class="message-label">Cozmio</div>
+          <div class="step-indicator done"><svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/></svg>搜索记忆</div>
+          <div class="step-indicator done"><svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/></svg>读取屏幕上下文</div>
+          <div class="message-bubble">你刚才在处理 Cozmio 的前端 UI 重构。具体来说，你在讨论如何把现有的 12 个页面精简为核心页面，把诊断数据从用户界面中彻底删除，并采用 Split Sidebar 设计重新组织左侧导航。</div>
+        </div>
+
+        <div class="message user">
+          <div class="message-label">你</div>
+          <div class="message-bubble">那个小人状态应该放在哪里？</div>
+        </div>
+
+        <div class="message assistant">
+          <div class="message-label">Cozmio</div>
+          <div class="step-indicator running"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>搜索记忆</div>
+          <div class="message-bubble" style="opacity:0.6">小人状态应该嵌入对话页面的顶部，作为极简的存在感指示器...</div>
+        </div>
+      </div>
+
+      <div class="input-area">
+        <div class="input-box">
+          <textarea rows="1" placeholder="问我你刚才在屏幕上看过什么..."></textarea>
+          <button class="input-send"><svg viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: OFFICE ===== -->
+    <div class="page" id="page-office">
+      <div class="office-header">
+        <div class="office-title">办公室</div>
+        <div class="office-subtitle">你的 AI 帮手在这里工作</div>
+      </div>
+      <div class="office-strip">
+        <div class="office-strip-item"><span class="office-strip-dot green"></span><span class="office-strip-count">2</span> 在线</div>
+        <div class="office-strip-item"><span class="office-strip-dot blue"></span><span class="office-strip-count">1</span> 运行中</div>
+        <div class="office-strip-item"><span class="office-strip-dot gray"></span><span class="office-strip-count">1</span> 离线</div>
+      </div>
+      <div class="office-body">
+        <div class="office-stations">
+          <div class="office-stations-grid">
+            <div class="station-card" onclick="selectStation(this, 'claude')">
+              <div class="station-card-header">
+                <div class="station-card-icon blue">🧠</div>
+                <div>
+                  <div class="station-card-name">Claude Code</div>
+                  <div class="station-card-role">代码执行与文件操作</div>
+                </div>
+              </div>
+              <div class="station-card-status online"><span class="station-card-status-dot"></span>已连接</div>
+            </div>
+            <div class="station-card" onclick="selectStation(this, 'relay')">
+              <div class="station-card-header">
+                <div class="station-card-icon green">📡</div>
+                <div>
+                  <div class="station-card-name">Relay 引擎</div>
+                  <div class="station-card-role">远程任务调度</div>
+                </div>
+              </div>
+              <div class="station-card-status running"><span class="station-card-status-dot"></span>运行中</div>
+            </div>
+            <div class="station-card" onclick="selectStation(this, 'screen')">
+              <div class="station-card-header">
+                <div class="station-card-icon gray">👁️</div>
+                <div>
+                  <div class="station-card-name">屏幕观察</div>
+                  <div class="station-card-role">实时屏幕内容感知</div>
+                </div>
+              </div>
+              <div class="station-card-status offline"><span class="station-card-status-dot"></span>待激活</div>
+            </div>
+          </div>
+        </div>
+        <div class="office-drawer" id="officeDrawer">
+          <div class="drawer-content" id="drawerContent"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: SKILLS ===== -->
+    <div class="page" id="page-skills">
+      <div class="skills-header">
+        <div class="skills-title">技能中心</div>
+        <input class="skills-search" placeholder="搜索技能..." />
+      </div>
+      <div class="skills-body">
+        <div class="skills-section">
+          <div class="skills-section-title">已安装</div>
+          <div class="skills-grid">
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon blue">🧠</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">Claude Code</div>
+                  <div class="skill-card-provider">Anthropic</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">代码执行、文件读写、搜索和编辑。你的核心 AI 助手。</div>
+              <div class="skill-card-tags"><span class="skill-tag">代码</span><span class="skill-tag">文件</span><span class="skill-tag">搜索</span></div>
+              <button class="skill-card-action installed">已安装</button>
+            </div>
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon green">📡</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">Relay 引擎</div>
+                  <div class="skill-card-provider">Cozmio</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">远程任务调度和执行。支持长时间运行的后台任务。</div>
+              <div class="skill-card-tags"><span class="skill-tag">调度</span><span class="skill-tag">后台</span></div>
+              <button class="skill-card-action installed">已安装</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="skills-section">
+          <div class="skills-section-title">可安装</div>
+          <div class="skills-grid">
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon purple">👁️</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">屏幕观察</div>
+                  <div class="skill-card-provider">Cozmio</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">实时感知你的屏幕内容，让 AI 理解你正在做什么。</div>
+              <div class="skill-card-tags"><span class="skill-tag">屏幕</span><span class="skill-tag">OCR</span><span class="skill-tag">感知</span></div>
+              <button class="skill-card-action install" onclick="installSkill(this)">安装</button>
+            </div>
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon orange">🔍</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">UIA 探针</div>
+                  <div class="skill-card-provider">Cozmio</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">Windows 界面自动化。读取窗口结构，辅助界面交互。</div>
+              <div class="skill-card-tags"><span class="skill-tag">自动化</span><span class="skill-tag">Windows</span><span class="skill-tag">无障碍</span></div>
+              <button class="skill-card-action install" onclick="installSkill(this)">安装</button>
+            </div>
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon blue">📊</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">数据分析</div>
+                  <div class="skill-card-provider">社区</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">读取和分析表格数据，生成图表和统计摘要。</div>
+              <div class="skill-card-tags"><span class="skill-tag">数据</span><span class="skill-tag">图表</span><span class="skill-tag">统计</span></div>
+              <button class="skill-card-action install" onclick="installSkill(this)">安装</button>
+            </div>
+            <div class="skill-card">
+              <div class="skill-card-header">
+                <div class="skill-card-icon gray">📝</div>
+                <div class="skill-card-info">
+                  <div class="skill-card-name">文档助手</div>
+                  <div class="skill-card-provider">社区</div>
+                </div>
+              </div>
+              <div class="skill-card-desc">创建和编辑文档、笔记、Markdown 文件。</div>
+              <div class="skill-card-tags"><span class="skill-tag">文档</span><span class="skill-tag">笔记</span></div>
+              <button class="skill-card-action install" onclick="installSkill(this)">安装</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: DEVICE ===== -->
+    <div class="page" id="page-device">
+      <div class="device-header">
+        <div class="device-header-visual">⌚</div>
+        <div class="device-header-info">
+          <div class="device-header-name">Pebble D1</div>
+          <div class="device-header-status"><span class="device-header-dot online"></span>已连接 · Wi-Fi 192.168.77.87</div>
+        </div>
+        <div class="device-header-actions">
+          <button class="device-btn secondary">断开</button>
+          <button class="device-btn primary">同步</button>
+        </div>
+      </div>
+      <div class="device-body">
+        <div class="device-grid">
+          <div class="device-stat-card">
+            <div class="device-stat-label">电池</div>
+            <div class="device-stat-value good">78<span class="device-stat-unit">%</span></div>
+          </div>
+          <div class="device-stat-card">
+            <div class="device-stat-label">存储</div>
+            <div class="device-stat-value good">2.1<span class="device-stat-unit"> GB / 8 GB</span></div>
+          </div>
+          <div class="device-stat-card">
+            <div class="device-stat-label">音频隐私</div>
+            <div class="device-stat-value good">正常</div>
+          </div>
+          <div class="device-stat-card">
+            <div class="device-stat-label">固件版本</div>
+            <div class="device-stat-value" style="font-size:16px;color:#1f1f1f">v1.3.0</div>
+          </div>
+        </div>
+
+        <div class="device-section">
+          <div class="device-section-title">已同步会话</div>
+          <div class="device-session-item">
+            <div class="device-session-icon">🎙️</div>
+            <div class="device-session-info">
+              <div class="device-session-name">会议记录 #3</div>
+              <div class="device-session-meta">今天 14:30 · 23 分钟 · 4.2 MB</div>
+            </div>
+            <div class="device-session-action">导入</div>
+          </div>
+          <div class="device-session-item">
+            <div class="device-session-icon">🎙️</div>
+            <div class="device-session-info">
+              <div class="device-session-name">语音笔记 #7</div>
+              <div class="device-session-meta">昨天 · 8 分钟 · 1.6 MB</div>
+            </div>
+            <div class="device-session-action">导入</div>
+          </div>
+          <div class="device-session-item">
+            <div class="device-session-icon">🎙️</div>
+            <div class="device-session-info">
+              <div class="device-session-name">灵感速记</div>
+              <div class="device-session-meta">3 天前 · 2 分钟 · 0.4 MB</div>
+            </div>
+            <div class="device-session-action">导入</div>
+          </div>
+        </div>
+
+        <div class="device-section">
+          <div class="device-section-title">音频标记</div>
+          <div class="device-session-item">
+            <div class="device-session-icon">🔖</div>
+            <div class="device-session-info">
+              <div class="device-session-name">重要 — 客户需求变更</div>
+              <div class="device-session-meta">今天 14:45 · 会议记录 #3</div>
+            </div>
+            <div class="device-session-action">播放</div>
+          </div>
+          <div class="device-session-item">
+            <div class="device-session-icon">🔖</div>
+            <div class="device-session-info">
+              <div class="device-session-name">待办 — 周五前完成报告</div>
+              <div class="device-session-meta">昨天 · 语音笔记 #7</div>
+            </div>
+            <div class="device-session-action">播放</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== POPOVERS ===== -->
+<div class="popover-overlay" id="popoverOverlay" onclick="closeAllPopovers()"></div>
+<div class="popover" id="popover-agents">
+  <div class="popover-title">在线帮手</div>
+  <div class="popover-item"><span class="popover-item-dot green"></span><span class="popover-item-label">Claude Code</span><span class="popover-item-status">已连接</span></div>
+  <div class="popover-item"><span class="popover-item-dot blue"></span><span class="popover-item-label">Relay 引擎</span><span class="popover-item-status">运行中</span></div>
+  <div class="popover-item"><span class="popover-item-dot gray"></span><span class="popover-item-label">屏幕观察</span><span class="popover-item-status">待激活</span></div>
+</div>
+<div class="popover" id="popover-tasks">
+  <div class="popover-title">待办</div>
+  <div class="popover-item"><span class="popover-item-dot orange"></span><span class="popover-item-label">整理记忆文件</span><span class="popover-item-status">等待确认</span></div>
+</div>
+<div class="popover" id="popover-memory">
+  <div class="popover-title">记忆状态</div>
+  <div class="popover-item"><span class="popover-item-dot green"></span><span class="popover-item-label">长期记忆</span><span class="popover-item-status">12 条</span></div>
+  <div class="popover-item"><span class="popover-item-dot green"></span><span class="popover-item-label">屏幕记忆</span><span class="popover-item-status">运行中</span></div>
+  <div class="popover-item"><span class="popover-item-dot green"></span><span class="popover-item-label">最近整理</span><span class="popover-item-status">5 分钟前</span></div>
+</div>
+
+<!-- ===== SETTINGS OVERLAY ===== -->
+<div class="settings-overlay" id="settingsOverlay" onclick="closeSettings(event)">
+  <div class="settings-panel" onclick="event.stopPropagation()">
+    <div class="settings-header">
+      <span class="settings-title">设置</span>
+      <button class="settings-close" onclick="closeSettings()"><svg viewBox="0 0 24 24"><path d="m7 7 10 10"/><path d="m17 7-10 10"/></svg></button>
+    </div>
+    <div class="settings-tabs">
+      <div class="settings-tab active" onclick="switchSettingsTab('general',this)">通用</div>
+      <div class="settings-tab" onclick="switchSettingsTab('model',this)">模型</div>
+      <div class="settings-tab" onclick="switchSettingsTab('memory',this)">记忆</div>
+      <div class="settings-tab" onclick="switchSettingsTab('display',this)">显示</div>
+    </div>
+    <div class="settings-body" id="settingsBody"></div>
+  </div>
+</div>
+
+<script>
+/* === Page Switching === */
+function switchPage(page) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-' + page).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  const navItem = document.querySelector(`.nav-item[data-panel="${page}"]`);
+  if (navItem) navItem.classList.add('active');
+}
+
+function selectHistory(el) {
+  document.querySelectorAll('.history-item').forEach(e => e.classList.remove('active'));
+  el.classList.add('active');
+  switchPage('chat');
+}
+
+function newChat() {
+  document.querySelectorAll('.history-item').forEach(e => e.classList.remove('active'));
+  switchPage('chat');
+  document.querySelector('.input-box textarea').focus();
+}
+
+/* === Popovers === */
+let activePopover = null;
+function togglePopover(name, btnEl) {
+  const popover = document.getElementById('popover-' + name);
+  if (activePopover === popover) { closeAllPopovers(); return; }
+  closeAllPopovers();
+  const rect = btnEl.getBoundingClientRect();
+  popover.style.top = (rect.bottom + 8) + 'px';
+  popover.style.right = (window.innerWidth - rect.right) + 'px';
+  popover.style.left = 'auto';
+  popover.classList.add('show');
+  document.getElementById('popoverOverlay').classList.add('show');
+  activePopover = popover;
+}
+function closeAllPopovers() {
+  document.querySelectorAll('.popover').forEach(p => p.classList.remove('show'));
+  document.getElementById('popoverOverlay').classList.remove('show');
+  activePopover = null;
+}
+
+/* === Notification Banner === */
+function dismissBanner() { document.getElementById('updateBanner').style.display = 'none'; }
+
+/* === Task Proposal === */
+function acceptProposal() {
+  const el = document.getElementById('taskProposal');
+  el.innerHTML = '<div style="display:flex;align-items:center;gap:8px;color:#34c759;font-size:13px">✅ 已接受：整理记忆文件</div>';
+  setTimeout(() => { el.style.opacity='0'; el.style.transition='opacity 0.3s'; }, 1500);
+  setTimeout(() => { el.style.display='none'; }, 1800);
+}
+function editProposal() { alert('修改后接受 — 实际产品中会打开编辑框'); }
+function declineProposal() {
+  const el = document.getElementById('taskProposal');
+  el.innerHTML = '<div style="display:flex;align-items:center;gap:8px;color:#8e8e93;font-size:13px">已拒绝</div>';
+  setTimeout(() => { el.style.opacity='0'; el.style.transition='opacity 0.3s'; }, 1000);
+  setTimeout(() => { el.style.display='none'; }, 1300);
+}
+
+/* === Office Drawer === */
+const drawerData = {
+  claude: {
+    name: 'Claude Code',
+    status: '已连接',
+    sessions: [
+      { title: 'UI 重构对话', meta: '今天 14:30 · 进行中' },
+      { title: '记忆系统设计', meta: '昨天 · 已完成' },
+    ],
+    tasks: [
+      { title: '搜索记忆', meta: '刚刚完成' },
+    ]
+  },
+  relay: {
+    name: 'Relay 引擎',
+    status: '运行中',
+    sessions: [
+      { title: '后台索引任务', meta: '运行中 · 已运行 2h' },
+    ],
+    tasks: []
+  },
+  screen: {
+    name: '屏幕观察',
+    status: '待激活',
+    sessions: [],
+    tasks: []
+  }
+};
+
+function selectStation(card, agentKey) {
+  document.querySelectorAll('.station-card').forEach(c => c.classList.remove('selected'));
+  card.classList.add('selected');
+  const drawer = document.getElementById('officeDrawer');
+  const data = drawerData[agentKey];
+
+  let html = `
+    <div class="drawer-header">
+      <div class="drawer-title">${data.name}</div>
+      <button class="drawer-close" onclick="closeDrawer()"><svg viewBox="0 0 24 24"><path d="m7 7 10 10"/><path d="m17 7-10 10"/></svg></button>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-section-title">状态</div>
+      <div class="drawer-row"><span class="drawer-row-label">连接</span><span class="drawer-row-value">${data.status}</span></div>
+    </div>`;
+
+  if (data.sessions.length) {
+    html += `<div class="drawer-section"><div class="drawer-section-title">会话</div>`;
+    data.sessions.forEach(s => {
+      html += `<div class="drawer-session-item"><div class="drawer-session-title">${s.title}</div><div class="drawer-session-meta">${s.meta}</div></div>`;
+    });
+    html += `</div>`;
+  }
+
+  if (data.tasks.length) {
+    html += `<div class="drawer-section"><div class="drawer-section-title">任务</div>`;
+    data.tasks.forEach(t => {
+      html += `<div class="drawer-session-item"><div class="drawer-session-title">${t.title}</div><div class="drawer-session-meta">${t.meta}</div></div>`;
+    });
+    html += `</div>`;
+  }
+
+  if (data.status === '待激活') {
+    html += `<div class="drawer-section"><button class="skill-card-action install" style="width:100%" onclick="this.textContent='安装中...';setTimeout(()=>{this.textContent='已安装';this.classList.remove('install');this.classList.add('installed')},1000)">激活</button></div>`;
+  }
+
+  document.getElementById('drawerContent').innerHTML = html;
+  drawer.classList.add('open');
+}
+
+function closeDrawer() {
+  document.getElementById('officeDrawer').classList.remove('open');
+  document.querySelectorAll('.station-card').forEach(c => c.classList.remove('selected'));
+}
+
+/* === Skills === */
+function installSkill(btn) {
+  btn.textContent = '安装中...';
+  btn.classList.remove('install');
+  btn.classList.add('installing');
+  setTimeout(() => {
+    btn.textContent = '已安装';
+    btn.classList.remove('installing');
+    btn.classList.add('installed');
+  }, 1200);
+}
+
+/* === Settings === */
+const settingsContent = {
+  general: `
+    <div class="settings-section">
+      <div class="settings-section-title">关于</div>
+      <div class="settings-row"><span class="settings-row-label">应用</span><span class="settings-row-value">Cozmio 主动智能体桌面端</span></div>
+      <div class="settings-row"><span class="settings-row-label">版本</span><span class="settings-row-value">v0.8.1</span></div>
+    </div>
+    <div class="settings-section">
+      <div class="settings-section-title">更新</div>
+      <div class="settings-row"><span class="settings-row-label">当前版本</span><span class="settings-row-value">v0.8.1</span></div>
+      <div class="settings-row"><span class="settings-row-label">最新版本</span><span class="settings-row-value" style="color:#ff9f0a">v0.8.2 可用</span></div>
+    </div>`,
+  model: `
+    <div class="settings-section">
+      <div class="settings-section-title">模型来源</div>
+      <div class="settings-row"><span class="settings-row-label">提供商</span><select class="settings-select"><option>Ollama (本地)</option><option>Cloud (云端)</option></select></div>
+      <div class="settings-row"><span class="settings-row-label">Ollama 地址</span><input class="settings-input" value="http://localhost:11434" style="width:200px"></div>
+      <div class="settings-row"><span class="settings-row-label">模型</span><select class="settings-select"><option>qwen2.5:14b</option><option>llama3.1:8b</option></select></div>
+    </div>`,
+  memory: `
+    <div class="settings-section">
+      <div class="settings-section-title">记忆系统</div>
+      <div class="settings-row"><span class="settings-row-label">记忆飞轮</span><div class="settings-toggle on" onclick="this.classList.toggle('on')"><div class="settings-toggle-knob"></div></div></div>
+      <div class="settings-row"><span class="settings-row-label">屏幕记忆</span><div class="settings-toggle on" onclick="this.classList.toggle('on')"><div class="settings-toggle-knob"></div></div></div>
+      <div class="settings-row"><span class="settings-row-label">观察间隔</span><select class="settings-select"><option>5 秒</option><option>10 秒</option><option>30 秒</option></select></div>
+    </div>`,
+  display: `
+    <div class="settings-section">
+      <div class="settings-section-title">聊天显示</div>
+      <div class="settings-row"><span class="settings-row-label">思考过程</span><select class="settings-select"><option>折叠</option><option>淡化</option><option>隐藏</option></select></div>
+      <div class="settings-row"><span class="settings-row-label">显示模式</span><select class="settings-select"><option>简洁</option><option>详细</option></select></div>
+    </div>`
+};
+
+function openSettings() {
+  document.getElementById('settingsOverlay').classList.add('show');
+  switchSettingsTab('general', null);
+}
+function closeSettings(e) {
+  if (e && e.target !== document.getElementById('settingsOverlay')) return;
+  document.getElementById('settingsOverlay').classList.remove('show');
+}
+function switchSettingsTab(tab, el) {
+  document.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
+  const map = {general:'通用',model:'模型',memory:'记忆',display:'显示'};
+  document.querySelectorAll('.settings-tab').forEach(t => {
+    if (t.textContent.trim() === map[tab]) t.classList.add('active');
+  });
+  document.getElementById('settingsBody').innerHTML = settingsContent[tab] || settingsContent.general;
+}
+
+/* === Auto-resize textarea === */
+document.querySelector('.input-box textarea').addEventListener('input', function() {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+/* === Agent state simulation === */
+let agentStates = [
+  { dot: 'thinking', label: '正在思考...', detail: 'Claude Code · 已连接' },
+  { dot: 'idle', label: '空闲', detail: 'Claude Code · 已连接' },
+  { dot: '', label: '工作中', detail: 'Claude Code · 正在执行任务' },
+];
+let stateIdx = 0;
+setInterval(() => {
+  stateIdx = (stateIdx + 1) % agentStates.length;
+  const s = agentStates[stateIdx];
+  document.getElementById('agentDot').className = 'agent-status-dot ' + s.dot;
+  document.getElementById('agentLabel').textContent = s.label;
+  document.getElementById('agentDetail').textContent = s.detail;
+}, 4000);
+
+switchSettingsTab('general', null);
+</script>
+
+</body>
+</html>

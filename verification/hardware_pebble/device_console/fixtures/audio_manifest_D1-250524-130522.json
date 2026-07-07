@@ -1,0 +1,35 @@
+{
+  "session_id": "D1-250524-130522",
+  "chunks": [
+    {
+      "chunk_id": 0,
+      "file": "chunk_0000.raw",
+      "start_frame": 0,
+      "end_frame": 624,
+      "start_ts_ms": 1000,
+      "end_ts_ms": 11000,
+      "sample_rate": 16000,
+      "bits": 32,
+      "channels": 1,
+      "byte_size": 33,
+      "cumulative_bytes": 33,
+      "duration_ms": 10000,
+      "crc32": "3f6d63bb"
+    },
+    {
+      "chunk_id": 1,
+      "file": "chunk_0001.raw",
+      "start_frame": 625,
+      "end_frame": 1249,
+      "start_ts_ms": 11001,
+      "end_ts_ms": 21000,
+      "sample_rate": 16000,
+      "bits": 32,
+      "channels": 1,
+      "byte_size": 33,
+      "cumulative_bytes": 66,
+      "duration_ms": 9999,
+      "crc32": "267652fa"
+    }
+  ]
+}

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use cozmio::agent_query_api::handlers::{self, AppState, TimelineQuery};
 use cozmio::fact_stream::reader::FactStreamReader;
 use cozmio::fact_stream::schema::{ScreenRect, TriggerReason, VisualRef, WindowSnapshot};
 use cozmio::fact_stream::storage::FactStreamStorage;
 use cozmio::fact_stream::writer::FactStreamWriter;
+use cozmio::infra::query_api::handlers::{self, AppState, TimelineQuery};
 
 fn setup() -> (tempfile::TempDir, FactStreamWriter, FactStreamReader) {
     let tmp = tempfile::tempdir().unwrap();

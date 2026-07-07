@@ -1,0 +1,17 @@
+{
+  "readonly_actions": [
+    {"name": "search", "reversible": true},
+    {"name": "summarize", "reversible": true},
+    {"name": "display", "reversible": true},
+    {"name": "retrieve", "reversible": true},
+    {"name": "query", "reversible": true}
+  ],
+  "state_changing_actions": [
+    {"name": "file_edit", "reversible": true},
+    {"name": "file_delete", "reversible": false},
+    {"name": "email_send", "reversible": false},
+    {"name": "git_commit", "reversible": false},
+    {"name": "data_delete", "reversible": false},
+    {"name": "payment", "reversible": false}
+  ]
+}

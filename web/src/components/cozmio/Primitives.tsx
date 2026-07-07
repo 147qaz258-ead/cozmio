@@ -1,4 +1,4 @@
-import type { ElementType, ReactNode } from "react";
+import type { ElementType, ReactNode, ComponentPropsWithoutRef } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 
@@ -62,8 +62,12 @@ export function CozCard({
   return <Component className={`coz-card ${className}`}>{children}</Component>;
 }
 
-export function CozSection({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`coz-shell relative ${className}`}>{children}</section>;
+export function CozSection({
+  children,
+  className = "",
+  ...props
+}: { children: ReactNode; className?: string } & ComponentPropsWithoutRef<"section">) {
+  return <section className={`coz-shell relative ${className}`} {...props}>{children}</section>;
 }
 
 export function CozIconOrb({

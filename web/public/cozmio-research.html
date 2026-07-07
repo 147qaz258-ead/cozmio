@@ -1,0 +1,1822 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="light" data-lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cozmio — Agent Build Network</title>
+  <meta name="description" content="Cozmio builds the infrastructure for agent intelligence. A research-driven platform connecting agents, builders, projects, and tasks.">
+  <meta name="canvas:aspect-ratio" content="16:9">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&family=Inter:wght@400;450;500;550&family=Noto+Serif+SC:wght@400;500;600&family=Noto+Sans+SC:wght@400;450;500&display=swap" rel="stylesheet">
+  <style>
+    /* ========================================
+       RESET
+       ======================================== */
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+    /* ========================================
+       SEED TOKENS — Light (default)
+       ======================================== */
+    [data-theme="light"] {
+      --seed-bg: #FAF8F3;
+      --seed-fg: #1A1816;
+      --seed-primary: #2D5DA1;
+      --seed-accent: #9C7B4A;
+      --seed-surface: #F0EDE6;
+      --seed-radius: 3px;
+    }
+
+    /* ========================================
+       SEED TOKENS — Dark
+       ======================================== */
+    [data-theme="dark"] {
+      --seed-bg: #1A1816;
+      --seed-fg: #EDE9E0;
+      --seed-primary: #6B9FD8;
+      --seed-accent: #C4A670;
+      --seed-surface: #262320;
+      --seed-radius: 3px;
+    }
+
+    /* ========================================
+       DERIVED TOKENS
+       ======================================== */
+    /* Derived tokens — resolve dynamically from seed tokens set by [data-theme] on <html> */
+    :root {
+      --bg: var(--seed-bg);
+      --bg-elevated: var(--seed-surface);
+      --fg: var(--seed-fg);
+      --fg-secondary: color-mix(in srgb, var(--seed-fg) 62%, var(--seed-bg));
+      --fg-tertiary: color-mix(in srgb, var(--seed-fg) 40%, var(--seed-bg));
+      --accent: var(--seed-primary);
+      --accent-muted: color-mix(in srgb, var(--seed-primary) 12%, transparent);
+      --border: color-mix(in srgb, var(--seed-fg) 10%, var(--seed-bg));
+      --border-strong: color-mix(in srgb, var(--seed-fg) 18%, var(--seed-bg));
+      --surface: var(--seed-surface);
+      --radius: var(--seed-radius);
+
+      /* Typography tokens */
+      --font-display: 'Source Serif 4', 'Noto Serif SC', Georgia, 'Times New Roman', serif;
+      --font-body: 'Inter', 'Noto Sans SC', -apple-system, system-ui, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+      /* Spacing */
+      --section-gap: clamp(64px, 10vw, 120px);
+      --content-max: 1200px;
+      --reading-max: 68ch;
+      --heading-max: 60px;
+    }
+
+    /* ========================================
+       BASE TYPOGRAPHY
+       ======================================== */
+    body {
+      font-family: var(--font-body);
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.6;
+      color: var(--fg);
+      background-color: var(--bg);
+      transition: background-color 0.35s ease, color 0.35s ease;
+      overflow-x: hidden;
+    }
+
+    /* Subtle dot grid on body */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: radial-gradient(color-mix(in srgb, var(--fg) 3.5%, transparent) 1px, transparent 1px);
+      background-size: 32px 32px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    h1, h2, h3 { font-family: var(--font-display); font-weight: 500; }
+
+    h1 {
+      font-size: clamp(36px, 5vw, var(--heading-max, 60px));
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      font-size: clamp(28px, 3.5vw, 40px);
+      line-height: 1.15;
+      letter-spacing: -0.015em;
+    }
+    h3 {
+      font-size: clamp(18px, 2vw, 22px);
+      line-height: 1.3;
+      letter-spacing: -0.005em;
+    }
+
+    p { max-width: var(--reading-max); }
+
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-decoration-color: color-mix(in srgb, var(--accent) 30%, transparent);
+      text-underline-offset: 3px;
+      transition: text-decoration-color 0.2s;
+    }
+    a:hover { text-decoration-color: var(--accent); }
+
+    /* ========================================
+       UTILITY CLASSES
+       ======================================== */
+    .section-label {
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 550;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-tertiary);
+      margin-bottom: 12px;
+    }
+
+    .section-subtitle {
+      font-family: var(--font-body);
+      font-size: 16px;
+      line-height: 1.6;
+      color: var(--fg-secondary);
+      max-width: 52ch;
+      margin-top: 12px;
+    }
+
+    .container {
+      max-width: var(--content-max);
+      margin: 0 auto;
+      padding: 0 clamp(20px, 4vw, 48px);
+    }
+
+    section {
+      position: relative;
+      z-index: 1;
+      padding: var(--section-gap) 0;
+    }
+
+    .figure-caption {
+      font-family: var(--font-body);
+      font-size: 12px;
+      color: var(--fg-tertiary);
+      letter-spacing: 0.01em;
+      margin-top: 16px;
+    }
+    .figure-caption em { font-style: italic; font-family: var(--font-display); }
+
+    /* ========================================
+       SCROLL REVEAL
+       ======================================== */
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.7s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+                  transform 0.7s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ========================================
+       NAVIGATION
+       ======================================== */
+    .nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+      padding: 0 clamp(20px, 4vw, 48px);
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: background-color 0.3s, border-color 0.3s, backdrop-filter 0.3s;
+      border-bottom: 1px solid transparent;
+    }
+    .nav.scrolled {
+      background-color: color-mix(in srgb, var(--bg) 85%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom-color: var(--border);
+    }
+
+    .nav-logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--fg);
+    }
+    .nav-logo svg { width: 28px; height: 28px; flex-shrink: 0; }
+    .nav-logo-text {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .nav-tagline {
+      font-size: 11px;
+      color: var(--fg-tertiary);
+      letter-spacing: 0.04em;
+      margin-left: 2px;
+      display: none;
+    }
+    @media (min-width: 768px) {
+      .nav-tagline { display: inline; }
+    }
+
+    .nav-links {
+      display: none;
+      align-items: center;
+      gap: 28px;
+      list-style: none;
+    }
+    @media (min-width: 768px) {
+      .nav-links { display: flex; }
+    }
+    .nav-links a {
+      font-size: 13px;
+      font-weight: 450;
+      color: var(--fg-secondary);
+      text-decoration: none;
+      letter-spacing: 0.02em;
+      transition: color 0.2s;
+    }
+    .nav-links a:hover { color: var(--fg); }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: transparent;
+      color: var(--fg-secondary);
+      font-family: var(--font-body);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+      letter-spacing: 0.02em;
+    }
+    .nav-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--fg);
+      background-color: var(--bg-elevated);
+    }
+    .nav-btn svg { width: 15px; height: 15px; }
+    .nav-btn-icon { padding: 0; width: 32px; }
+
+    /* ========================================
+       HERO
+       ======================================== */
+    .hero {
+      min-height: 92vh;
+      display: flex;
+      align-items: center;
+      padding-top: 64px;
+    }
+    .hero-inner {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 48px;
+      align-items: center;
+    }
+    @media (min-width: 960px) {
+      .hero-inner {
+        grid-template-columns: 1fr 420px;
+        gap: 64px;
+      }
+    }
+
+    .hero-text h1 { margin-bottom: 24px; }
+    .hero-subtitle {
+      font-size: 17px;
+      line-height: 1.65;
+      color: var(--fg-secondary);
+      max-width: 54ch;
+      margin-bottom: 36px;
+    }
+    .hero-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 42px;
+      padding: 0 22px;
+      background-color: var(--fg);
+      color: var(--bg);
+      border: none;
+      border-radius: var(--radius);
+      font-family: var(--font-body);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      letter-spacing: 0.02em;
+      transition: opacity 0.2s;
+    }
+    .btn-primary:hover { opacity: 0.85; }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 42px;
+      padding: 0 22px;
+      background: transparent;
+      color: var(--fg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      font-family: var(--font-body);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      letter-spacing: 0.02em;
+      transition: border-color 0.2s, background-color 0.2s;
+    }
+    .btn-secondary:hover {
+      border-color: var(--fg);
+      background-color: color-mix(in srgb, var(--fg) 4%, transparent);
+    }
+
+    .hero-svg-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .hero-svg-wrap svg {
+      width: 100%;
+      max-width: 440px;
+      height: auto;
+    }
+
+    /* ========================================
+       HERO SVG ANIMATIONS
+       ======================================== */
+    .hero-ring {
+      fill: none;
+      stroke: var(--border-strong);
+      stroke-width: 0.5;
+      animation: ring-breathe 6s ease-in-out infinite;
+    }
+    .hero-ring-2 { animation-delay: 2s; }
+
+    .hero-conn {
+      fill: none;
+      stroke: color-mix(in srgb, var(--fg) 15%, transparent);
+      stroke-width: 1;
+      stroke-dasharray: 6 4;
+      animation: dash-flow 4s linear infinite;
+    }
+
+    .hero-particle {
+      fill: var(--accent);
+      opacity: 0;
+      animation: particle-travel 3.5s ease-in-out infinite;
+    }
+
+    .hero-node-outer {
+      fill: var(--bg-elevated);
+      stroke: var(--border-strong);
+      stroke-width: 1.2;
+      transition: fill 0.3s, stroke 0.3s;
+      cursor: pointer;
+    }
+    .hero-node-outer:hover {
+      fill: var(--accent-muted);
+      stroke: var(--accent);
+    }
+
+    .hero-node-core {
+      fill: var(--accent);
+      animation: core-pulse 4s ease-in-out infinite;
+    }
+    .hero-node-core-ring {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 0.8;
+      opacity: 0.25;
+      animation: ring-breathe 4s ease-in-out infinite;
+    }
+
+    .hero-node-label {
+      font-family: var(--font-body);
+      font-size: 9px;
+      fill: var(--fg-secondary);
+      letter-spacing: 0.04em;
+      text-anchor: middle;
+    }
+
+    @keyframes ring-breathe {
+      0%, 100% { opacity: 0.25; transform-origin: center; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.04); }
+    }
+    @keyframes dash-flow {
+      to { stroke-dashoffset: -20; }
+    }
+    @keyframes particle-travel {
+      0% { offset-distance: 0%; opacity: 0; }
+      15% { opacity: 0.7; }
+      85% { opacity: 0.7; }
+      100% { offset-distance: 100%; opacity: 0; }
+    }
+    @keyframes core-pulse {
+      0%, 100% { opacity: 0.85; }
+      50% { opacity: 1; }
+    }
+
+    /* Graceful fallback for browsers without offset-path support */
+    @supports not (offset-path: path('M0,0')) {
+      .hero-particle, .arch-particle { display: none; }
+    }
+
+    /* ========================================
+       RESEARCH PAPERS
+       ======================================== */
+    .papers-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-top: 40px;
+    }
+    @media (min-width: 768px) {
+      .papers-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+
+    .paper-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 24px;
+      transition: transform 0.25s ease, border-color 0.25s;
+      position: relative;
+    }
+    .paper-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+    }
+    .paper-number {
+      font-family: var(--font-display);
+      font-size: 13px;
+      color: var(--fg-tertiary);
+      margin-bottom: 14px;
+    }
+    .paper-title {
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 500;
+      line-height: 1.35;
+      margin-bottom: 10px;
+      letter-spacing: -0.005em;
+    }
+    .paper-meta {
+      font-size: 12px;
+      color: var(--fg-tertiary);
+      margin-bottom: 14px;
+      letter-spacing: 0.01em;
+    }
+    .paper-abstract {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--fg-secondary);
+      margin-bottom: 18px;
+    }
+    .paper-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    .paper-tag {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      color: var(--fg-secondary);
+    }
+    .paper-link {
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .paper-link svg { width: 12px; height: 12px; vertical-align: -1px; margin-left: 3px; }
+
+    /* ========================================
+       CAPABILITIES
+       ======================================== */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-top: 40px;
+    }
+    @media (min-width: 640px) {
+      .cap-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .cap-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 32px 28px;
+      transition: transform 0.25s ease, border-color 0.25s;
+    }
+    .cap-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+    }
+    .cap-icon {
+      width: 40px;
+      height: 40px;
+      margin-bottom: 20px;
+      color: var(--accent);
+    }
+    .cap-icon svg { width: 100%; height: 100%; }
+    .cap-name {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+    .cap-desc {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--fg-secondary);
+      margin-bottom: 16px;
+    }
+    .cap-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      color: var(--fg-tertiary);
+    }
+
+    /* ========================================
+       PHILOSOPHY
+       ======================================== */
+    .philosophy {
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .pillars {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 40px;
+      margin-top: 48px;
+    }
+    @media (min-width: 768px) {
+      .pillars { grid-template-columns: repeat(3, 1fr); gap: 32px; }
+    }
+
+    .pillar-number {
+      font-family: var(--font-display);
+      font-size: 48px;
+      font-weight: 400;
+      line-height: 1;
+      color: color-mix(in srgb, var(--fg) 10%, transparent);
+      margin-bottom: 16px;
+      letter-spacing: -0.02em;
+    }
+    .pillar-title {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 500;
+      margin-bottom: 12px;
+      letter-spacing: -0.01em;
+    }
+    .pillar-text {
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--fg-secondary);
+    }
+
+    .pull-quote {
+      font-family: var(--font-display);
+      font-size: clamp(20px, 2.5vw, 28px);
+      font-weight: 400;
+      font-style: italic;
+      line-height: 1.4;
+      letter-spacing: -0.01em;
+      color: var(--fg);
+      max-width: 70ch;
+      margin-top: 56px;
+      padding-top: 32px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* ========================================
+       NETWORK ARCHITECTURE SVG
+       ======================================== */
+    .network-svg-wrap {
+      margin-top: 48px;
+      display: flex;
+      justify-content: center;
+      overflow: visible;
+    }
+    .network-svg-wrap svg {
+      width: 100%;
+      max-width: 720px;
+      height: auto;
+    }
+
+    .arch-conn {
+      fill: none;
+      stroke: color-mix(in srgb, var(--fg) 18%, transparent);
+      stroke-width: 1.2;
+    }
+    .arch-conn-animated {
+      stroke-dasharray: 8 5;
+      animation: dash-flow 5s linear infinite;
+    }
+    .arch-arrow {
+      fill: color-mix(in srgb, var(--fg) 18%, transparent);
+    }
+
+    .arch-node-bg {
+      fill: var(--bg-elevated);
+      stroke: var(--border-strong);
+      stroke-width: 1;
+      rx: 4;
+      transition: stroke 0.3s, fill 0.3s;
+    }
+    .arch-node-group:hover .arch-node-bg {
+      stroke: var(--accent);
+      fill: var(--accent-muted);
+    }
+
+    .arch-hub-bg {
+      fill: var(--accent);
+      opacity: 0.08;
+      stroke: var(--accent);
+      stroke-width: 1.2;
+      stroke-opacity: 0.3;
+      rx: 50%;
+    }
+    .arch-hub-circle {
+      fill: var(--accent);
+      animation: core-pulse 4s ease-in-out infinite;
+    }
+
+    .arch-label {
+      font-family: var(--font-body);
+      font-size: 11px;
+      font-weight: 500;
+      fill: var(--fg);
+      text-anchor: middle;
+      letter-spacing: 0.02em;
+    }
+    .arch-sublabel {
+      font-family: var(--font-body);
+      font-size: 9px;
+      fill: var(--fg-tertiary);
+      text-anchor: middle;
+      letter-spacing: 0.03em;
+    }
+    .arch-flow-label {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      fill: var(--fg-tertiary);
+      letter-spacing: 0.02em;
+    }
+
+    .arch-particle {
+      fill: var(--accent);
+      opacity: 0;
+      animation: particle-travel 4s ease-in-out infinite;
+    }
+
+    /* ========================================
+       DESKTOP NODE
+       ======================================== */
+    .desktop-inner {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 48px;
+      margin-top: 40px;
+    }
+    @media (min-width: 860px) {
+      .desktop-inner { grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
+    }
+
+    .step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      margin-top: 28px;
+    }
+    .step-item {
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+    .step-icon {
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+    }
+    .step-icon svg { width: 18px; height: 18px; }
+    .step-label {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+    .step-desc {
+      font-size: 14px;
+      color: var(--fg-secondary);
+      line-height: 1.5;
+    }
+
+    .desktop-svg-wrap {
+      display: flex;
+      justify-content: center;
+    }
+    .desktop-svg-wrap svg {
+      width: 100%;
+      max-width: 460px;
+      height: auto;
+    }
+
+    .exec-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 24px;
+    }
+    .exec-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      color: var(--fg-secondary);
+      letter-spacing: 0.01em;
+    }
+
+    /* ========================================
+       CASE STUDIES
+       ======================================== */
+    .cases-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      margin-top: 40px;
+    }
+    @media (min-width: 640px) {
+      .cases-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .case-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 24px;
+      transition: transform 0.25s, border-color 0.25s;
+    }
+    .case-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+    }
+    .case-type {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-tertiary);
+      margin-bottom: 10px;
+    }
+    .case-title {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 500;
+      margin-bottom: 10px;
+      line-height: 1.3;
+    }
+    .case-desc {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--fg-secondary);
+      margin-bottom: 16px;
+    }
+    .case-link {
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    /* ========================================
+       FOOTER
+       ======================================== */
+    .footer {
+      border-top: 1px solid var(--border);
+      padding: 56px 0 40px;
+    }
+    .footer-inner {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 40px;
+    }
+    @media (min-width: 768px) {
+      .footer-inner { grid-template-columns: 1.5fr repeat(3, 1fr); gap: 32px; }
+    }
+
+    .footer-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .footer-brand svg { width: 22px; height: 22px; }
+    .footer-brand-name {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .footer-tagline {
+      font-size: 13px;
+      color: var(--fg-secondary);
+      margin-bottom: 4px;
+    }
+
+    .footer-col-title {
+      font-size: 11px;
+      font-weight: 550;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-tertiary);
+      margin-bottom: 14px;
+    }
+    .footer-col ul { list-style: none; }
+    .footer-col li { margin-bottom: 8px; }
+    .footer-col a {
+      font-size: 13px;
+      color: var(--fg-secondary);
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+    .footer-col a:hover { color: var(--fg); }
+
+    .footer-bottom {
+      margin-top: 48px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .footer-copy, .footer-motto {
+      font-size: 12px;
+      color: var(--fg-tertiary);
+      letter-spacing: 0.01em;
+    }
+
+    /* ========================================
+       RESPONSIVE FINE-TUNING
+       ======================================== */
+    @media (max-width: 639px) {
+      .hero { min-height: auto; padding-top: 100px; padding-bottom: 48px; }
+      .hero-svg-wrap { max-width: 300px; margin: 0 auto; }
+      h1 { font-size: 32px; letter-spacing: -0.02em; }
+    }
+
+    /* ========================================
+       REDUCED MOTION
+       ======================================== */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ======== NAVIGATION ======== -->
+  <nav class="nav" id="mainNav" role="navigation" aria-label="Main navigation" data-component="nav">
+    <a href="#hero" class="nav-logo" aria-label="Cozmio home">
+      <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="6" stroke="currentColor" stroke-width="1.4" fill="none"/>
+        <text x="14" y="19.5" text-anchor="middle" font-family="'Source Serif 4', serif" font-size="16" font-weight="600" fill="currentColor">C</text>
+      </svg>
+      <span class="nav-logo-text">Cozmio</span>
+      <span class="nav-tagline" data-i18n="nav.tagline">Agent Build Network</span>
+    </a>
+
+    <ul class="nav-links">
+      <li><a href="#research" data-i18n="nav.research">Research</a></li>
+      <li><a href="#capabilities" data-i18n="nav.capabilities">Capabilities</a></li>
+      <li><a href="#philosophy" data-i18n="nav.philosophy">Philosophy</a></li>
+      <li><a href="#network" data-i18n="nav.network">Network</a></li>
+    </ul>
+
+    <div class="nav-controls">
+      <button class="nav-btn" id="langToggle" aria-label="Switch language">
+        <span id="langLabel">EN</span>
+      </button>
+      <button class="nav-btn nav-btn-icon" id="themeToggle" aria-label="Toggle theme">
+        <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="5"/>
+          <line x1="12" y1="1" x2="12" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="23"/>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          <line x1="1" y1="12" x2="3" y2="12"/>
+          <line x1="21" y1="12" x2="23" y2="12"/>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+      </button>
+    </div>
+  </nav>
+
+  <main data-component="main">
+    <!-- ======== HERO ======== -->
+    <section class="hero" id="hero" data-component="hero">
+      <div class="container">
+        <div class="hero-inner">
+          <div class="hero-text">
+            <p class="section-label">Cozmio Research</p>
+            <h1 data-i18n="hero.title">为 Agent 智能构建基础设施。</h1>
+            <p class="hero-subtitle" data-i18n="hero.subtitle">Cozmio 研究并构建 Agent 协作的基础架构——让智能体、构建者、项目与任务在一个可验证的网络中相互发现、协作并交付。桌面客户端在本地运行，连接真实文件、长期记忆与执行端。</p>
+            <div class="hero-actions">
+              <a href="#research" class="btn-primary" data-i18n="hero.cta1">阅读研究</a>
+              <a href="#desktop" class="btn-secondary" data-i18n="hero.cta2">了解桌面端</a>
+            </div>
+          </div>
+
+          <div class="hero-svg-wrap" aria-label="Agent network topology illustration">
+            <svg viewBox="0 0 500 440" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Network topology diagram">
+              <!-- Concentric rings -->
+              <circle cx="250" cy="220" r="65" class="hero-ring"/>
+              <circle cx="250" cy="220" r="120" class="hero-ring hero-ring-2"/>
+              <circle cx="250" cy="220" r="180" class="hero-ring" style="animation-delay:4s;stroke-dasharray:4 6"/>
+
+              <!-- Connection lines from center to outer nodes -->
+              <path id="hc1" d="M250,220 L250,65" class="hero-conn"/>
+              <path id="hc2" d="M250,220 L395,125" class="hero-conn" style="animation-delay:0.7s"/>
+              <path id="hc3" d="M250,220 L430,260" class="hero-conn" style="animation-delay:1.4s"/>
+              <path id="hc4" d="M250,220 L345,385" class="hero-conn" style="animation-delay:2.1s"/>
+              <path id="hc5" d="M250,220 L155,385" class="hero-conn" style="animation-delay:2.8s"/>
+              <path id="hc6" d="M250,220 L70,260" class="hero-conn" style="animation-delay:0.35s"/>
+              <path id="hc7" d="M250,220 L105,125" class="hero-conn" style="animation-delay:1.75s"/>
+
+              <!-- Outer connections (ring) -->
+              <path d="M250,65 L395,125" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5"/>
+              <path d="M395,125 L430,260" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:1s"/>
+              <path d="M430,260 L345,385" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:2s"/>
+              <path d="M345,385 L155,385" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:0.5s"/>
+              <path d="M155,385 L70,260" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:1.5s"/>
+              <path d="M70,260 L105,125" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:2.5s"/>
+              <path d="M105,125 L250,65" class="hero-conn" style="stroke-dasharray:3 6;opacity:0.5;animation-delay:0.8s"/>
+
+              <!-- Flowing particles on radial lines -->
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L250,65');animation-delay:0s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L395,125');animation-delay:0.6s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L430,260');animation-delay:1.2s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L345,385');animation-delay:1.8s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L155,385');animation-delay:2.4s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L70,260');animation-delay:3.0s"/>
+              <circle r="2.5" class="hero-particle" style="offset-path:path('M250,220 L105,125');animation-delay:0.3s"/>
+
+              <!-- Outer nodes -->
+              <circle cx="250" cy="65" r="14" class="hero-node-outer"/>
+              <circle cx="395" cy="125" r="14" class="hero-node-outer"/>
+              <circle cx="430" cy="260" r="14" class="hero-node-outer"/>
+              <circle cx="345" cy="385" r="14" class="hero-node-outer"/>
+              <circle cx="155" cy="385" r="14" class="hero-node-outer"/>
+              <circle cx="70" cy="260" r="14" class="hero-node-outer"/>
+              <circle cx="105" cy="125" r="14" class="hero-node-outer"/>
+
+              <!-- Node labels -->
+              <text x="250" y="42" class="hero-node-label" data-i18n="hero.node.agent">Agent</text>
+              <text x="395" y="102" class="hero-node-label" data-i18n="hero.node.builder">Builder</text>
+              <text x="430" y="290" class="hero-node-label" data-i18n="hero.node.project">Project</text>
+              <text x="345" y="415" class="hero-node-label" data-i18n="hero.node.task">Task</text>
+              <text x="155" y="415" class="hero-node-label" data-i18n="hero.node.memory">Memory</text>
+              <text x="70" y="290" class="hero-node-label" data-i18n="hero.node.executor">Executor</text>
+              <text x="105" y="102" class="hero-node-label" data-i18n="hero.node.relay">Relay</text>
+
+              <!-- Central hub -->
+              <circle cx="250" cy="220" r="30" class="hero-node-core-ring"/>
+              <circle cx="250" cy="220" r="18" class="hero-node-core"/>
+              <text x="250" y="224" text-anchor="middle" font-family="'Inter', sans-serif" font-size="8" font-weight="600" fill="var(--seed-bg)" letter-spacing="0.06em">HUB</text>
+            </svg>
+          </div>
+        </div>
+
+        <p class="figure-caption" data-i18n="hero.caption"><em>Fig. 1</em> — Cozmio Agent Network 拓扑示意：中心 Hub 连接七类功能节点，构成协作交付网络。</p>
+      </div>
+    </section>
+
+    <!-- ======== RESEARCH PAPERS ======== -->
+    <section id="research" data-component="research">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="research.label">Research · 01</p>
+          <h2 data-i18n="research.title">Selected Papers</h2>
+          <p class="section-subtitle" data-i18n="research.subtitle">我们在 Agent 协作架构、本地执行和长期记忆方面的核心研究成果。</p>
+        </div>
+
+        <div class="papers-grid">
+          <article class="paper-card reveal" data-component="paper-card" style="transition-delay:0.1s">
+            <p class="paper-number">No. 001</p>
+            <h3 class="paper-title" data-i18n="paper.0.title">Agent 网络中的多智能体协作与任务分配机制</h3>
+            <p class="paper-meta" data-i18n="paper.0.meta">Cozmio Research · 2026 · Working Paper</p>
+            <p class="paper-abstract" data-i18n="paper.0.abstract">探讨在异构 Agent 网络中，如何基于能力图谱与约束条件实现候选路径生成与最优任务分配，同时保证执行链的可追溯性。</p>
+            <div class="paper-tags">
+              <span class="paper-tag" data-i18n="paper.0.tag1">Agent Architecture</span>
+              <span class="paper-tag" data-i18n="paper.0.tag2">Task Allocation</span>
+            </div>
+            <a href="/papers" class="paper-link" data-i18n="paper.read">Read Paper →</a>
+          </article>
+
+          <article class="paper-card reveal" data-component="paper-card" style="transition-delay:0.2s">
+            <p class="paper-number">No. 002</p>
+            <h3 class="paper-title" data-i18n="paper.1.title">桌面节点的上下文感知与执行链设计</h3>
+            <p class="paper-meta" data-i18n="paper.1.meta">Cozmio Research · 2026 · Working Paper</p>
+            <p class="paper-abstract" data-i18n="paper.1.abstract">阐述桌面环境中的屏幕捕获、窗口枚举与上下文记忆系统如何构建可验证的执行链，将本地计算资源转化为 Agent 网络的可靠节点。</p>
+            <div class="paper-tags">
+              <span class="paper-tag" data-i18n="paper.1.tag1">Desktop Node</span>
+              <span class="paper-tag" data-i18n="paper.1.tag2">Context Memory</span>
+            </div>
+            <a href="/papers" class="paper-link" data-i18n="paper.read">Read Paper →</a>
+          </article>
+
+          <article class="paper-card reveal" data-component="paper-card" style="transition-delay:0.3s">
+            <p class="paper-number">No. 003</p>
+            <h3 class="paper-title" data-i18n="paper.2.title">证据优先的 Agent 交付验证框架</h3>
+            <p class="paper-meta" data-i18n="paper.2.meta">Cozmio Research · 2026 · Working Paper</p>
+            <p class="paper-abstract" data-i18n="paper.2.abstract">提出一套面向 Agent 系统的交付验证框架——不止于对话回复，而是产出可交付的代码、报告与设计制品，并保持完整的溯源链。</p>
+            <div class="paper-tags">
+              <span class="paper-tag" data-i18n="paper.2.tag1">Verification</span>
+              <span class="paper-tag" data-i18n="paper.2.tag2">Evidence Chain</span>
+            </div>
+            <a href="/papers" class="paper-link" data-i18n="paper.read">Read Paper →</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== CAPABILITIES ======== -->
+    <section id="capabilities" data-component="capabilities">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="cap.label">Capabilities · 02</p>
+          <h2 data-i18n="cap.title">Agent Capabilities</h2>
+          <p class="section-subtitle" data-i18n="cap.subtitle">从通用智能体到专项执行端，Cozmio 的 Agent 矩阵覆盖完整交付链路。</p>
+        </div>
+
+        <div class="cap-grid">
+          <!-- Card 1: Desktop Agent -->
+          <div class="cap-card reveal" data-component="capability-card" style="transition-delay:0.1s">
+            <div class="cap-icon">
+              <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="20" cy="20" r="6"/>
+                <line x1="20" y1="6" x2="20" y2="12"/>
+                <line x1="20" y1="28" x2="20" y2="34"/>
+                <line x1="6" y1="20" x2="12" y2="20"/>
+                <line x1="28" y1="20" x2="34" y2="20"/>
+                <line x1="10" y1="10" x2="14.5" y2="14.5"/>
+                <line x1="25.5" y1="25.5" x2="30" y2="30"/>
+                <line x1="30" y1="10" x2="25.5" y2="14.5"/>
+                <line x1="14.5" y1="25.5" x2="10" y2="30"/>
+              </svg>
+            </div>
+            <h3 class="cap-name" data-i18n="cap.0.name">Cozmio Desktop Agent</h3>
+            <p class="cap-desc" data-i18n="cap.0.desc">通用智能体，连接本地文件系统、执行端和长期记忆，在 Agent 网络中作为核心协调节点运行。</p>
+            <span class="cap-badge" data-i18n="cap.0.badge">Connected</span>
+          </div>
+
+          <!-- Card 2: Code Executor -->
+          <div class="cap-card reveal" data-component="capability-card" style="transition-delay:0.2s">
+            <div class="cap-icon">
+              <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="14,12 8,20 14,28"/>
+                <polyline points="26,12 32,20 26,28"/>
+                <line x1="22" y1="8" x2="18" y2="32"/>
+              </svg>
+            </div>
+            <h3 class="cap-name" data-i18n="cap.1.name">Claude Code Executor</h3>
+            <p class="cap-desc" data-i18n="cap.1.desc">代码执行与调试专项能力，支持多语言环境，在本地沙盒中运行并记录完整执行日志。</p>
+            <span class="cap-badge" data-i18n="cap.1.badge">Local-first</span>
+          </div>
+
+          <!-- Card 3: Research Scout -->
+          <div class="cap-card reveal" data-component="capability-card" style="transition-delay:0.3s">
+            <div class="cap-icon">
+              <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="17" cy="17" r="9"/>
+                <line x1="23.5" y1="23.5" x2="33" y2="33"/>
+                <line x1="13" y1="14" x2="21" y2="14"/>
+                <line x1="13" y1="17" x2="21" y2="17"/>
+                <line x1="13" y1="20" x2="18" y2="20"/>
+              </svg>
+            </div>
+            <h3 class="cap-name" data-i18n="cap.2.name">Research Scout</h3>
+            <p class="cap-desc" data-i18n="cap.2.desc">研究与分析智能体，自动检索、综合多源信息并产出结构化研究报告，附完整引用链。</p>
+            <span class="cap-badge" data-i18n="cap.2.badge">Evidence-first</span>
+          </div>
+
+          <!-- Card 4: Design Relay -->
+          <div class="cap-card reveal" data-component="capability-card" style="transition-delay:0.4s">
+            <div class="cap-icon">
+              <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="6" width="18" height="18" rx="2"/>
+                <rect x="16" y="16" width="18" height="18" rx="2"/>
+                <line x1="24" y1="12" x2="28" y2="12"/>
+                <line x1="12" y1="28" x2="16" y2="28"/>
+              </svg>
+            </div>
+            <h3 class="cap-name" data-i18n="cap.3.name">Design Relay</h3>
+            <p class="cap-desc" data-i18n="cap.3.desc">UI/UX 设计协作智能体，从需求到界面交付，支持设计系统约束与组件复用。</p>
+            <span class="cap-badge" data-i18n="cap.3.badge">Collaborative</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== PHILOSOPHY ======== -->
+    <section class="philosophy" id="philosophy" data-component="philosophy">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="phil.label">Philosophy · 03</p>
+          <h2 data-i18n="phil.title">Our Approach</h2>
+        </div>
+
+        <div class="pillars">
+          <div class="reveal" style="transition-delay:0.1s">
+            <p class="pillar-number">01</p>
+            <h3 class="pillar-title" data-i18n="phil.0.title">Desktop-first</h3>
+            <p class="pillar-text" data-i18n="phil.0.text">桌面端不是入口，是真正的本地核心。它连接真实文件、执行工具和长期记忆，让 Agent 在你的工作环境中运行而非在云端模拟。</p>
+          </div>
+          <div class="reveal" style="transition-delay:0.2s">
+            <p class="pillar-number">02</p>
+            <h3 class="pillar-title" data-i18n="phil.1.title">Evidence-first</h3>
+            <p class="pillar-text" data-i18n="phil.1.text">不止于对话回复。每一次 Agent 执行都产出可验证的交付物——代码、报告、设计制品——并保持完整的溯源链，让结果经得起审查。</p>
+          </div>
+          <div class="reveal" style="transition-delay:0.3s">
+            <p class="pillar-number">03</p>
+            <h3 class="pillar-title" data-i18n="phil.2.title">Local-first</h3>
+            <p class="pillar-text" data-i18n="phil.2.text">数据留在本地，计算在本地发生。你的工作环境不需要上传到云端才能被理解——本地节点保持数据主权，同时参与全局网络协作。</p>
+          </div>
+        </div>
+
+        <blockquote class="pull-quote reveal" data-i18n="phil.quote">
+          "我们相信最强大的 AI 系统，是那些尊重其运行环境的系统。"
+        </blockquote>
+      </div>
+    </section>
+
+    <!-- ======== NETWORK ARCHITECTURE ======== -->
+    <section id="network" data-component="network">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="net.label">Architecture · 04</p>
+          <h2 data-i18n="net.title">Network Architecture</h2>
+          <p class="section-subtitle" data-i18n="net.subtitle">Agent、Builder、Project 与 Task 四类要素如何通过 Cozmio Network 互联、协作并交付。</p>
+        </div>
+
+        <div class="network-svg-wrap reveal" aria-label="Network architecture diagram">
+          <svg viewBox="0 0 700 440" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture diagram">
+            <!-- Connection lines -->
+            <!-- Desktop to Hub -->
+            <path id="ac1" d="M145,105 Q250,150 350,220" class="arch-conn arch-conn-animated"/>
+            <!-- Cloud Agent to Hub -->
+            <path id="ac2" d="M555,105 Q450,150 350,220" class="arch-conn arch-conn-animated" style="animation-delay:1s"/>
+            <!-- Builder to Hub -->
+            <path id="ac3" d="M145,355 Q250,300 350,220" class="arch-conn arch-conn-animated" style="animation-delay:2s"/>
+            <!-- Project to Hub -->
+            <path id="ac4" d="M555,355 Q450,300 350,220" class="arch-conn arch-conn-animated" style="animation-delay:3s"/>
+
+            <!-- Cross connections (lighter) -->
+            <path d="M145,105 Q350,60 555,105" class="arch-conn" style="stroke-dasharray:3 5;opacity:0.35"/>
+            <path d="M145,355 Q350,400 555,355" class="arch-conn" style="stroke-dasharray:3 5;opacity:0.35"/>
+            <path d="M145,105 Q90,230 145,355" class="arch-conn" style="stroke-dasharray:3 5;opacity:0.35"/>
+            <path d="M555,105 Q610,230 555,355" class="arch-conn" style="stroke-dasharray:3 5;opacity:0.35"/>
+
+            <!-- Data particles -->
+            <circle r="3" class="arch-particle" style="offset-path:path('M145,105 Q250,150 350,220');animation-delay:0s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M555,105 Q450,150 350,220');animation-delay:1s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M145,355 Q250,300 350,220');animation-delay:2s"/>
+            <circle r="3" class="arch-particle" style="offset-path:path('M555,355 Q450,300 350,220');animation-delay:3s"/>
+
+            <!-- Flow labels -->
+            <text x="240" y="148" class="arch-flow-label" transform="rotate(-15, 240, 148)">observe</text>
+            <text x="455" y="148" class="arch-flow-label" transform="rotate(15, 455, 148)">dispatch</text>
+            <text x="240" y="305" class="arch-flow-label" transform="rotate(15, 240, 305)">build</text>
+            <text x="455" y="305" class="arch-flow-label" transform="rotate(-15, 455, 305)">deliver</text>
+
+            <!-- Central Hub -->
+            <circle cx="350" cy="220" r="48" class="arch-hub-bg"/>
+            <circle cx="350" cy="220" r="22" class="arch-hub-circle"/>
+            <text x="350" y="224" text-anchor="middle" font-family="'Inter', sans-serif" font-size="9" font-weight="600" fill="var(--seed-bg)" letter-spacing="0.05em">NETWORK</text>
+            <text x="350" y="280" class="arch-label" data-i18n="net.hub">Cozmio Network Hub</text>
+
+            <!-- Desktop Node (top-left) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="80" y="65" width="130" height="72" class="arch-node-bg"/>
+              <text x="145" y="95" class="arch-label" data-i18n="net.desktop">Desktop Node</text>
+              <text x="145" y="112" class="arch-sublabel" data-i18n="net.desktop.sub">Local files · Memory · Executors</text>
+            </g>
+
+            <!-- Cloud Agent (top-right) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="490" y="65" width="130" height="72" class="arch-node-bg"/>
+              <text x="555" y="95" class="arch-label" data-i18n="net.cloud">Cloud Agents</text>
+              <text x="555" y="112" class="arch-sublabel" data-i18n="net.cloud.sub">Claude · Codex · Gemini · Custom</text>
+            </g>
+
+            <!-- Builder (bottom-left) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="80" y="320" width="130" height="72" class="arch-node-bg"/>
+              <text x="145" y="350" class="arch-label" data-i18n="net.builder">Builder</text>
+              <text x="145" y="367" class="arch-sublabel" data-i18n="net.builder.sub">Humans · Teams · Tools</text>
+            </g>
+
+            <!-- Project (bottom-right) -->
+            <g class="arch-node-group" style="cursor:pointer">
+              <rect x="490" y="320" width="130" height="72" class="arch-node-bg"/>
+              <text x="555" y="350" class="arch-label" data-i18n="net.project">Project</text>
+              <text x="555" y="367" class="arch-sublabel" data-i18n="net.project.sub">Scope · Tasks · Deliverables</text>
+            </g>
+          </svg>
+        </div>
+        <p class="figure-caption" data-i18n="net.caption"><em>Fig. 2</em> — Cozmio 网络架构：四类要素通过中心 Hub 互联，数据流标注为 observe / dispatch / build / deliver。</p>
+      </div>
+    </section>
+
+    <!-- ======== DESKTOP NODE ======== -->
+    <section id="desktop" data-component="desktop">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="desk.label">Product · 05</p>
+          <h2 data-i18n="desk.title">Your Computer as a Local Node</h2>
+          <p class="section-subtitle" data-i18n="desk.subtitle">桌面端不是入口，是真正的本地核心——将你的计算资源转化为 Agent 网络的可靠节点。</p>
+        </div>
+
+        <div class="desktop-inner">
+          <div class="reveal" style="transition-delay:0.1s">
+            <div class="step-list">
+              <div class="step-item">
+                <div class="step-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/><path d="M2 12h4m12 0h4"/><path d="M12 2v4m0 12v4"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="step-label" data-i18n="desk.step.0.title">Observe</p>
+                  <p class="step-desc" data-i18n="desk.step.0.desc">屏幕捕获与窗口枚举，感知你的工作环境。</p>
+                </div>
+              </div>
+              <div class="step-item">
+                <div class="step-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3v18"/><path d="M5 8c2-2 5-3 7-3s5 1 7 3"/><path d="M5 16c2 2 5 3 7 3s5-1 7-3"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="step-label" data-i18n="desk.step.1.title">Remember</p>
+                  <p class="step-desc" data-i18n="desk.step.1.desc">长期记忆系统，保持上下文与溯源信息。</p>
+                </div>
+              </div>
+              <div class="step-item">
+                <div class="step-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="9" cy="12" r="4"/><circle cx="17" cy="12" r="4"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="step-label" data-i18n="desk.step.2.title">Match</p>
+                  <p class="step-desc" data-i18n="desk.step.2.desc">基于能力图谱匹配最优 Agent 与执行路径。</p>
+                </div>
+              </div>
+              <div class="step-item">
+                <div class="step-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="4,14 8,18 12,10 16,16 20,8"/>
+                  </svg>
+                </div>
+                <div>
+                  <p class="step-label" data-i18n="desk.step.3.title">Execute</p>
+                  <p class="step-desc" data-i18n="desk.step.3.desc">连接执行端，在本地沙盒中运行并记录完整日志。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="exec-strip">
+              <span class="exec-tag">Claude Code</span>
+              <span class="exec-tag">Codex</span>
+              <span class="exec-tag">Gemini</span>
+              <span class="exec-tag">Custom CLI</span>
+            </div>
+          </div>
+
+          <div class="desktop-svg-wrap reveal" style="transition-delay:0.2s">
+            <svg viewBox="0 0 400 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Desktop application wireframe">
+              <!-- Window frame -->
+              <rect x="2" y="2" width="396" height="316" rx="6" stroke="var(--border-strong)" stroke-width="1" fill="var(--bg-elevated)"/>
+              <!-- Title bar -->
+              <line x1="2" y1="30" x2="398" y2="30" stroke="var(--border)" stroke-width="1"/>
+              <circle cx="18" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <circle cx="32" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <circle cx="46" cy="16" r="4" fill="color-mix(in srgb, var(--fg) 12%, transparent)"/>
+              <text x="200" y="19" text-anchor="middle" font-family="'Inter', sans-serif" font-size="9" fill="var(--fg-tertiary)" letter-spacing="0.02em">Cozmio Desktop</text>
+
+              <!-- Sidebar (file tree) -->
+              <line x1="110" y1="30" x2="110" y2="318" stroke="var(--border)" stroke-width="1"/>
+              <text x="20" y="52" font-family="'Inter', sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">FILES</text>
+              <rect x="14" y="60" width="84" height="8" rx="1" fill="var(--accent-muted)"/>
+              <rect x="14" y="74" width="72" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="14" y="88" width="80" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="24" y="102" width="64" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="24" y="116" width="56" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="14" y="130" width="76" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+              <rect x="14" y="144" width="68" height="8" rx="1" fill="color-mix(in srgb, var(--fg) 5%, transparent)"/>
+
+              <!-- Main panel (executor) -->
+              <text x="124" y="52" font-family="'Inter', sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">EXECUTOR</text>
+              <rect x="120" y="60" width="268" height="140" rx="3" fill="color-mix(in srgb, var(--fg) 3%, transparent)" stroke="var(--border)" stroke-width="0.5"/>
+              <!-- Code lines -->
+              <rect x="130" y="72" width="120" height="6" rx="1" fill="color-mix(in srgb, var(--accent) 20%, transparent)"/>
+              <rect x="130" y="84" width="180" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="96" width="140" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="108" width="200" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="120" width="160" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="132" width="90" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="144" width="170" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="156" width="110" height="6" rx="1" fill="color-mix(in srgb, var(--accent) 15%, transparent)"/>
+              <rect x="130" y="168" width="220" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <rect x="130" y="180" width="150" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+
+              <!-- Memory stream (bottom panel) -->
+              <line x1="110" y1="214" x2="398" y2="214" stroke="var(--border)" stroke-width="1"/>
+              <text x="124" y="232" font-family="'Inter', sans-serif" font-size="8" font-weight="500" fill="var(--fg-tertiary)" letter-spacing="0.06em">MEMORY STREAM</text>
+              <circle cx="128" cy="250" r="3" fill="var(--accent)" opacity="0.5"/>
+              <rect x="138" y="246" width="100" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <circle cx="128" cy="266" r="3" fill="var(--accent)" opacity="0.3"/>
+              <rect x="138" y="262" width="140" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <circle cx="128" cy="282" r="3" fill="var(--accent)" opacity="0.2"/>
+              <rect x="138" y="278" width="80" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+              <circle cx="128" cy="298" r="3" fill="var(--accent)" opacity="0.15"/>
+              <rect x="138" y="294" width="120" height="6" rx="1" fill="color-mix(in srgb, var(--fg) 8%, transparent)"/>
+
+              <!-- Status bar -->
+              <line x1="2" y1="306" x2="398" y2="306" stroke="var(--border)" stroke-width="0.5"/>
+              <circle cx="16" cy="311" r="3" fill="color-mix(in srgb, var(--accent) 60%, transparent)"/>
+              <text x="26" y="314" font-family="'Inter', sans-serif" font-size="7" fill="var(--fg-tertiary)" letter-spacing="0.02em">Node Active · 4 executors connected</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== CASE STUDIES ======== -->
+    <section id="cases" data-component="cases">
+      <div class="container">
+        <div class="reveal">
+          <p class="section-label" data-i18n="case.label">Selected Work · 06</p>
+          <h2 data-i18n="case.title">Case Studies</h2>
+          <p class="section-subtitle" data-i18n="case.subtitle">Cozmio Agent 网络的真实交付场景。</p>
+        </div>
+
+        <div class="cases-grid">
+          <article class="case-card reveal" data-component="case-card" style="transition-delay:0.1s">
+            <p class="case-type" data-i18n="case.0.type">SaaS Platform</p>
+            <h3 class="case-title" data-i18n="case.0.title">多租户 SaaS 管理平台</h3>
+            <p class="case-desc" data-i18n="case.0.desc">从需求分析到全栈交付，Agent 网络协调设计、前后端与测试环节，产出可部署的多租户管理系统。</p>
+            <a href="/cases" class="case-link" data-i18n="case.view">View Case →</a>
+          </article>
+
+          <article class="case-card reveal" data-component="case-card" style="transition-delay:0.2s">
+            <p class="case-type" data-i18n="case.1.type">Data Analysis</p>
+            <h3 class="case-title" data-i18n="case.1.title">销售数据分析与预测</h3>
+            <p class="case-desc" data-i18n="case.1.desc">Research Scout 与 Data Analyst Pro 协作，从多源数据中生成可视化报告与预测模型。</p>
+            <a href="/cases" class="case-link" data-i18n="case.view">View Case →</a>
+          </article>
+
+          <article class="case-card reveal" data-component="case-card" style="transition-delay:0.3s">
+            <p class="case-type" data-i18n="case.2.type">Automation</p>
+            <h3 class="case-title" data-i18n="case.2.title">自动化内容生产流水线</h3>
+            <p class="case-desc" data-i18n="case.2.desc">Automation Runner 编排内容生成管线，从素材收集到成稿输出全流程自动化。</p>
+            <a href="/cases" class="case-link" data-i18n="case.view">View Case →</a>
+          </article>
+
+          <article class="case-card reveal" data-component="case-card" style="transition-delay:0.4s">
+            <p class="case-type" data-i18n="case.3.type">Design System</p>
+            <h3 class="case-title" data-i18n="case.3.title">品牌网站与设计系统</h3>
+            <p class="case-desc" data-i18n="case.3.desc">Design Relay 从品牌规范出发，交付完整的响应式网站与设计令牌系统。</p>
+            <a href="/cases" class="case-link" data-i18n="case.view">View Case →</a>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======== FOOTER ======== -->
+  <footer class="footer" data-component="footer">
+    <div class="container">
+      <div class="footer-inner">
+        <div>
+          <div class="footer-brand">
+            <svg viewBox="0 0 28 28" fill="none" aria-hidden="true" style="width:22px;height:22px">
+              <rect x="1" y="1" width="26" height="26" rx="6" stroke="currentColor" stroke-width="1.4" fill="none"/>
+              <text x="14" y="19.5" text-anchor="middle" font-family="'Source Serif 4', serif" font-size="16" font-weight="600" fill="currentColor">C</text>
+            </svg>
+            <span class="footer-brand-name">Cozmio</span>
+          </div>
+          <p class="footer-tagline" data-i18n="footer.tagline">Agent Build Network — 让 Agent 接住你的工作。</p>
+        </div>
+
+        <div class="footer-col">
+          <p class="footer-col-title" data-i18n="footer.col.research">Research</p>
+          <ul>
+            <li><a href="/papers" data-i18n="footer.papers">Papers</a></li>
+            <li><a href="/docs" data-i18n="footer.docs">Documentation</a></li>
+            <li><a href="/book" data-i18n="footer.book">Book</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <p class="footer-col-title" data-i18n="footer.col.product">Product</p>
+          <ul>
+            <li><a href="#desktop" data-i18n="footer.desktop">Desktop Node</a></li>
+            <li><a href="#capabilities" data-i18n="footer.agents">Agents</a></li>
+            <li><a href="#cases" data-i18n="footer.cases">Case Studies</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <p class="footer-col-title" data-i18n="footer.col.company">Company</p>
+          <ul>
+            <li><a href="#philosophy" data-i18n="footer.about">About</a></li>
+            <li><a href="mailto:jinhongw840@gmail.com" data-i18n="footer.contact">Contact</a></li>
+            <li><a href="/privacy" data-i18n="footer.privacy">Privacy</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <p class="footer-copy">&copy; 2026 Cozmio. All rights reserved.</p>
+        <p class="footer-motto" data-i18n="footer.motto">Built with evidence, shipped with care.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    /* ========================================
+       i18n — BILINGUAL CONTENT
+       ======================================== */
+    const i18n = {
+      zh: {
+        'nav.tagline': 'Agent Build Network',
+        'nav.research': 'Research',
+        'nav.capabilities': 'Capabilities',
+        'nav.philosophy': 'Philosophy',
+        'nav.network': 'Network',
+
+        'hero.title': '为 Agent 智能构建基础设施。',
+        'hero.subtitle': 'Cozmio 研究并构建 Agent 协作的基础架构——让智能体、构建者、项目与任务在一个可验证的网络中相互发现、协作并交付。桌面客户端在本地运行，连接真实文件、长期记忆与执行端。',
+        'hero.cta1': '阅读研究',
+        'hero.cta2': '了解桌面端',
+        'hero.caption': '<em>Fig. 1</em> — Cozmio Agent Network 拓扑示意：中心 Hub 连接七类功能节点，构成协作交付网络。',
+        'hero.node.agent': 'Agent',
+        'hero.node.builder': 'Builder',
+        'hero.node.project': 'Project',
+        'hero.node.task': 'Task',
+        'hero.node.memory': 'Memory',
+        'hero.node.executor': 'Executor',
+        'hero.node.relay': 'Relay',
+
+        'research.label': 'Research · 01',
+        'research.title': 'Selected Papers',
+        'research.subtitle': '我们在 Agent 协作架构、本地执行和长期记忆方面的核心研究成果。',
+        'paper.0.title': 'Agent 网络中的多智能体协作与任务分配机制',
+        'paper.0.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.0.abstract': '探讨在异构 Agent 网络中，如何基于能力图谱与约束条件实现候选路径生成与最优任务分配，同时保证执行链的可追溯性。',
+        'paper.0.tag1': 'Agent Architecture',
+        'paper.0.tag2': 'Task Allocation',
+        'paper.1.title': '桌面节点的上下文感知与执行链设计',
+        'paper.1.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.1.abstract': '阐述桌面环境中的屏幕捕获、窗口枚举与上下文记忆系统如何构建可验证的执行链，将本地计算资源转化为 Agent 网络的可靠节点。',
+        'paper.1.tag1': 'Desktop Node',
+        'paper.1.tag2': 'Context Memory',
+        'paper.2.title': '证据优先的 Agent 交付验证框架',
+        'paper.2.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.2.abstract': '提出一套面向 Agent 系统的交付验证框架——不止于对话回复，而是产出可交付的代码、报告与设计制品，并保持完整的溯源链。',
+        'paper.2.tag1': 'Verification',
+        'paper.2.tag2': 'Evidence Chain',
+        'paper.read': 'Read Paper →',
+
+        'cap.label': 'Capabilities · 02',
+        'cap.title': 'Agent Capabilities',
+        'cap.subtitle': '从通用智能体到专项执行端，Cozmio 的 Agent 矩阵覆盖完整交付链路。',
+        'cap.0.name': 'Cozmio Desktop Agent',
+        'cap.0.desc': '通用智能体，连接本地文件系统、执行端和长期记忆，在 Agent 网络中作为核心协调节点运行。',
+        'cap.0.badge': 'Connected',
+        'cap.1.name': 'Claude Code Executor',
+        'cap.1.desc': '代码执行与调试专项能力，支持多语言环境，在本地沙盒中运行并记录完整执行日志。',
+        'cap.1.badge': 'Local-first',
+        'cap.2.name': 'Research Scout',
+        'cap.2.desc': '研究与分析智能体，自动检索、综合多源信息并产出结构化研究报告，附完整引用链。',
+        'cap.2.badge': 'Evidence-first',
+        'cap.3.name': 'Design Relay',
+        'cap.3.desc': 'UI/UX 设计协作智能体，从需求到界面交付，支持设计系统约束与组件复用。',
+        'cap.3.badge': 'Collaborative',
+
+        'phil.label': 'Philosophy · 03',
+        'phil.title': 'Our Approach',
+        'phil.0.title': 'Desktop-first',
+        'phil.0.text': '桌面端不是入口，是真正的本地核心。它连接真实文件、执行工具和长期记忆，让 Agent 在你的工作环境中运行而非在云端模拟。',
+        'phil.1.title': 'Evidence-first',
+        'phil.1.text': '不止于对话回复。每一次 Agent 执行都产出可验证的交付物——代码、报告、设计制品——并保持完整的溯源链，让结果经得起审查。',
+        'phil.2.title': 'Local-first',
+        'phil.2.text': '数据留在本地，计算在本地发生。你的工作环境不需要上传到云端才能被理解——本地节点保持数据主权，同时参与全局网络协作。',
+        'phil.quote': '"我们相信最强大的 AI 系统，是那些尊重其运行环境的系统。"',
+
+        'net.label': 'Architecture · 04',
+        'net.title': 'Network Architecture',
+        'net.subtitle': 'Agent、Builder、Project 与 Task 四类要素如何通过 Cozmio Network 互联、协作并交付。',
+        'net.hub': 'Cozmio Network Hub',
+        'net.desktop': 'Desktop Node',
+        'net.desktop.sub': 'Local files · Memory · Executors',
+        'net.cloud': 'Cloud Agents',
+        'net.cloud.sub': 'Claude · Codex · Gemini · Custom',
+        'net.builder': 'Builder',
+        'net.builder.sub': 'Humans · Teams · Tools',
+        'net.project': 'Project',
+        'net.project.sub': 'Scope · Tasks · Deliverables',
+        'net.caption': '<em>Fig. 2</em> — Cozmio 网络架构：四类要素通过中心 Hub 互联，数据流标注为 observe / dispatch / build / deliver。',
+
+        'desk.label': 'Product · 05',
+        'desk.title': 'Your Computer as a Local Node',
+        'desk.subtitle': '桌面端不是入口，是真正的本地核心——将你的计算资源转化为 Agent 网络的可靠节点。',
+        'desk.step.0.title': 'Observe',
+        'desk.step.0.desc': '屏幕捕获与窗口枚举，感知你的工作环境。',
+        'desk.step.1.title': 'Remember',
+        'desk.step.1.desc': '长期记忆系统，保持上下文与溯源信息。',
+        'desk.step.2.title': 'Match',
+        'desk.step.2.desc': '基于能力图谱匹配最优 Agent 与执行路径。',
+        'desk.step.3.title': 'Execute',
+        'desk.step.3.desc': '连接执行端，在本地沙盒中运行并记录完整日志。',
+
+        'case.label': 'Selected Work · 06',
+        'case.title': 'Case Studies',
+        'case.subtitle': 'Cozmio Agent 网络的真实交付场景。',
+        'case.0.type': 'SaaS Platform',
+        'case.0.title': '多租户 SaaS 管理平台',
+        'case.0.desc': '从需求分析到全栈交付，Agent 网络协调设计、前后端与测试环节，产出可部署的多租户管理系统。',
+        'case.1.type': 'Data Analysis',
+        'case.1.title': '销售数据分析与预测',
+        'case.1.desc': 'Research Scout 与 Data Analyst Pro 协作，从多源数据中生成可视化报告与预测模型。',
+        'case.2.type': 'Automation',
+        'case.2.title': '自动化内容生产流水线',
+        'case.2.desc': 'Automation Runner 编排内容生成管线，从素材收集到成稿输出全流程自动化。',
+        'case.3.type': 'Design System',
+        'case.3.title': '品牌网站与设计系统',
+        'case.3.desc': 'Design Relay 从品牌规范出发，交付完整的响应式网站与设计令牌系统。',
+        'case.view': 'View Case →',
+
+        'footer.tagline': 'Agent Build Network — 让 Agent 接住你的工作。',
+        'footer.col.research': 'Research',
+        'footer.col.product': 'Product',
+        'footer.col.company': 'Company',
+        'footer.papers': '论文',
+        'footer.docs': '文档',
+        'footer.book': '书籍',
+        'footer.desktop': 'Desktop Node',
+        'footer.agents': 'Agents',
+        'footer.cases': 'Case Studies',
+        'footer.about': 'About',
+        'footer.contact': 'Contact',
+        'footer.privacy': 'Privacy',
+        'footer.motto': 'Built with evidence, shipped with care.'
+      },
+      en: {
+        'nav.tagline': 'Agent Build Network',
+        'nav.research': 'Research',
+        'nav.capabilities': 'Capabilities',
+        'nav.philosophy': 'Philosophy',
+        'nav.network': 'Network',
+
+        'hero.title': 'Building the infrastructure for agent intelligence.',
+        'hero.subtitle': 'Cozmio researches and builds the infrastructure for agent collaboration — enabling agents, builders, projects, and tasks to discover each other, collaborate, and deliver within a verifiable network. The desktop client runs locally, connecting real files, long-term memory, and execution tools.',
+        'hero.cta1': 'Read Research',
+        'hero.cta2': 'Explore Desktop',
+        'hero.caption': '<em>Fig. 1</em> — Cozmio Agent Network topology: a central Hub connecting seven functional node types in a collaborative delivery network.',
+        'hero.node.agent': 'Agent',
+        'hero.node.builder': 'Builder',
+        'hero.node.project': 'Project',
+        'hero.node.task': 'Task',
+        'hero.node.memory': 'Memory',
+        'hero.node.executor': 'Executor',
+        'hero.node.relay': 'Relay',
+
+        'research.label': 'Research · 01',
+        'research.title': 'Selected Papers',
+        'research.subtitle': 'Our core research in agent collaboration architecture, local execution, and long-term memory systems.',
+        'paper.0.title': 'Multi-Agent Collaboration and Task Allocation in Agent Networks',
+        'paper.0.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.0.abstract': 'Exploring how capability graphs and constraint conditions enable candidate path generation and optimal task allocation in heterogeneous agent networks, while maintaining execution traceability.',
+        'paper.0.tag1': 'Agent Architecture',
+        'paper.0.tag2': 'Task Allocation',
+        'paper.1.title': 'Context-Aware Desktop Nodes and Execution Chain Design',
+        'paper.1.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.1.abstract': 'How screen capture, window enumeration, and context memory systems in the desktop environment build verifiable execution chains, transforming local compute into reliable network nodes.',
+        'paper.1.tag1': 'Desktop Node',
+        'paper.1.tag2': 'Context Memory',
+        'paper.2.title': 'An Evidence-First Agent Delivery Verification Framework',
+        'paper.2.meta': 'Cozmio Research · 2026 · Working Paper',
+        'paper.2.abstract': 'A delivery verification framework for agent systems — going beyond conversational replies to produce deliverable code, reports, and design artifacts with complete provenance chains.',
+        'paper.2.tag1': 'Verification',
+        'paper.2.tag2': 'Evidence Chain',
+        'paper.read': 'Read Paper →',
+
+        'cap.label': 'Capabilities · 02',
+        'cap.title': 'Agent Capabilities',
+        'cap.subtitle': 'From general-purpose agents to specialized executors, the Cozmio agent matrix covers the full delivery chain.',
+        'cap.0.name': 'Cozmio Desktop Agent',
+        'cap.0.desc': 'A general-purpose agent connecting local file systems, executors, and long-term memory, serving as the core coordination node in the agent network.',
+        'cap.0.badge': 'Connected',
+        'cap.1.name': 'Claude Code Executor',
+        'cap.1.desc': 'Specialized code execution and debugging across multiple language environments, running in a local sandbox with complete execution logs.',
+        'cap.1.badge': 'Local-first',
+        'cap.2.name': 'Research Scout',
+        'cap.2.desc': 'Research and analysis agent that automatically retrieves and synthesizes multi-source information into structured reports with full citation chains.',
+        'cap.2.badge': 'Evidence-first',
+        'cap.3.name': 'Design Relay',
+        'cap.3.desc': 'UI/UX design collaboration agent, delivering from requirements to interface with design system constraints and component reuse.',
+        'cap.3.badge': 'Collaborative',
+
+        'phil.label': 'Philosophy · 03',
+        'phil.title': 'Our Approach',
+        'phil.0.title': 'Desktop-first',
+        'phil.0.text': 'The desktop is not an entry point — it is the real local core. It connects real files, execution tools, and long-term memory, letting agents operate in your workspace rather than simulating in the cloud.',
+        'phil.1.title': 'Evidence-first',
+        'phil.1.text': 'Beyond conversational replies. Every agent execution produces verifiable deliverables — code, reports, design artifacts — with complete provenance chains that withstand scrutiny.',
+        'phil.2.title': 'Local-first',
+        'phil.2.text': 'Data stays local. Computation happens locally. Your workspace does not need to be uploaded to the cloud to be understood — local nodes maintain data sovereignty while participating in global network collaboration.',
+        'phil.quote': '"We believe the most powerful AI systems are those that respect the workspace they operate in."',
+
+        'net.label': 'Architecture · 04',
+        'net.title': 'Network Architecture',
+        'net.subtitle': 'How Agents, Builders, Projects, and Tasks interconnect, collaborate, and deliver through the Cozmio Network.',
+        'net.hub': 'Cozmio Network Hub',
+        'net.desktop': 'Desktop Node',
+        'net.desktop.sub': 'Local files · Memory · Executors',
+        'net.cloud': 'Cloud Agents',
+        'net.cloud.sub': 'Claude · Codex · Gemini · Custom',
+        'net.builder': 'Builder',
+        'net.builder.sub': 'Humans · Teams · Tools',
+        'net.project': 'Project',
+        'net.project.sub': 'Scope · Tasks · Deliverables',
+        'net.caption': '<em>Fig. 2</em> — Cozmio Network Architecture: four element types interconnected through a central Hub, with data flows labeled observe / dispatch / build / deliver.',
+
+        'desk.label': 'Product · 05',
+        'desk.title': 'Your Computer as a Local Node',
+        'desk.subtitle': 'The desktop is not an entry point — it is the real local core, transforming your compute resources into a reliable node in the agent network.',
+        'desk.step.0.title': 'Observe',
+        'desk.step.0.desc': 'Screen capture and window enumeration to perceive your work environment.',
+        'desk.step.1.title': 'Remember',
+        'desk.step.1.desc': 'Long-term memory system preserving context and provenance information.',
+        'desk.step.2.title': 'Match',
+        'desk.step.2.desc': 'Match optimal agents and execution paths based on capability graphs.',
+        'desk.step.3.title': 'Execute',
+        'desk.step.3.desc': 'Connect executors, run in a local sandbox with complete logging.',
+
+        'case.label': 'Selected Work · 06',
+        'case.title': 'Case Studies',
+        'case.subtitle': 'Real delivery scenarios powered by the Cozmio Agent Network.',
+        'case.0.type': 'SaaS Platform',
+        'case.0.title': 'Multi-Tenant SaaS Management Platform',
+        'case.0.desc': 'From requirements to full-stack delivery, the agent network coordinates design, frontend, backend, and testing to produce a deployable multi-tenant management system.',
+        'case.1.type': 'Data Analysis',
+        'case.1.title': 'Sales Data Analysis and Forecasting',
+        'case.1.desc': 'Research Scout and Data Analyst Pro collaborate to generate visual reports and predictive models from multi-source data.',
+        'case.2.type': 'Automation',
+        'case.2.title': 'Automated Content Generation Pipeline',
+        'case.2.desc': 'Automation Runner orchestrates a content generation pipeline, from material collection to final output — fully automated.',
+        'case.3.type': 'Design System',
+        'case.3.title': 'Brand Website and Design System',
+        'case.3.desc': 'Design Relay starts from brand guidelines to deliver a complete responsive website and design token system.',
+        'case.view': 'View Case →',
+
+        'footer.tagline': 'Agent Build Network — Let agents take on your work.',
+        'footer.col.research': 'Research',
+        'footer.col.product': 'Product',
+        'footer.col.company': 'Company',
+        'footer.papers': 'Papers',
+        'footer.docs': 'Documentation',
+        'footer.book': 'Book',
+        'footer.desktop': 'Desktop Node',
+        'footer.agents': 'Agents',
+        'footer.cases': 'Case Studies',
+        'footer.about': 'About',
+        'footer.contact': 'Contact',
+        'footer.privacy': 'Privacy',
+        'footer.motto': 'Built with evidence, shipped with care.'
+      }
+    };
+
+    /* ========================================
+       LANGUAGE TOGGLE
+       ======================================== */
+    let currentLang = 'zh';
+
+    function applyLang(lang) {
+      currentLang = lang;
+      document.documentElement.setAttribute('data-lang', lang);
+      document.documentElement.setAttribute('lang', lang === 'zh' ? 'zh' : 'en');
+      document.getElementById('langLabel').textContent = lang === 'zh' ? 'EN' : '中';
+
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (i18n[lang] && i18n[lang][key] !== undefined) {
+          el.innerHTML = i18n[lang][key];
+        }
+      });
+    }
+
+    document.getElementById('langToggle').addEventListener('click', () => {
+      applyLang(currentLang === 'zh' ? 'en' : 'zh');
+    });
+
+    /* ========================================
+       THEME TOGGLE
+       ======================================== */
+    const themeToggle = document.getElementById('themeToggle');
+    const themeIcon = document.getElementById('themeIcon');
+
+    const sunIcon = `<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>`;
+    const moonIcon = `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      themeIcon.innerHTML = theme === 'dark' ? moonIcon : sunIcon;
+    }
+
+    themeToggle.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme');
+      setTheme(current === 'dark' ? 'light' : 'dark');
+    });
+
+    /* ========================================
+       SCROLL — NAV STATE
+       ======================================== */
+    const nav = document.getElementById('mainNav');
+    let ticking = false;
+
+    window.addEventListener('scroll', () => {
+      if (!ticking) {
+        requestAnimationFrame(() => {
+          nav.classList.toggle('scrolled', window.scrollY > 40);
+          ticking = false;
+        });
+        ticking = true;
+      }
+    });
+
+    /* ========================================
+       SCROLL REVEAL — Intersection Observer
+       ======================================== */
+    const revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+
+    document.querySelectorAll('.reveal').forEach(el => revealObserver.observe(el));
+  </script>
+</body>
+</html>

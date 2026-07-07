@@ -1,0 +1,36 @@
+{
+  "device_id": "pebble-d1-dev-001",
+  "session_id": "D1-250524-130522",
+  "online": true,
+  "privacy_audio": "enabled",
+  "recording_state": "idle",
+  "audio_active": false,
+  "sample_rate": 16000,
+  "bits": 32,
+  "channels": 1,
+  "audio_chunk_count": 2,
+  "audio_bytes_total": 66,
+  "last_audio_error": "",
+  "battery": {
+    "adc_raw": 2048,
+    "vbat": 3.85,
+    "percent": 78,
+    "charging": false
+  },
+  "storage": {
+    "status": "ready",
+    "free_bytes": 21600000000,
+    "total_bytes": 32000000000
+  },
+  "wifi": {
+    "mode": "ap",
+    "ip": "192.168.4.1"
+  },
+  "ble": {
+    "demo_enabled": true,
+    "connected": true
+  },
+  "firmware": {
+    "version": "1.2.4"
+  }
+}

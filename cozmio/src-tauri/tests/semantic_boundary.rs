@@ -53,7 +53,7 @@ fn runtime_region(content: &str) -> String {
 #[test]
 fn runtime_prompt_does_not_hardcode_model_silence_or_popup_policy() {
     let files = [
-        "src/model_client.rs",
+        "src/context/model_client.rs",
         "src/popup_tool.rs",
         "src/prompt_context/types.rs",
         "src/prompt_context/admission.rs",
@@ -69,9 +69,9 @@ fn runtime_prompt_does_not_hardcode_model_silence_or_popup_policy() {
         "src/logging.rs",
         "src/components/StatusPanel.js",
         "src/components/MemoryInspector.js",
-        "../cozmio_memory/src/importer.rs",
-        "../cozmio_memory/src/slice_builder.rs",
-        "../cozmio_memory/src/thread_linker.rs",
+        "../memory/src/importer.rs",
+        "../memory/src/slice_builder.rs",
+        "../memory/src/thread_linker.rs",
     ];
     let forbidden = [
         "保持沉默",
@@ -129,7 +129,7 @@ fn runtime_popup_is_requested_by_agent_tool_call_not_text_presence() {
 
 #[test]
 fn runtime_prompt_names_system_material_as_facts_not_conclusions() {
-    let content = read_runtime_file("src/model_client.rs");
+    let content = read_runtime_file("src/context/model_client.rs");
 
     assert!(content.contains("Cozmio 只提供事实材料和工具材料，不提供结论"));
     assert!(content.contains("不要把它们当成用户意图、任务阶段或项目结论"));

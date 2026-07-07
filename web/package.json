@@ -7,9 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "build:site": "node scripts/deploy-pages.mjs --build-only",
-    "deploy:site": "node scripts/deploy-pages.mjs",
-    "deploy:site:fast": "node scripts/deploy-pages.mjs --skip-lint"
+    "build:site": "next build",
+    "deploy:server": "node scripts/deploy-server.mjs --confirm-deploy",
+    "deploy:server:dry-run": "node scripts/deploy-server.mjs --dry-run",
+    "deploy:site": "node scripts/deploy-server.mjs --confirm-deploy"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

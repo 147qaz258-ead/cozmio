@@ -28,9 +28,16 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const checkAuth = async () => {
     // Check for mock admin token first (for testing)
     const isMockAdmin = typeof document !== "undefined" && document.cookie.includes("session_token=mock_admin_token");
-    
+
     if (isMockAdmin) {
       setUser({ id: "admin-id", email: "admin@cozmio.net", name: "Admin (Mock)", role: "admin" } as any);
+      setLoading(false);
+      return;
+    }
+
+    const hasSessionToken = typeof document !== "undefined" && document.cookie.includes("session_token=");
+    if (!hasSessionToken) {
+      setUser(null);
       setLoading(false);
       return;
     }
